@@ -1,0 +1,45 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Configure git line endings (LF)
+        run: git config --global core.autocrlf false
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Check formatting
+        run: npm run format:check
+
+      - name: Run full test suite and structural guards
+        run: npm run test:full
+
+      - name: Build and verify client bundle freshness
+        run: |
+          npm run build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node -e "const fs = require('node:fs'); const bundles = ['client', 'client-shiki', 'client-katex', 'client-prism', 'client-toaster', 'client-workspace-manager', 'client-theme-light', 'client-ui-overlays']; const stale = []; for (const name of bundles) { if (!fs.readFileSync(name + '.js').equals(fs.readFileSync(name + '.next.js'))) stale.push(name + '.js'); } if (stale.length > 0) { console.error('Stale client bundles detected: ' + stale.join(', ')); console.error('Run npm run build:promote locally and commit the updated client*.js files.'); process.exit(1); } console.log('Client bundles are fresh (' + bundles.length + ' files verified byte-for-byte).');"

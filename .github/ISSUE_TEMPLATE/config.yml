@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 使用咨询与开放讨论 / GitHub Discussions
+    url: https://github.com/1shero/dsh-pinocchio/discussions
+    about: 使用问题、功能探讨、主题建议或经验分享，欢迎在 Discussions 发帖交流。
+  - name: 安全漏洞私密报告 / Private Vulnerability Reporting
+    url: https://github.com/1shero/dsh-pinocchio/security/advisories/new
+    about: 请勿在公开 Issue 中披露安全漏洞；请使用 GitHub 私密安全通道提交。

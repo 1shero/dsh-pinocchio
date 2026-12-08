@@ -1,0 +1,3 @@
+{
+  "ai/test-mux.js": "Test-only in-process WebSocket mux; its socket set is intentionally shared by the Playwright test seam and never used by production."
+}

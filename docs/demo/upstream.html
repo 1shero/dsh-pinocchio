@@ -1,0 +1,4712 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>溯流 · 证据墙 — 匹诺曹桌面（DSH Pinocchio v0.7.3）</title>
+<script>
+  (function () {
+    var params = new URLSearchParams(location.search);
+    if (params.get('shot') === '1') {
+      document.documentElement.classList.add('is-shot');
+    }
+  })();
+</script>
+<style>
+  :root {
+    --font-ui: 'PingFang SC', -apple-system, 'SF Pro Display', 'Noto Sans SC', 'Microsoft YaHei', sans-serif;
+    --font-mono: ui-monospace, 'SF Mono', 'Cascadia Code', Consolas, Menlo, monospace;
+    --ease-apple: cubic-bezier(.32, .72, 0, 1);
+    --ease-spring: cubic-bezier(.22, 1, .36, 1);
+
+    /* ── Dark Frosted Glass (Default) ── */
+    --wall-bg:
+      radial-gradient(1080px 660px at 14% 12%, #233b6e 0%, rgba(28, 46, 86, .48) 42%, transparent 74%),
+      radial-gradient(960px 620px at 86% 18%, #472863 0%, rgba(58, 30, 82, .44) 44%, transparent 74%),
+      radial-gradient(900px 580px at 54% 92%, #134a5c 0%, rgba(15, 52, 68, .46) 46%, transparent 74%),
+      linear-gradient(155deg, #0b1020 0%, #101628 52%, #0c1420 100%);
+    --fg-primary: #f5f5f7;
+    --fg-secondary: rgba(235, 235, 245, .82);
+    --fg-muted: rgba(235, 235, 245, .56);
+    --fg-subtle: rgba(235, 235, 245, .38);
+
+    --topbar-bg: rgba(14, 18, 30, .58);
+    --topbar-bd: rgba(255, 255, 255, .13);
+
+    --win-bg: linear-gradient(155deg, rgba(42, 47, 65, .74) 0%, rgba(22, 26, 38, .86) 100%);
+    --win-blur: blur(28px) saturate(175%);
+    --win-bd: rgba(255, 255, 255, .18);
+    --win-shadow: 0 28px 70px rgba(0, 0, 0, .58), inset 0 1px 0 rgba(255, 255, 255, .18);
+
+    --head-bg: rgba(26, 30, 44, .68);
+    --foot-bg: rgba(24, 28, 42, .72);
+    --hairline: rgba(255, 255, 255, .10);
+    --hairline-strong: rgba(255, 255, 255, .18);
+
+    --board-dot: rgba(255, 255, 255, .075);
+    --board-bg: rgba(14, 17, 27, .34);
+
+    /* Cards (NO backdrop-filter per card — matching Pinocchio v0.7.3) */
+    --card-bg: #232836;
+    --card-hover-bg: #282e3f;
+    --card-bd: rgba(255, 255, 255, .13);
+    --card-shadow: 0 8px 22px rgba(0, 0, 0, .36);
+    --card-origin-bg: #1e2a3f;
+    --card-origin-bd: rgba(56, 189, 248, .55);
+    --card-audit-bg: #352128;
+    --card-audit-bd: rgba(248, 113, 113, .55);
+
+    --drawer-bg: rgba(26, 30, 43, .92);
+    --drawer-bd: rgba(255, 255, 255, .11);
+    --code-bg: rgba(10, 13, 22, .62);
+    --quote-bg: rgba(16, 185, 129, .09);
+    --quote-bd: rgba(52, 211, 153, .34);
+    --slice-hl-bg: rgba(56, 189, 248, .12);
+    --slice-hl-bar: #38bdf8;
+
+    --pill-bg: rgba(255, 255, 255, .075);
+    --pill-hover: rgba(255, 255, 255, .15);
+    --pill-bd: rgba(255, 255, 255, .13);
+
+    --edge-define: rgba(203, 213, 225, .68);
+    --edge-prove: #60a5fa;
+    --edge-context: rgba(148, 163, 184, .62);
+    --edge-conflict: #f87171;
+    --edge-label-bg: rgba(20, 24, 36, .92);
+    --edge-label-bd: rgba(255, 255, 255, .13);
+    --edge-label-fg: #cbd5e1;
+
+    --sky: #38bdf8;
+    --sky-soft: rgba(56, 189, 248, .20);
+    --sky-fg: #e0f2fe;
+    --emerald: #34d399;
+    --emerald-soft: rgba(16, 185, 129, .20);
+    --emerald-fg: #6ee7b7;
+    --indigo: #818cf8;
+    --indigo-soft: rgba(129, 140, 248, .20);
+    --indigo-fg: #c7d2fe;
+    --amber: #fbbf24;
+    --amber-soft: rgba(245, 158, 11, .20);
+    --amber-fg: #fde68a;
+    --slate: #94a3b8;
+    --slate-soft: rgba(148, 163, 184, .18);
+    --slate-fg: #cbd5e1;
+    --red: #f87171;
+    --red-soft: rgba(239, 68, 68, .22);
+    --red-fg: #fecaca;
+  }
+
+  body[data-appearance="light"] {
+    --wall-bg:
+      radial-gradient(980px 620px at 14% 16%, #b6d3ff 0%, rgba(182, 211, 255, .44) 42%, transparent 74%),
+      radial-gradient(920px 600px at 86% 20%, #f1c6e8 0%, rgba(241, 198, 232, .44) 44%, transparent 74%),
+      radial-gradient(900px 580px at 54% 96%, #bae8e2 0%, rgba(186, 232, 226, .46) 46%, transparent 74%),
+      linear-gradient(155deg, #dce8f9 0%, #edf1fb 50%, #dfeef4 100%);
+    --fg-primary: #141925;
+    --fg-secondary: rgba(24, 30, 44, .82);
+    --fg-muted: rgba(52, 60, 78, .68);
+    --fg-subtle: rgba(52, 60, 78, .48);
+
+    --topbar-bg: rgba(248, 250, 255, .64);
+    --topbar-bd: rgba(15, 23, 42, .12);
+
+    --win-bg: linear-gradient(150deg, rgba(255, 255, 255, .74) 0%, rgba(244, 248, 255, .66) 100%);
+    --win-blur: blur(30px) saturate(195%);
+    --win-bd: rgba(255, 255, 255, .90);
+    --win-shadow: 0 24px 62px rgba(15, 23, 42, .16), inset 0 1px 0 rgba(255, 255, 255, .96);
+
+    --head-bg: rgba(255, 255, 255, .62);
+    --foot-bg: rgba(255, 255, 255, .58);
+    --hairline: rgba(15, 23, 42, .10);
+    --hairline-strong: rgba(15, 23, 42, .18);
+
+    --board-dot: rgba(15, 23, 42, .10);
+    --board-bg: rgba(248, 250, 255, .36);
+
+    --card-bg: #ffffff;
+    --card-hover-bg: #f8fbff;
+    --card-bd: rgba(15, 23, 42, .13);
+    --card-shadow: 0 6px 18px rgba(15, 23, 42, .09);
+    --card-origin-bg: #eef7ff;
+    --card-origin-bd: rgba(2, 132, 199, .48);
+    --card-audit-bg: #fff1f2;
+    --card-audit-bd: rgba(220, 38, 38, .44);
+
+    --drawer-bg: rgba(252, 253, 255, .92);
+    --drawer-bd: rgba(15, 23, 42, .11);
+    --code-bg: rgba(241, 245, 252, .94);
+    --quote-bg: rgba(16, 185, 129, .08);
+    --quote-bd: rgba(5, 150, 105, .30);
+    --slice-hl-bg: rgba(2, 132, 199, .10);
+    --slice-hl-bar: #0284c7;
+
+    --pill-bg: rgba(15, 23, 42, .055);
+    --pill-hover: rgba(15, 23, 42, .11);
+    --pill-bd: rgba(15, 23, 42, .13);
+
+    --edge-define: rgba(71, 85, 105, .68);
+    --edge-prove: #2563eb;
+    --edge-context: rgba(100, 116, 139, .62);
+    --edge-conflict: #dc2626;
+    --edge-label-bg: rgba(255, 255, 255, .94);
+    --edge-label-bd: rgba(15, 23, 42, .14);
+    --edge-label-fg: #334155;
+
+    --sky: #0284c7;
+    --sky-soft: rgba(2, 132, 199, .14);
+    --sky-fg: #0369a1;
+    --emerald: #059669;
+    --emerald-soft: rgba(5, 150, 105, .13);
+    --emerald-fg: #047857;
+    --indigo: #4f46e5;
+    --indigo-soft: rgba(79, 70, 229, .12);
+    --indigo-fg: #4338ca;
+    --amber: #d97706;
+    --amber-soft: rgba(217, 119, 6, .14);
+    --amber-fg: #b45309;
+    --slate: #64748b;
+    --slate-soft: rgba(100, 116, 139, .13);
+    --slate-fg: #475569;
+    --red: #dc2626;
+    --red-soft: rgba(220, 38, 38, .12);
+    --red-fg: #b91c1c;
+  }
+
+  *, *::before, *::after { box-sizing: border-box; }
+
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    font-family: var(--font-ui);
+    font-size: 13px;
+    line-height: 1.5;
+    color: var(--fg-primary);
+    background: var(--wall-bg);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  button, input { font-family: inherit; }
+
+  .app-shell {
+    width: 100%;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  /* ── Top Scenario & Theme Bar ── */
+  .top-bar {
+    flex: 0 0 42px;
+    height: 42px;
+    padding: 0 14px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    background: var(--topbar-bg);
+    border-bottom: 1px solid var(--topbar-bd);
+    -webkit-backdrop-filter: blur(24px) saturate(180%);
+    backdrop-filter: blur(24px) saturate(180%);
+    user-select: none;
+    -webkit-user-select: none;
+    z-index: 30;
+  }
+
+  .demo-back {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 26px;
+    padding: 0 10px;
+    border-radius: 999px;
+    font-size: 11.5px;
+    font-weight: 500;
+    color: var(--fg-secondary);
+    text-decoration: none;
+    border: 1px solid var(--pill-bd);
+    background: var(--pill-bg);
+    transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+    flex: 0 0 auto;
+    white-space: nowrap;
+  }
+  .demo-back:hover {
+    background: var(--pill-hover);
+    color: var(--fg-primary);
+  }
+  html.is-shot .demo-back,
+  html.is-shot .demo-nav-group,
+  html.is-shot .demo-assist-menu,
+  html.is-shot .demo-hint-banner,
+  html.is-shot .wizard-backdrop {
+    display: none !important;
+  }
+
+  html:not(.is-shot) .top-bar {
+    gap: 8px;
+    padding: 0 12px;
+  }
+  html:not(.is-shot) .case-tab {
+    padding: 0 8px;
+    gap: 4px;
+  }
+
+  .demo-nav-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    flex: 0 0 auto;
+    position: relative;
+  }
+  .demo-assist-wrap {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+  }
+  .demo-pill-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 26px;
+    padding: 0 9px;
+    border-radius: 999px;
+    font-size: 11.5px;
+    font-weight: 500;
+    color: var(--fg-secondary);
+    border: 1px solid var(--pill-bd);
+    background: var(--pill-bg);
+    cursor: pointer;
+    flex: 0 0 auto;
+    white-space: nowrap;
+    transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+  }
+  .demo-pill-btn:hover,
+  .demo-pill-btn[aria-expanded="true"] {
+    background: var(--pill-hover);
+    color: var(--fg-primary);
+    border-color: var(--hairline-strong);
+  }
+  .demo-pill-btn.is-assist-open {
+    background: var(--sky-soft);
+    border-color: rgba(56, 189, 248, .48);
+    color: var(--sky-fg);
+    font-weight: 600;
+  }
+
+  .demo-assist-menu {
+    position: absolute;
+    top: calc(100% + 7px);
+    left: 0;
+    width: 396px;
+    max-width: calc(100vw - 24px);
+    padding: 8px;
+    border-radius: 13px;
+    background: rgba(20, 25, 38, .94);
+    border: 1px solid rgba(255, 255, 255, .18);
+    box-shadow: 0 20px 50px rgba(0, 0, 0, .56), inset 0 1px 0 rgba(255, 255, 255, .14);
+    -webkit-backdrop-filter: blur(28px) saturate(185%);
+    backdrop-filter: blur(28px) saturate(185%);
+    display: none;
+    flex-direction: column;
+    gap: 3px;
+    z-index: 80;
+  }
+  body[data-appearance="light"] .demo-assist-menu {
+    background: rgba(252, 254, 255, .95);
+    border-color: rgba(15, 23, 42, .14);
+    box-shadow: 0 18px 46px rgba(15, 23, 42, .18), inset 0 1px 0 rgba(255, 255, 255, .96);
+  }
+  .demo-assist-menu.is-open {
+    display: flex;
+    animation: assistPopIn 150ms var(--ease-apple) both;
+  }
+  @keyframes assistPopIn {
+    from { opacity: 0; transform: translateY(-5px) scale(.98); }
+    to { opacity: 1; transform: translateY(0) scale(1); }
+  }
+  .demo-assist-sec {
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: .02em;
+    color: var(--fg-muted);
+    padding: 4px 8px 3px;
+  }
+  .demo-assist-sep {
+    height: 1px;
+    background: var(--hairline);
+    margin: 4px 4px;
+  }
+  .demo-assist-item {
+    width: 100%;
+    border: 1px solid transparent;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--fg-secondary);
+    font-size: 11.5px;
+    line-height: 1.4;
+    padding: 6px 8px;
+    text-align: left;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    transition: background-color 110ms ease, color 110ms ease, border-color 110ms ease;
+  }
+  .demo-assist-item:hover {
+    background: var(--pill-hover);
+    color: var(--fg-primary);
+  }
+  .demo-assist-item.is-active {
+    background: var(--sky-soft);
+    border-color: rgba(56, 189, 248, .42);
+    color: var(--sky-fg);
+    font-weight: 600;
+  }
+  .demo-assist-item-text {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .demo-assist-check {
+    flex: 0 0 auto;
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--sky-fg);
+    opacity: 0;
+  }
+  .demo-assist-item.is-active .demo-assist-check {
+    opacity: 1;
+  }
+  .demo-assist-tag {
+    flex: 0 0 auto;
+    font-size: 10px;
+    font-weight: 600;
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: var(--pill-bg);
+    border: 1px solid var(--hairline);
+    color: var(--fg-muted);
+  }
+
+  .brand-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12.5px;
+    font-weight: 700;
+    letter-spacing: .01em;
+    color: var(--fg-primary);
+    flex: 0 0 auto;
+    white-space: nowrap;
+  }
+  .brand-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: linear-gradient(135deg, #38bdf8, #818cf8);
+    box-shadow: 0 0 10px rgba(56, 189, 248, .65);
+  }
+  .brand-ver {
+    font-size: 10.5px;
+    font-weight: 600;
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: var(--sky-soft);
+    color: var(--sky-fg);
+    border: 1px solid rgba(56, 189, 248, .32);
+  }
+
+  .case-switcher {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .case-switcher::-webkit-scrollbar { display: none; }
+
+  .case-divider {
+    width: 1px;
+    height: 16px;
+    background: var(--hairline-strong);
+    margin: 0 3px;
+    flex: 0 0 auto;
+  }
+
+  .case-tab {
+    flex: 0 0 auto;
+    height: 27px;
+    padding: 0 10px;
+    border-radius: 999px;
+    border: 1px solid transparent;
+    background: var(--pill-bg);
+    color: var(--fg-secondary);
+    font-size: 11.5px;
+    font-weight: 500;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    white-space: nowrap;
+    transition: background-color 130ms ease, color 130ms ease, border-color 130ms ease, box-shadow 130ms ease;
+  }
+  .case-tab:hover {
+    background: var(--pill-hover);
+    color: var(--fg-primary);
+  }
+  .case-tab.active {
+    background: var(--sky-soft);
+    border-color: rgba(56, 189, 248, .50);
+    color: var(--sky-fg);
+    font-weight: 600;
+    box-shadow: 0 2px 10px rgba(56, 189, 248, .18);
+  }
+  .case-tab .case-tag {
+    font-size: 10px;
+    padding: 0 5px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, .10);
+    color: var(--fg-muted);
+    font-weight: 600;
+  }
+  body[data-appearance="light"] .case-tab .case-tag {
+    background: rgba(15, 23, 42, .08);
+  }
+  .case-tab.active .case-tag {
+    background: rgba(56, 189, 248, .26);
+    color: var(--sky-fg);
+  }
+
+  .theme-btn {
+    flex: 0 0 auto;
+    height: 26px;
+    padding: 0 10px;
+    border-radius: 999px;
+    border: 1px solid var(--pill-bd);
+    background: var(--pill-bg);
+    color: var(--fg-secondary);
+    font-size: 11.5px;
+    font-weight: 500;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    white-space: nowrap;
+    transition: background-color 120ms ease, color 120ms ease;
+  }
+  .theme-btn:hover {
+    background: var(--pill-hover);
+    color: var(--fg-primary);
+  }
+
+  /* ── Stage & Floating Evidence Board Window ── */
+  .stage-wrap {
+    flex: 1 1 auto;
+    min-height: 0;
+    padding: 12px 18px 14px;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  .fm-upstream-float {
+    position: relative;
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    border-radius: 14px;
+    border: 1px solid var(--win-bd);
+    box-shadow: var(--win-shadow);
+    overflow: hidden;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  .fm-upstream-float::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    pointer-events: none;
+    border-radius: inherit;
+    background: var(--win-bg);
+    -webkit-backdrop-filter: var(--win-blur);
+    backdrop-filter: var(--win-blur);
+  }
+
+  .fm-upstream-head,
+  .demo-hint-banner,
+  .fm-upstream-synth-bar,
+  .fm-upstream-body,
+  .fm-upstream-foot {
+    position: relative;
+    z-index: 1;
+  }
+
+  /* ── Window Header ── */
+  .fm-upstream-head {
+    flex: 0 0 42px;
+    height: 42px;
+    padding: 0 12px;
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    background: var(--head-bg);
+    border-bottom: 1px solid var(--hairline);
+  }
+
+  .fm-traffic-lights {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex: 0 0 auto;
+    margin-right: 2px;
+  }
+  .tl-dot {
+    width: 11px;
+    height: 11px;
+    border-radius: 50%;
+    border: 1px solid rgba(0, 0, 0, .18);
+  }
+  .tl-dot.r { background: #ff5f57; }
+  .tl-dot.y { background: #febc2e; }
+  .tl-dot.g { background: #28c840; }
+
+  .fm-upstream-title-wrap {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+  .fm-upstream-title {
+    font-size: 13.5px;
+    font-weight: 700;
+    color: var(--fg-primary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .fm-upstream-origin-anchor {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    padding: 2px 8px;
+    border-radius: 6px;
+    background: var(--pill-bg);
+    border: 1px solid var(--hairline);
+    color: var(--fg-muted);
+    white-space: nowrap;
+  }
+
+  .fm-upstream-seg {
+    display: inline-flex;
+    padding: 2px;
+    border-radius: 999px;
+    background: var(--pill-bg);
+    border: 1px solid var(--hairline);
+    gap: 2px;
+    flex: 0 0 auto;
+  }
+  .fm-upstream-seg-btn {
+    height: 24px;
+    padding: 0 11px;
+    border: 0;
+    border-radius: 999px;
+    background: transparent;
+    color: var(--fg-muted);
+    font-size: 11.5px;
+    font-weight: 500;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background-color 120ms ease, color 120ms ease;
+  }
+  .fm-upstream-seg-btn:hover { color: var(--fg-primary); }
+  .fm-upstream-seg-btn.active {
+    background: var(--sky-soft);
+    color: var(--sky-fg);
+    font-weight: 600;
+  }
+
+  .head-spacer { flex: 1 1 auto; }
+
+  .specguard-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 24px;
+    padding: 0 9px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 600;
+    background: var(--emerald-soft);
+    border: 1px solid rgba(52, 211, 153, .38);
+    color: var(--emerald-fg);
+    white-space: nowrap;
+    flex: 0 0 auto;
+  }
+
+  .fm-upstream-pill-btn {
+    height: 25px;
+    padding: 0 10px;
+    border-radius: 8px;
+    border: 1px solid var(--pill-bd);
+    background: var(--pill-bg);
+    color: var(--fg-secondary);
+    font-size: 11.5px;
+    font-weight: 500;
+    cursor: pointer;
+    white-space: nowrap;
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+  }
+  .fm-upstream-pill-btn:hover {
+    background: var(--pill-hover);
+    color: var(--fg-primary);
+  }
+  .fm-upstream-pill-btn.is-audit-on {
+    background: var(--red-soft);
+    border-color: rgba(248, 113, 113, .55);
+    color: var(--red-fg);
+    font-weight: 600;
+  }
+
+  /* ── Hint Banner (hidden in ?shot=1) ── */
+  .demo-hint-banner {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 5px 14px;
+    background: rgba(56, 189, 248, .08);
+    border-bottom: 1px solid var(--hairline);
+    font-size: 11.5px;
+    color: var(--fg-secondary);
+  }
+  .demo-hint-banner.is-dismissed { display: none; }
+  .demo-hint-close {
+    border: 0;
+    background: transparent;
+    color: var(--fg-muted);
+    font-size: 15px;
+    line-height: 1;
+    cursor: pointer;
+    padding: 0 4px;
+  }
+  .demo-hint-close:hover { color: var(--fg-primary); }
+
+  /* ── Synthesis Banner ── */
+  .fm-upstream-synth-bar {
+    flex: 0 0 auto;
+    display: none;
+    align-items: flex-start;
+    gap: 9px;
+    padding: 9px 14px;
+    background: var(--sky-soft);
+    border-bottom: 1px solid rgba(56, 189, 248, .34);
+    font-size: 12px;
+    line-height: 1.55;
+    color: var(--sky-fg);
+    user-select: text;
+    -webkit-user-select: text;
+  }
+  .fm-upstream-synth-bar.is-open { display: flex; }
+  .fm-upstream-synth-badge {
+    flex: 0 0 auto;
+    padding: 1px 8px;
+    border-radius: 999px;
+    background: rgba(14, 165, 233, .36);
+    color: #ffffff;
+    font-size: 10.5px;
+    font-weight: 700;
+    margin-top: 1px;
+  }
+  body[data-appearance="light"] .fm-upstream-synth-badge {
+    background: #0284c7;
+    color: #ffffff;
+  }
+  .fm-upstream-synth-text { flex: 1 1 auto; }
+  .fm-upstream-synth-close {
+    flex: 0 0 auto;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font-size: 16px;
+    line-height: 1;
+    cursor: pointer;
+    opacity: .75;
+  }
+  .fm-upstream-synth-close:hover { opacity: 1; }
+
+  /* ── Main Body ── */
+  .fm-upstream-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    overflow: hidden;
+    position: relative;
+  }
+
+  /* ── Board Canvas View ── */
+  .fm-upstream-board-wrap {
+    position: relative;
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    overflow: hidden;
+  }
+
+  .fm-upstream-board {
+    position: relative;
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+    background-color: var(--board-bg);
+    background-image: radial-gradient(var(--board-dot) 1.1px, transparent 1.1px);
+    background-size: 22px 22px;
+    cursor: grab;
+    touch-action: none;
+  }
+  .fm-upstream-board.is-panning { cursor: grabbing; }
+
+  .fm-upstream-stage {
+    position: relative;
+    transform-origin: 0 0;
+    will-change: transform;
+  }
+
+  .fm-upstream-edges {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    overflow: visible;
+  }
+
+  .fm-upstream-edge-path {
+    fill: none;
+    stroke-linecap: round;
+    transition: opacity 150ms ease, stroke-width 150ms ease;
+  }
+  .fm-upstream-edge-path.is-define {
+    stroke: var(--edge-define);
+    stroke-width: 2;
+  }
+  .fm-upstream-edge-path.is-prove {
+    stroke: var(--edge-prove);
+    stroke-width: 2.2;
+  }
+  .fm-upstream-edge-path.is-context {
+    stroke: var(--edge-context);
+    stroke-width: 1.8;
+    stroke-dasharray: 6 4;
+  }
+  .fm-upstream-edge-path.is-conflict {
+    stroke: var(--edge-conflict);
+    stroke-width: 2.2;
+    stroke-dasharray: 6 4;
+  }
+  .fm-upstream-edge-group.is-highlight .fm-upstream-edge-path {
+    stroke-width: 2.8;
+    filter: drop-shadow(0 0 6px rgba(56, 189, 248, .42));
+  }
+  .fm-upstream-edge-group.is-conflict.is-highlight .fm-upstream-edge-path {
+    filter: drop-shadow(0 0 6px rgba(248, 113, 113, .45));
+  }
+  .fm-upstream-edge-group.is-dim { opacity: .48; }
+
+  .edge-pill-rect {
+    fill: var(--edge-label-bg);
+    stroke: var(--edge-label-bd);
+    stroke-width: 1;
+  }
+  .fm-upstream-edge-group.is-prove .edge-pill-rect {
+    stroke: rgba(96, 165, 250, .42);
+  }
+  .fm-upstream-edge-group.is-conflict .edge-pill-rect {
+    stroke: rgba(248, 113, 113, .55);
+  }
+  .fm-upstream-edge-group.is-highlight .edge-pill-rect {
+    stroke: var(--sky);
+    stroke-width: 1.25;
+  }
+  .fm-upstream-edge-label {
+    fill: var(--edge-label-fg);
+    font-size: 10.5px;
+    font-weight: 600;
+    font-family: var(--font-ui);
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  .fm-upstream-edge-group.is-prove .fm-upstream-edge-label { fill: var(--edge-prove); }
+  .fm-upstream-edge-group.is-conflict .fm-upstream-edge-label { fill: var(--edge-conflict); }
+
+  /* ── Evidence Cards (NO backdrop-filter per card) ── */
+  .fm-upstream-card {
+    position: absolute;
+    padding: 10px 12px;
+    border-radius: 12px;
+    border: 1px solid var(--card-bd);
+    background: var(--card-bg);
+    color: var(--fg-primary);
+    box-shadow: var(--card-shadow);
+    cursor: grab;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    transition: border-color 140ms ease, box-shadow 140ms ease, background-color 140ms ease;
+  }
+  .fm-upstream-card:hover {
+    background: var(--card-hover-bg);
+    border-color: rgba(125, 211, 252, .56);
+  }
+  .fm-upstream-card.is-dragging {
+    cursor: grabbing;
+    z-index: 25;
+    box-shadow: 0 18px 36px rgba(0, 0, 0, .48);
+  }
+  .fm-upstream-card.is-selected {
+    border-color: var(--sky);
+    box-shadow: 0 0 0 2px rgba(56, 189, 248, .34), 0 12px 26px rgba(0, 0, 0, .42);
+    z-index: 12;
+  }
+  .fm-upstream-card.is-origin {
+    background: var(--card-origin-bg);
+    border-color: var(--card-origin-bd);
+    border-left: 4px solid var(--sky);
+    padding: 13px 15px;
+    gap: 8px;
+    box-shadow: 0 12px 30px rgba(14, 165, 233, .16), var(--card-shadow);
+  }
+  .fm-upstream-card.is-local { border-left: 3.5px solid var(--emerald); }
+  .fm-upstream-card.is-concept { border-left: 3.5px solid var(--indigo); }
+  .fm-upstream-card.is-assumption { border-left: 3.5px solid var(--amber); }
+  .fm-upstream-card.is-context { border-left: 3.5px solid var(--slate); }
+  .fm-upstream-card.is-audit {
+    background: var(--card-audit-bg);
+    border-color: var(--card-audit-bd);
+    border-left: 3.5px solid var(--red);
+  }
+  .fm-upstream-card.is-understood {
+    border-color: rgba(52, 211, 153, .55);
+  }
+  .fm-upstream-card.is-new-pop {
+    animation: cardPop 260ms var(--ease-spring) both;
+  }
+  @keyframes cardPop {
+    from { opacity: 0; transform: scale(.93) translateX(-10px); }
+    to { opacity: 1; transform: scale(1) translateX(0); }
+  }
+
+  .fm-upstream-card-head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+  .fm-upstream-card-icon {
+    flex: 0 0 auto;
+    font-size: 12.5px;
+    line-height: 1;
+  }
+  .fm-upstream-card-title {
+    flex: 1 1 auto;
+    min-width: 0;
+    font-size: 12.5px;
+    font-weight: 700;
+    color: var(--fg-primary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .fm-upstream-card.is-origin .fm-upstream-card-title {
+    font-size: 14.5px;
+  }
+  .fm-upstream-card-kind-tag {
+    flex: 0 0 auto;
+    font-size: 10px;
+    font-weight: 600;
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: var(--pill-bg);
+    color: var(--fg-muted);
+  }
+  .fm-upstream-card.is-origin .fm-upstream-card-kind-tag {
+    background: var(--sky-soft);
+    color: var(--sky-fg);
+  }
+  .fm-upstream-card.is-local .fm-upstream-card-kind-tag {
+    background: var(--emerald-soft);
+    color: var(--emerald-fg);
+  }
+  .fm-upstream-card.is-concept .fm-upstream-card-kind-tag {
+    background: var(--indigo-soft);
+    color: var(--indigo-fg);
+  }
+  .fm-upstream-card.is-assumption .fm-upstream-card-kind-tag {
+    background: var(--amber-soft);
+    color: var(--amber-fg);
+  }
+  .fm-upstream-card.is-context .fm-upstream-card-kind-tag {
+    background: var(--slate-soft);
+    color: var(--slate-fg);
+  }
+  .fm-upstream-card.is-audit .fm-upstream-card-kind-tag {
+    background: var(--red-soft);
+    color: var(--red-fg);
+  }
+
+  .fm-upstream-card-done {
+    flex: 0 0 auto;
+    width: 17px;
+    height: 17px;
+    border-radius: 999px;
+    background: var(--emerald-soft);
+    border: 1px solid rgba(52, 211, 153, .45);
+    color: var(--emerald-fg);
+    font-size: 10px;
+    font-weight: 800;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .fm-upstream-card-brief {
+    font-size: 11.5px;
+    line-height: 1.48;
+    color: var(--fg-secondary);
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+
+  .origin-quote-box {
+    padding: 8px 10px;
+    border-radius: 8px;
+    background: var(--code-bg);
+    border: 1px solid var(--hairline);
+    border-left: 2.5px solid var(--sky);
+  }
+  .origin-quote-text {
+    font-size: 11px;
+    line-height: 1.52;
+    color: var(--fg-primary);
+    white-space: pre-wrap;
+    display: -webkit-box;
+    -webkit-line-clamp: 4;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .origin-quote-box.is-code .origin-quote-text {
+    font-family: var(--font-mono);
+    font-variant-ligatures: none;
+    font-size: 10.5px;
+    line-height: 1.48;
+  }
+  .origin-summary-excerpt {
+    font-size: 11.5px;
+    line-height: 1.54;
+    color: var(--fg-secondary);
+    display: -webkit-box;
+    -webkit-line-clamp: 4;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+
+  .fm-upstream-card-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    margin-top: 1px;
+  }
+  .fm-upstream-card-coord {
+    font-size: 10px;
+    font-family: var(--font-mono);
+    color: var(--emerald-fg);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .fm-upstream-card.is-origin .fm-upstream-card-coord {
+    color: var(--sky-fg);
+  }
+  .fm-upstream-card-coord.is-concept {
+    color: var(--indigo-fg);
+    font-family: var(--font-ui);
+  }
+  .fm-upstream-card-coord.is-assumption {
+    color: var(--amber-fg);
+    font-family: var(--font-ui);
+  }
+  .fm-upstream-card-coord.is-audit {
+    color: var(--red-fg);
+    font-family: var(--font-ui);
+  }
+
+  /* ── Floating Canvas Controls & Legend ── */
+  .fm-upstream-canvas-tools {
+    position: absolute;
+    left: 14px;
+    bottom: 14px;
+    z-index: 15;
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    padding: 4px 7px;
+    border-radius: 10px;
+    border: 1px solid var(--hairline-strong);
+    background: var(--drawer-bg);
+    box-shadow: 0 8px 22px rgba(0, 0, 0, .28);
+  }
+  .fm-upstream-tool-btn {
+    border: 0;
+    background: transparent;
+    color: var(--fg-secondary);
+    font-size: 11.5px;
+    font-weight: 500;
+    padding: 4px 8px;
+    border-radius: 7px;
+    cursor: pointer;
+    transition: background-color 110ms ease, color 110ms ease;
+  }
+  .fm-upstream-tool-btn:hover {
+    background: var(--pill-hover);
+    color: var(--fg-primary);
+  }
+  .fm-upstream-zoom-val {
+    font-size: 11px;
+    color: var(--fg-muted);
+    min-width: 38px;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+    font-weight: 600;
+  }
+  .tool-sep {
+    width: 1px;
+    height: 15px;
+    background: var(--hairline-strong);
+    margin: 0 2px;
+  }
+
+  .canvas-legend {
+    position: absolute;
+    right: 14px;
+    bottom: 14px;
+    z-index: 14;
+    display: inline-flex;
+    align-items: center;
+    gap: 11px;
+    padding: 5px 11px;
+    border-radius: 10px;
+    border: 1px solid var(--hairline);
+    background: var(--drawer-bg);
+    font-size: 10.5px;
+    color: var(--fg-muted);
+    pointer-events: none;
+  }
+  .legend-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    white-space: nowrap;
+  }
+  .legend-line {
+    width: 16px;
+    height: 0;
+    border-top: 2px solid var(--edge-define);
+  }
+  .legend-line.is-prove { border-top-color: var(--edge-prove); }
+  .legend-line.is-context { border-top: 2px dashed var(--edge-context); }
+  .legend-line.is-conflict { border-top: 2px dashed var(--edge-conflict); }
+
+  /* ── Right Slide-in Detail Drawer (340px) ── */
+  .fm-upstream-drawer {
+    flex: 0 0 340px;
+    width: 340px;
+    min-height: 0;
+    border-left: 1px solid var(--drawer-bd);
+    background: var(--drawer-bg);
+    padding: 13px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    user-select: text;
+    -webkit-user-select: text;
+  }
+  .fm-upstream-drawer.is-closed { display: none; }
+  .fm-upstream-drawer > * { flex: 0 0 auto; }
+
+  .fm-upstream-drawer-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .fm-upstream-kind-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 9px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 700;
+    background: var(--pill-bg);
+    color: var(--fg-primary);
+  }
+  .fm-upstream-kind-pill.is-origin { background: var(--sky-soft); color: var(--sky-fg); }
+  .fm-upstream-kind-pill.is-local { background: var(--emerald-soft); color: var(--emerald-fg); }
+  .fm-upstream-kind-pill.is-concept { background: var(--indigo-soft); color: var(--indigo-fg); }
+  .fm-upstream-kind-pill.is-assumption { background: var(--amber-soft); color: var(--amber-fg); }
+  .fm-upstream-kind-pill.is-context { background: var(--slate-soft); color: var(--slate-fg); }
+  .fm-upstream-kind-pill.is-audit { background: var(--red-soft); color: var(--red-fg); }
+
+  .fm-upstream-drawer-close {
+    border: 0;
+    background: transparent;
+    color: var(--fg-muted);
+    font-size: 18px;
+    line-height: 1;
+    cursor: pointer;
+    padding: 2px 5px;
+    border-radius: 6px;
+  }
+  .fm-upstream-drawer-close:hover {
+    background: var(--pill-hover);
+    color: var(--fg-primary);
+  }
+
+  .fm-upstream-drawer-title {
+    font-size: 15.5px;
+    font-weight: 700;
+    color: var(--fg-primary);
+    line-height: 1.35;
+  }
+
+  .drawer-rel-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    font-size: 11px;
+    color: var(--fg-muted);
+  }
+  .drawer-rel-badge {
+    padding: 1px 7px;
+    border-radius: 999px;
+    border: 1px solid var(--hairline-strong);
+    background: var(--pill-bg);
+    font-weight: 600;
+    color: var(--fg-secondary);
+  }
+  .drawer-rel-badge.is-prove { border-color: rgba(96, 165, 250, .45); color: var(--edge-prove); }
+  .drawer-rel-badge.is-conflict { border-color: rgba(248, 113, 113, .45); color: var(--edge-conflict); }
+
+  .fm-upstream-drawer-summary {
+    font-size: 12.5px;
+    line-height: 1.65;
+    color: var(--fg-secondary);
+    white-space: pre-wrap;
+  }
+
+  .fm-upstream-source-card {
+    border-radius: 10px;
+    border: 1px solid var(--quote-bd);
+    background: var(--quote-bg);
+    padding: 9px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+  }
+  .source-verify-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .verify-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 10.5px;
+    font-weight: 700;
+    color: var(--emerald-fg);
+  }
+  .fm-upstream-source-coord {
+    font-size: 10.5px;
+    font-family: var(--font-mono);
+    color: var(--fg-secondary);
+    padding: 1px 6px;
+    border-radius: 5px;
+    background: var(--code-bg);
+    border: 1px solid var(--hairline);
+  }
+
+  .source-quote-blockquote {
+    margin: 0;
+    padding: 7px 9px;
+    border-radius: 7px;
+    border-left: 3px solid var(--emerald);
+    background: var(--code-bg);
+    color: var(--fg-primary);
+    font-size: 11.5px;
+    line-height: 1.55;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  .source-quote-blockquote.is-code {
+    font-family: var(--font-mono);
+    font-variant-ligatures: none;
+    font-size: 10.8px;
+    line-height: 1.48;
+  }
+
+  .slice-details {
+    border-radius: 7px;
+    border: 1px solid var(--hairline);
+    background: var(--code-bg);
+    overflow: hidden;
+  }
+  .slice-details > summary {
+    padding: 5px 8px;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--fg-muted);
+    cursor: pointer;
+    user-select: none;
+    list-style: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .slice-details > summary::-webkit-details-marker { display: none; }
+  .slice-details > summary::after {
+    content: "▾";
+    font-size: 11px;
+    transition: transform 140ms ease;
+  }
+  .slice-details:not([open]) > summary::after { transform: rotate(-90deg); }
+
+  .slice-lines {
+    border-top: 1px solid var(--hairline);
+    padding: 5px 0;
+    max-height: 274px;
+    overflow-y: auto;
+    overflow-x: auto;
+    font-family: var(--font-mono);
+    font-variant-ligatures: none;
+    font-size: 10.5px;
+    line-height: 1.48;
+  }
+  .slice-lines.is-lit {
+    font-family: var(--font-ui);
+    font-size: 11px;
+    line-height: 1.46;
+    overflow-x: hidden;
+  }
+  .slice-row {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    padding: 1.5px 8px;
+    color: var(--fg-muted);
+  }
+  .slice-row.is-hit {
+    background: var(--slice-hl-bg);
+    color: var(--fg-primary);
+    border-left: 2.5px solid var(--slice-hl-bar);
+    padding-left: 5.5px;
+  }
+  .slice-mark {
+    flex: 0 0 10px;
+    font-family: var(--font-mono);
+    font-weight: 700;
+    color: var(--sky);
+    text-align: center;
+  }
+  .slice-ln {
+    flex: 0 0 34px;
+    font-family: var(--font-mono);
+    font-size: 10px;
+    color: var(--fg-subtle);
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+    user-select: none;
+  }
+  .slice-txt {
+    flex: 1 1 auto;
+    min-width: 0;
+    white-space: pre;
+  }
+  .slice-lines.is-lit .slice-txt {
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+
+  .concept-note-card {
+    border-radius: 10px;
+    border: 1px solid rgba(129, 140, 248, .32);
+    background: var(--indigo-soft);
+    padding: 8px 10px;
+    font-size: 11.5px;
+    line-height: 1.5;
+    color: var(--indigo-fg);
+  }
+  .concept-note-card.is-assumption {
+    border-color: rgba(251, 191, 36, .35);
+    background: var(--amber-soft);
+    color: var(--amber-fg);
+  }
+  .concept-note-card.is-audit {
+    border-color: rgba(248, 113, 113, .40);
+    background: var(--red-soft);
+    color: var(--red-fg);
+  }
+
+  .fm-upstream-drawer-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding-top: 6px;
+    border-top: 1px solid var(--hairline);
+  }
+  .fm-upstream-act-btn {
+    padding: 5.5px 9px;
+    border-radius: 8px;
+    border: 1px solid var(--pill-bd);
+    background: var(--pill-bg);
+    color: var(--fg-primary);
+    font-size: 11px;
+    font-weight: 500;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    white-space: nowrap;
+    transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+  }
+  .fm-upstream-act-btn:hover:not(:disabled) {
+    background: var(--pill-hover);
+  }
+  .fm-upstream-act-btn:disabled {
+    opacity: .48;
+    cursor: default;
+  }
+  .fm-upstream-act-btn.is-primary {
+    background: var(--sky-soft);
+    border-color: rgba(56, 189, 248, .50);
+    color: var(--sky-fg);
+    font-weight: 600;
+  }
+  .fm-upstream-act-btn.is-primary:hover:not(:disabled) {
+    background: rgba(14, 165, 233, .34);
+  }
+  .fm-upstream-act-btn.is-done {
+    background: var(--emerald-soft);
+    border-color: rgba(52, 211, 153, .55);
+    color: var(--emerald-fg);
+    font-weight: 600;
+  }
+
+  /* ── Single-Card Focus View ── */
+  .fm-upstream-focus {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: none;
+    flex-direction: column;
+    overflow: hidden;
+    background: var(--board-bg);
+  }
+  .fm-upstream-focus.is-active { display: flex; }
+
+  .fm-upstream-crumbs {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 8px 18px;
+    background: var(--head-bg);
+    border-bottom: 1px solid var(--hairline);
+  }
+  .crumbs-chain {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    flex-wrap: wrap;
+    min-width: 0;
+  }
+  .fm-upstream-crumb-sep {
+    color: var(--fg-subtle);
+    font-size: 11px;
+  }
+  .fm-upstream-crumb-btn {
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--fg-secondary);
+    font-size: 12px;
+    padding: 3px 9px;
+    border-radius: 7px;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .fm-upstream-crumb-btn:hover {
+    background: var(--pill-hover);
+    color: var(--fg-primary);
+  }
+  .fm-upstream-crumb-btn.is-current {
+    background: var(--sky-soft);
+    border-color: rgba(56, 189, 248, .42);
+    color: var(--sky-fg);
+    font-weight: 600;
+  }
+
+  .focus-nav-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex: 0 0 auto;
+  }
+  .focus-nav-idx {
+    font-size: 11.5px;
+    color: var(--fg-muted);
+    font-variant-numeric: tabular-nums;
+    min-width: 36px;
+    text-align: center;
+  }
+
+  .fm-upstream-focus-scroll {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 20px 28px 24px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 16px;
+    user-select: text;
+    -webkit-user-select: text;
+  }
+  .focus-container {
+    width: 100%;
+    max-width: 820px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+
+  .fm-upstream-focus-card {
+    border-radius: 14px;
+    border: 1px solid var(--card-bd);
+    background: var(--card-bg);
+    box-shadow: var(--card-shadow);
+    padding: 20px 22px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .fm-upstream-focus-card.is-origin { border-left: 4px solid var(--sky); }
+  .fm-upstream-focus-card.is-local { border-left: 4px solid var(--emerald); }
+  .fm-upstream-focus-card.is-concept { border-left: 4px solid var(--indigo); }
+  .fm-upstream-focus-card.is-assumption { border-left: 4px solid var(--amber); }
+  .fm-upstream-focus-card.is-context { border-left: 4px solid var(--slate); }
+  .fm-upstream-focus-card.is-audit { border-left: 4px solid var(--red); }
+
+  .fm-upstream-focus-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .fm-upstream-focus-title {
+    margin: 0;
+    font-size: 19px;
+    font-weight: 700;
+    color: var(--fg-primary);
+    line-height: 1.35;
+  }
+  .fm-upstream-focus-body {
+    margin: 0;
+    font-size: 14px;
+    line-height: 1.75;
+    color: var(--fg-secondary);
+    white-space: pre-wrap;
+  }
+
+  .fm-upstream-focus-sec-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--fg-muted);
+    margin-bottom: 8px;
+  }
+  .fm-upstream-capsule-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+    gap: 9px;
+  }
+  .fm-upstream-capsule {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    padding: 10px 12px;
+    border-radius: 11px;
+    border: 1px solid var(--card-bd);
+    background: var(--card-bg);
+    color: var(--fg-primary);
+    text-align: left;
+    cursor: pointer;
+    transition: border-color 120ms ease, background-color 120ms ease;
+  }
+  .fm-upstream-capsule:hover {
+    border-color: var(--sky);
+    background: var(--card-hover-bg);
+  }
+  .fm-upstream-capsule.is-local { border-left: 3px solid var(--emerald); }
+  .fm-upstream-capsule.is-concept { border-left: 3px solid var(--indigo); }
+  .fm-upstream-capsule.is-assumption { border-left: 3px solid var(--amber); }
+  .fm-upstream-capsule.is-context { border-left: 3px solid var(--slate); }
+  .fm-upstream-capsule.is-audit { border-left: 3px solid var(--red); }
+  .fm-upstream-capsule.is-origin { border-left: 3px solid var(--sky); }
+  .fm-upstream-capsule-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    font-size: 12.5px;
+    font-weight: 600;
+  }
+  .fm-upstream-capsule-rel {
+    font-size: 10px;
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: var(--pill-bg);
+    color: var(--fg-muted);
+    flex: 0 0 auto;
+  }
+  .fm-upstream-capsule-brief {
+    font-size: 11.5px;
+    color: var(--fg-secondary);
+    line-height: 1.45;
+  }
+
+  /* ── Window Footer ── */
+  .fm-upstream-foot {
+    flex: 0 0 38px;
+    height: 38px;
+    padding: 0 14px;
+    border-top: 1px solid var(--hairline);
+    background: var(--foot-bg);
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .fm-upstream-foot-meta {
+    font-size: 11.5px;
+    color: var(--fg-muted);
+    white-space: nowrap;
+    flex: 0 0 auto;
+  }
+  .foot-attribution {
+    flex: 1 1 auto;
+    min-width: 0;
+    text-align: center;
+    font-size: 11px;
+    color: var(--fg-subtle);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .fm-upstream-synth-btn {
+    flex: 0 0 auto;
+    padding: 4px 12px;
+    border-radius: 8px;
+    border: 1px solid rgba(56, 189, 248, .48);
+    background: var(--sky-soft);
+    color: var(--sky-fg);
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background-color 120ms ease;
+  }
+  .fm-upstream-synth-btn:hover {
+    background: rgba(14, 165, 233, .36);
+  }
+  .fm-upstream-synth-btn.active {
+    background: rgba(14, 165, 233, .42);
+    border-color: var(--sky);
+    color: #ffffff;
+  }
+
+  /* ── Subtle Toast ── */
+  .toast-pop {
+    position: fixed;
+    left: 50%;
+    bottom: 62px;
+    transform: translateX(-50%) translateY(8px);
+    padding: 7px 14px;
+    border-radius: 999px;
+    border: 1px solid rgba(56, 189, 248, .45);
+    background: rgba(18, 24, 38, .94);
+    color: #e0f2fe;
+    font-size: 12px;
+    font-weight: 500;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, .42);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 180ms ease, transform 180ms var(--ease-spring);
+    z-index: 60;
+  }
+  body[data-appearance="light"] .toast-pop {
+    background: rgba(255, 255, 255, .96);
+    color: #0369a1;
+    box-shadow: 0 10px 28px rgba(15, 23, 42, .16);
+  }
+  .toast-pop.is-show {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0);
+  }
+
+  /* ── Apple Frosted-Glass Welcome Wizard ── */
+  .wizard-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 100;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+    background: rgba(8, 12, 22, .56);
+    -webkit-backdrop-filter: blur(10px) saturate(140%);
+    backdrop-filter: blur(10px) saturate(140%);
+  }
+  body[data-appearance="light"] .wizard-backdrop {
+    background: rgba(15, 23, 42, .30);
+  }
+  .wizard-backdrop.is-open {
+    display: flex;
+    animation: wizardFadeIn 180ms var(--ease-apple) both;
+  }
+  @keyframes wizardFadeIn {
+    from { opacity: 0; }
+    to { opacity: 1; }
+  }
+  .wizard-modal {
+    width: min(700px, 100%);
+    max-height: min(88vh, 660px);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    border-radius: 18px;
+    background: linear-gradient(155deg, rgba(36, 42, 60, .90) 0%, rgba(19, 23, 35, .95) 100%);
+    border: 1px solid rgba(255, 255, 255, .20);
+    box-shadow: 0 32px 84px rgba(0, 0, 0, .62), inset 0 1px 0 rgba(255, 255, 255, .22);
+    -webkit-backdrop-filter: blur(34px) saturate(190%);
+    backdrop-filter: blur(34px) saturate(190%);
+    color: var(--fg-primary);
+    animation: wizardPopIn 220ms var(--ease-spring) both;
+  }
+  body[data-appearance="light"] .wizard-modal {
+    background: linear-gradient(155deg, rgba(255, 255, 255, .90) 0%, rgba(244, 248, 255, .94) 100%);
+    border-color: rgba(255, 255, 255, .95);
+    box-shadow: 0 28px 72px rgba(15, 23, 42, .22), inset 0 1px 0 rgba(255, 255, 255, 1);
+  }
+  @keyframes wizardPopIn {
+    from { opacity: 0; transform: translateY(10px) scale(.97); }
+    to { opacity: 1; transform: translateY(0) scale(1); }
+  }
+
+  .wizard-head {
+    flex: 0 0 auto;
+    padding: 18px 20px 14px;
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 14px;
+    border-bottom: 1px solid var(--hairline);
+    background: var(--head-bg);
+  }
+  .wizard-head-left {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+  }
+  .wizard-emblem {
+    flex: 0 0 38px;
+    width: 38px;
+    height: 38px;
+    border-radius: 11px;
+    background: linear-gradient(135deg, rgba(56, 189, 248, .26), rgba(129, 140, 248, .28));
+    border: 1px solid rgba(56, 189, 248, .44);
+    box-shadow: 0 6px 18px rgba(56, 189, 248, .20), inset 0 1px 0 rgba(255, 255, 255, .28);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--sky-fg);
+  }
+  body[data-appearance="light"] .wizard-emblem {
+    background: linear-gradient(135deg, rgba(2, 132, 199, .14), rgba(79, 70, 229, .14));
+    border-color: rgba(2, 132, 199, .32);
+    color: #0284c7;
+  }
+  .wizard-title-block {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .wizard-title-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .wizard-title {
+    margin: 0;
+    font-size: 17px;
+    font-weight: 700;
+    letter-spacing: -.01em;
+    color: var(--fg-primary);
+    line-height: 1.25;
+  }
+  .wizard-ver-pill {
+    display: inline-flex;
+    align-items: center;
+    height: 21px;
+    padding: 0 9px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 600;
+    background: var(--sky-soft);
+    border: 1px solid rgba(56, 189, 248, .42);
+    color: var(--sky-fg);
+    white-space: nowrap;
+  }
+  .wizard-subtitle {
+    margin: 0;
+    font-size: 12px;
+    color: var(--fg-muted);
+    line-height: 1.4;
+  }
+  .wizard-close {
+    flex: 0 0 28px;
+    width: 28px;
+    height: 28px;
+    border-radius: 999px;
+    border: 1px solid var(--pill-bd);
+    background: var(--pill-bg);
+    color: var(--fg-muted);
+    font-size: 17px;
+    line-height: 1;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    transition: background-color 120ms ease, color 120ms ease;
+  }
+  .wizard-close:hover {
+    background: var(--pill-hover);
+    color: var(--fg-primary);
+  }
+
+  .wizard-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 16px 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 13px;
+  }
+  .wizard-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  @media (max-width: 620px) {
+    .wizard-grid { grid-template-columns: 1fr; }
+  }
+  .wizard-item {
+    border-radius: 12px;
+    border: 1px solid var(--hairline-strong);
+    background: rgba(255, 255, 255, .04);
+    padding: 12px 13px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  body[data-appearance="light"] .wizard-item {
+    background: rgba(255, 255, 255, .72);
+    border-color: rgba(15, 23, 42, .10);
+  }
+  .wizard-item-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .wizard-item-num {
+    flex: 0 0 22px;
+    width: 22px;
+    height: 22px;
+    border-radius: 7px;
+    font-size: 11px;
+    font-weight: 700;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .wizard-item-num.is-sky { background: var(--sky-soft); color: var(--sky-fg); border: 1px solid rgba(56, 189, 248, .35); }
+  .wizard-item-num.is-indigo { background: var(--indigo-soft); color: var(--indigo-fg); border: 1px solid rgba(129, 140, 248, .35); }
+  .wizard-item-num.is-emerald { background: var(--emerald-soft); color: var(--emerald-fg); border: 1px solid rgba(52, 211, 153, .35); }
+  .wizard-item-num.is-red { background: var(--red-soft); color: var(--red-fg); border: 1px solid rgba(248, 113, 113, .35); }
+  .wizard-item-title {
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--fg-primary);
+    line-height: 1.3;
+  }
+  .wizard-item-desc {
+    margin: 0;
+    font-size: 12px;
+    line-height: 1.6;
+    color: var(--fg-secondary);
+  }
+  .wizard-item-desc strong {
+    color: var(--fg-primary);
+    font-weight: 600;
+  }
+  .wizard-code-chip {
+    display: inline-block;
+    padding: 0 5px;
+    border-radius: 5px;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 600;
+    background: var(--emerald-soft);
+    color: var(--emerald-fg);
+    border: 1px solid rgba(52, 211, 153, .30);
+  }
+  .wizard-kbd-pair {
+    white-space: nowrap;
+  }
+  .wizard-kbd {
+    display: inline-block;
+    padding: 0 5px;
+    border-radius: 5px;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    background: var(--pill-bg);
+    border: 1px solid var(--hairline-strong);
+    color: var(--fg-primary);
+  }
+
+  .wizard-note {
+    border-radius: 10px;
+    border: 1px solid var(--hairline);
+    background: rgba(148, 163, 184, .09);
+    padding: 9px 12px;
+    font-size: 11.5px;
+    line-height: 1.58;
+    color: var(--fg-muted);
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+  }
+  body[data-appearance="light"] .wizard-note {
+    background: rgba(15, 23, 42, .045);
+  }
+  .wizard-note-ico {
+    flex: 0 0 auto;
+    margin-top: 1px;
+    color: var(--sky);
+  }
+
+  .wizard-foot {
+    flex: 0 0 auto;
+    padding: 12px 20px 14px;
+    border-top: 1px solid var(--hairline);
+    background: var(--foot-bg);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .wizard-check {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 12px;
+    color: var(--fg-secondary);
+    cursor: pointer;
+    user-select: none;
+  }
+  .wizard-check input {
+    width: 14px;
+    height: 14px;
+    accent-color: #0ea5e9;
+    color-scheme: dark;
+    cursor: pointer;
+    margin: 0;
+  }
+  body[data-appearance="light"] .wizard-check input {
+    color-scheme: light;
+  }
+  .wizard-foot-right {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .wizard-esc-hint {
+    font-size: 11px;
+    color: var(--fg-subtle);
+  }
+  .wizard-cta {
+    height: 32px;
+    padding: 0 18px;
+    border-radius: 999px;
+    border: 1px solid rgba(56, 189, 248, .65);
+    background: linear-gradient(135deg, #0ea5e9, #3b82f6);
+    color: #ffffff;
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+    box-shadow: 0 6px 18px rgba(14, 165, 233, .36), inset 0 1px 0 rgba(255, 255, 255, .28);
+    transition: transform 120ms ease, box-shadow 120ms ease, filter 120ms ease;
+  }
+  .wizard-cta:hover {
+    filter: brightness(1.08);
+    box-shadow: 0 8px 22px rgba(14, 165, 233, .48), inset 0 1px 0 rgba(255, 255, 255, .34);
+  }
+  .wizard-cta:active {
+    transform: scale(.98);
+  }
+
+  /* Custom thin scrollbars */
+  ::-webkit-scrollbar { width: 6px; height: 6px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, .32); border-radius: 999px; }
+  ::-webkit-scrollbar-thumb:hover { background: rgba(148, 163, 184, .52); }
+</style>
+</head>
+<body data-appearance="dark">
+<div class="app-shell">
+  <!-- ── Top Scenario & Theme Bar ── -->
+  <header class="top-bar">
+    <div class="demo-nav-group">
+      <a class="demo-back" href="./index.html">← 试玩目录</a>
+      <div class="demo-assist-wrap" id="demoAssistWrap">
+        <button type="button" class="demo-pill-btn" id="btnDemoAssist" aria-haspopup="menu" aria-expanded="false">演示辅助 ▾</button>
+        <div class="demo-assist-menu" id="demoAssistMenu" role="menu" aria-label="演示辅助预设菜单">
+          <div class="demo-assist-sec">切换 5 组真实溯源案例</div>
+          <button type="button" class="demo-assist-item" role="menuitem" data-assist-case="case-mxdbiksj">
+            <span class="demo-assist-item-text">文学 1：想摸却不敢摸的头（《白色相簿2》3016.txt）</span>
+            <span class="demo-assist-check" aria-hidden="true">✓</span>
+          </button>
+          <button type="button" class="demo-assist-item" role="menuitem" data-assist-case="case-mxdbn1h8">
+            <span class="demo-assist-item-text">文学 2：被拒之后的温柔照顾（3017.txt）</span>
+            <span class="demo-assist-check" aria-hidden="true">✓</span>
+          </button>
+          <button type="button" class="demo-assist-item" role="menuitem" data-assist-case="case-mxdbnxvl">
+            <span class="demo-assist-item-text">文学 3：被拒后的求抛弃（3017.txt）</span>
+            <span class="demo-assist-check" aria-hidden="true">✓</span>
+          </button>
+          <button type="button" class="demo-assist-item" role="menuitem" data-assist-case="code-01-readonly-sandbox">
+            <span class="demo-assist-item-text">代码 1：只读看守拦截待批（dsh-pinocchio 自指溯源）</span>
+            <span class="demo-assist-check" aria-hidden="true">✓</span>
+          </button>
+          <button type="button" class="demo-assist-item" role="menuitem" data-assist-case="code-04-prism-mutation-watchers">
+            <span class="demo-assist-item-text">代码 2：改文件前为何先关监视（Windows fs.watch 陷阱）</span>
+            <span class="demo-assist-check" aria-hidden="true">✓</span>
+          </button>
+          <div class="demo-assist-sep" role="separator"></div>
+          <div class="demo-assist-sec">一键体验隐藏操作 / 预设场景</div>
+          <button type="button" class="demo-assist-item" role="menuitem" data-assist-preset="expand-depth2">
+            <span class="demo-assist-item-text">预设：触发「继续向上追溯」展开二层基础假设</span>
+            <span class="demo-assist-tag">二层追溯</span>
+          </button>
+          <button type="button" class="demo-assist-item" role="menuitem" data-assist-preset="audit-and-synth">
+            <span class="demo-assist-item-text">预设：开启 🚩 审计红线冲突边 + ⚡ 汇聚回原点总结</span>
+            <span class="demo-assist-tag">红线+总结</span>
+          </button>
+          <button type="button" class="demo-assist-item" role="menuitem" data-assist-preset="focus-view">
+            <span class="demo-assist-item-text">预设：切换「📄 单卡精读」聚焦视图</span>
+            <span class="demo-assist-tag">单卡精读</span>
+          </button>
+          <button type="button" class="demo-assist-item" role="menuitem" data-assist-preset="arrange-and-theme">
+            <span class="demo-assist-item-text">预设：自由拖拽卡片后一键「⊞ 自动整理」</span>
+            <span class="demo-assist-tag">整理+换肤</span>
+          </button>
+          <button type="button" class="demo-assist-item" role="menuitem" data-assist-preset="reopen-wizard">
+            <span class="demo-assist-item-text">重新打开功能引导</span>
+            <span class="demo-assist-tag">? 导览</span>
+          </button>
+        </div>
+      </div>
+      <button type="button" class="demo-pill-btn" id="btnDemoGuide" title="打开功能引导向导">? 导览</button>
+    </div>
+    <div class="brand-chip">
+      <span class="brand-dot" aria-hidden="true"></span>
+      <span>溯流 · 证据墙</span>
+      <span class="brand-ver">v0.7.3</span>
+    </div>
+    <nav class="case-switcher" id="caseSwitcher" aria-label="演示案例切换"></nav>
+    <button type="button" class="theme-btn" id="themeToggle" title="切换深浅毛玻璃外观">🌙 深色毛玻璃</button>
+  </header>
+
+  <!-- ── Floating Evidence Board Window ── -->
+  <main class="stage-wrap">
+    <section class="fm-upstream-float" aria-label="溯流证据墙演示窗口">
+      <!-- Window Header -->
+      <header class="fm-upstream-head">
+        <div class="fm-traffic-lights" aria-hidden="true">
+          <span class="tl-dot r"></span>
+          <span class="tl-dot y"></span>
+          <span class="tl-dot g"></span>
+        </div>
+        <div class="fm-upstream-title-wrap">
+          <span class="fm-upstream-title" id="winTitle">想摸却不敢摸的头</span>
+          <span class="fm-upstream-origin-anchor" id="winAnchor">white-album-2/3016.txt · L878–885</span>
+        </div>
+
+        <div class="fm-upstream-seg" role="tablist" aria-label="证据墙视图切换">
+          <button type="button" role="tab" class="fm-upstream-seg-btn active" id="tabBoard" aria-selected="true">🕸️ 证据墙</button>
+          <button type="button" role="tab" class="fm-upstream-seg-btn" id="tabFocus" aria-selected="false">📄 单卡精读</button>
+        </div>
+
+        <span class="head-spacer"></span>
+
+        <span class="specguard-pill" id="specGuardPill" title="SpecGuard 磁盘坐标反幻觉校验">✓ 4/4 原文坐标已核验</span>
+        <button type="button" class="fm-upstream-pill-btn" id="auditToggleBtn" title="开关严谨审计红线（展示隐含前提与冲突节点）">🚩 红线</button>
+      </header>
+
+      <!-- Dismissible Interactive Hint (auto-hidden in ?shot=1) -->
+      <div class="demo-hint-banner" id="hintBanner">
+        <span>💡 拖拽任意卡片自由布阵（连线实时跟随）· 点击卡片查看右侧 SpecGuard 原文铁证抽屉 · 双击卡片切换单卡精读 · 支持滚轮缩放与画布平移</span>
+        <button type="button" class="demo-hint-close" id="hintClose" aria-label="关闭提示">×</button>
+      </div>
+
+      <!-- Synthesis Conclusion Bar -->
+      <div class="fm-upstream-synth-bar" id="synthBar" role="region" aria-label="顺流汇聚总结">
+        <span class="fm-upstream-synth-badge">⚡ 顺流串联</span>
+        <span class="fm-upstream-synth-text" id="synthText"></span>
+        <button type="button" class="fm-upstream-synth-close" id="synthClose" aria-label="收起顺流串联">×</button>
+      </div>
+
+      <!-- Body: Canvas View + Slide-in Drawer OR Single-Card Focus View -->
+      <div class="fm-upstream-body">
+        <!-- View 1: Detective Evidence Board Canvas -->
+        <div class="fm-upstream-board-wrap" id="boardWrap">
+          <div class="fm-upstream-board" id="boardCanvas">
+            <div class="fm-upstream-stage" id="boardStage">
+              <svg class="fm-upstream-edges" id="boardEdges" aria-hidden="true"></svg>
+              <div id="boardCards"></div>
+            </div>
+
+            <!-- Canvas Zoom & Auto-Arrange Controls -->
+            <div class="fm-upstream-canvas-tools" id="canvasTools">
+              <button type="button" class="fm-upstream-tool-btn" id="btnZoomOut" title="缩小">−</button>
+              <span class="fm-upstream-zoom-val" id="zoomVal">100%</span>
+              <button type="button" class="fm-upstream-tool-btn" id="btnZoomIn" title="放大">+</button>
+              <span class="tool-sep" aria-hidden="true"></span>
+              <button type="button" class="fm-upstream-tool-btn" id="btnAutoArrange" title="重置视野并自动整理排布">⊞ 自动整理</button>
+            </div>
+
+            <!-- Semantic Edge Legend -->
+            <div class="canvas-legend" aria-hidden="true">
+              <span class="legend-item"><span class="legend-line"></span>定义构成</span>
+              <span class="legend-item"><span class="legend-line is-prove"></span>证据推导</span>
+              <span class="legend-item"><span class="legend-line is-context"></span>语境动机</span>
+              <span class="legend-item"><span class="legend-line is-conflict"></span>隐含前提/冲突</span>
+            </div>
+          </div>
+
+          <!-- Right Slide-in Detail Drawer -->
+          <aside class="fm-upstream-drawer" id="detailDrawer" aria-label="节点证据详情"></aside>
+        </div>
+
+        <!-- View 2: Single-Card Focus Reading View -->
+        <div class="fm-upstream-focus" id="focusView">
+          <nav class="fm-upstream-crumbs" aria-label="溯流路径面包屑">
+            <div class="crumbs-chain" id="focusCrumbs"></div>
+            <div class="focus-nav-group">
+              <button type="button" class="fm-upstream-act-btn" id="btnFocusPrev" title="上一张卡片 (←)">← 上一张</button>
+              <span class="focus-nav-idx" id="focusNavIdx">1 / 6</span>
+              <button type="button" class="fm-upstream-act-btn" id="btnFocusNext" title="下一张卡片 (→)">下一张 →</button>
+            </div>
+          </nav>
+          <div class="fm-upstream-focus-scroll">
+            <div class="focus-container" id="focusContent"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Window Footer -->
+      <footer class="fm-upstream-foot">
+        <span class="fm-upstream-foot-meta" id="footMeta">已探索 5 个上游节点 · 已读 0/6 · 只读检索 30 次</span>
+        <span class="foot-attribution" id="footAttribution">文学演示引文节选自《WHITE ALBUM2》，仅作溯流证据墙跨文本检索示例</span>
+        <button type="button" class="fm-upstream-synth-btn" id="btnSynthToggle">⚡ 汇聚回原点总结</button>
+      </footer>
+    </section>
+  </main>
+</div>
+
+<div class="toast-pop" id="toastPop" role="status" aria-live="polite"></div>
+
+<!-- ── Apple Frosted-Glass Welcome Wizard (Hidden in ?shot=1) ── -->
+<div class="wizard-backdrop" id="wizardBackdrop" role="dialog" aria-modal="true" aria-labelledby="wizardTitle" aria-hidden="true">
+  <div class="wizard-modal">
+    <header class="wizard-head">
+      <div class="wizard-head-left">
+        <div class="wizard-emblem" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="5" cy="6" r="2.5"></circle>
+            <circle cx="5" cy="18" r="2.5"></circle>
+            <circle cx="19" cy="12" r="3"></circle>
+            <path d="M7.5 6.8 C12 7.5 12 11.2 16 11.8"></path>
+            <path d="M7.5 17.2 C12 16.5 12 12.8 16 12.2"></path>
+          </svg>
+        </div>
+        <div class="wizard-title-block">
+          <div class="wizard-title-row">
+            <h2 class="wizard-title" id="wizardTitle">溯流 · 证据墙 · 交互演示</h2>
+            <span class="wizard-ver-pill">匹配 v0.7.3 · 简化演示</span>
+          </div>
+          <p class="wizard-subtitle">跨章节长篇文学 &amp; 本项目源码只读溯源 · 侦探证据墙与 SpecGuard 坐标反幻觉核验</p>
+        </div>
+      </div>
+      <button type="button" class="wizard-close" id="btnWizardClose" aria-label="关闭功能引导" title="关闭 (Esc)">×</button>
+    </header>
+
+    <div class="wizard-body">
+      <div class="wizard-grid">
+        <section class="wizard-item">
+          <div class="wizard-item-head">
+            <span class="wizard-item-num is-sky">1</span>
+            <span class="wizard-item-title">5 组真实评测溯源案例</span>
+          </div>
+          <p class="wizard-item-desc">顶栏一键切换 <strong>3 组《白色相簿2》长篇文学跨章溯源</strong>与 <strong>2 组本项目源码溯源</strong>，直观展示同一引擎既能读小说也能查代码调用链。</p>
+        </section>
+
+        <section class="wizard-item">
+          <div class="wizard-item-head">
+            <span class="wizard-item-num is-indigo">2</span>
+            <span class="wizard-item-title">左向右推理画布与 4 类语义连线</span>
+          </div>
+          <p class="wizard-item-desc">每张卡片均可自由拖动（贝塞尔连线实时跟随），支持滚轮缩放、画布平移与一键「自动整理」，按「定义构成 / 证据推导 / 语境动机 / 隐含冲突」区分边色。</p>
+        </section>
+
+        <section class="wizard-item">
+          <div class="wizard-item-head">
+            <span class="wizard-item-num is-emerald">3</span>
+            <span class="wizard-item-title">SpecGuard 原文坐标核验 &amp; 深度追问</span>
+          </div>
+          <p class="wizard-item-desc">点击任意卡片在右侧抽屉查看 <span class="wizard-code-chip">✓ 原文坐标已核验</span> 与精确行号切片，可点击「继续向上追溯」展开二层前置假设，或标记已读。</p>
+        </section>
+
+        <section class="wizard-item">
+          <div class="wizard-item-head">
+            <span class="wizard-item-num is-red">4</span>
+            <span class="wizard-item-title">红线审计、单卡精读与汇聚总结</span>
+          </div>
+          <p class="wizard-item-desc">顶栏可切「📄 单卡精读」逐卡深入（支持方向键 <span class="wizard-kbd-pair"><kbd class="wizard-kbd">←</kbd>/<kbd class="wizard-kbd">→</kbd></span>），点击「🚩 红线」叠加隐含前提冲突卡，点击右下角「⚡ 汇聚回原点总结」综合全墙证据。</p>
+        </section>
+      </div>
+
+      <div class="wizard-note">
+        <span class="wizard-note-ico" aria-hidden="true">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="10"></circle>
+            <line x1="12" y1="16" x2="12" y2="12"></line>
+            <line x1="12" y1="8" x2="12.01" y2="8"></line>
+          </svg>
+        </span>
+        <span>本演示采用预先采集的真实只读 Agent 溯源数据（已脱敏路径并过滤敏感片段），不含实机的任意划词即时启动只读沙箱与磁盘跳转；「演示辅助」可一键触发二层追溯与红线审计。</span>
+      </div>
+    </div>
+
+    <footer class="wizard-foot">
+      <label class="wizard-check">
+        <input type="checkbox" id="wizardDontShow" />
+        <span>本次会话不再自动弹出</span>
+      </label>
+      <div class="wizard-foot-right">
+        <span class="wizard-esc-hint">Esc 或点击空白处关闭</span>
+        <button type="button" class="wizard-cta" id="btnWizardStart">开始试玩</button>
+      </div>
+    </footer>
+  </div>
+</div>
+
+<script>
+(function () {
+  'use strict';
+
+  /* ═══════════════════════════════════════════════════════════════════════
+   * 1. Semantic Metadata (Matches Pinocchio v0.7.3 board-canvas.js)
+   * ═══════════════════════════════════════════════════════════════════════ */
+  var KIND_META = {
+    origin:     { icon: '★',  label: '原点',     cls: 'is-origin' },
+    local:      { icon: '📍', label: '原文铁证', cls: 'is-local' },
+    concept:    { icon: '🧱', label: '前置概念', cls: 'is-concept' },
+    assumption: { icon: '🏛️', label: '基础假设', cls: 'is-assumption' },
+    context:    { icon: '🌐', label: '语境目的', cls: 'is-context' },
+    audit:      { icon: '⚠️', label: '审计红线', cls: 'is-audit' }
+  };
+
+  var EDGE_META = {
+    define:   { label: '定义构成',     cls: 'is-define' },
+    prove:    { label: '证据推导',     cls: 'is-prove' },
+    context:  { label: '语境动机',     cls: 'is-context' },
+    conflict: { label: '隐含前提/冲突', cls: 'is-conflict' }
+  };
+
+  /* ═══════════════════════════════════════════════════════════════════════
+   * 2. Five Authentic v7 Scenarios (3 Literary + 2 Codebase, Sanitized)
+   * ═══════════════════════════════════════════════════════════════════════ */
+  var CASES = [
+    /* ── Case 1 (Default / ?shot=1): case-mxdbiksj ── */
+    {
+      id: 'case-mxdbiksj',
+      group: 'literature',
+      tabBadge: '文学 1',
+      tabLabel: '想摸却不敢摸的头',
+      title: '想摸却不敢摸的头',
+      originFile: 'white-album-2/3016.txt',
+      originLineStart: 878,
+      originLineEnd: 885,
+      defaultSelectedId: 'n2',
+      toolCallsCount: 30,
+      isCode: false,
+      attribution: '文学演示引文节选自《WHITE ALBUM2》，仅作溯流证据墙跨文本检索示例',
+      synthesisText: '从 3013.txt「只求来听一次独奏会便永别」的约定出发，到 3015.txt 春希因恐惧面对真心而逃向雪菜，再到 3016.txt 和纱伤手崩溃、昏迷时他早已逾越界线吻向伤口、醒来挥拳被死死扣住双腕——五条跨章证据层层收束：此刻他「连摸头都不敢」，表面是双手被占，实质是一旦抬手安慰就等于向她表态，彻底击碎与雪菜三年的承诺。',
+      nodes: [
+        {
+          nodeId: 'origin',
+          kind: 'origin',
+          depth: 0,
+          label: '想摸却不敢摸的头',
+          brief35: '春希是负责采访当红钢琴家冬马和纱的杂志编辑；她搬走前邀他去听最后的独奏会，他却临阵逃回女友雪菜身边。',
+          summary150: '春希是负责采访当红钢琴家冬马和纱的杂志编辑；她搬走前邀他去听最后的独奏会，他却临阵逃回女友雪菜身边。此刻他找到高烧崩溃、挥拳打他的和纱，只能扣住她受伤的双手，任她哭到失控，自己连摸头安慰都不敢。',
+          sourcePath: 'white-album-2/3016.txt',
+          sourceLineStart: 878,
+          sourceLineEnd: 885,
+          sourceVerified: true,
+          sourceQuote: '明明已经悲伤成了这副模样……\n可我却因为双手被占着，\n连抚摸痛哭流涕的和纱的头都做不到。\n……当然，我也明白，现在要是摸了她的头，\n无论从哪种意义上都会酿成无法挽回的后果。\n即便如此，我的手还是好几次险些松开和纱的手腕，\n每一次我都咬紧牙关强忍下来，\n切齿压抑着满心的不甘。',
+          sourceSlice: [
+            { ln: 876, text: '春希：「……」', hit: false },
+            { ln: 878, text: '明明已经悲伤成了这副模样……', hit: true },
+            { ln: 879, text: '可我却因为双手被占着，', hit: true },
+            { ln: 880, text: '连抚摸痛哭流涕的和纱的头都做不到。', hit: true },
+            { ln: 881, text: '……当然，我也明白，现在要是摸了她的头，', hit: true },
+            { ln: 882, text: '无论从哪种意义上都会酿成无法挽回的后果。', hit: true },
+            { ln: 883, text: '即便如此，我的手还是好几次险些松开和纱的手腕，', hit: true },
+            { ln: 884, text: '每一次我都咬紧牙关强忍下来，', hit: true },
+            { ln: 885, text: '切齿压抑着满心的不甘。', hit: true }
+          ]
+        },
+        {
+          nodeId: 'n1',
+          kind: 'context',
+          depth: 1,
+          label: '她最后的演奏会',
+          brief35: '搬走前她只求他来听一次钢琴，然后永别',
+          summary150: '音乐会前，和纱把话说到最绝：只要春希来听她弹琴就好；这是她搬走前的最后一面，之后就此告别。春希的到场，是她给这段感情留下的唯一体面出口。',
+          sourcePath: 'white-album-2/3013.txt',
+          sourceLineStart: 2820,
+          sourceLineEnd: 2851,
+          sourceVerified: true,
+          sourceQuote: '「演奏会…要来听啊」……「只要你来听我弹钢琴就好」……「所以这一次，这一次真的…到此为止，再见了」',
+          sourceSlice: [
+            { ln: 2819, text: '和纱', hit: false },
+            { ln: 2820, text: '「演奏会…要来听啊」', hit: true },
+            { ln: 2823, text: '回去的路上，我们俩一直沉默不语。', hit: true },
+            { ln: 2826, text: '「只要你来就好。只要你来听我弹钢琴就好」', hit: true },
+            { ln: 2836, text: '「今晚起我就要住进场馆附近的酒店了。剩下两天，我只想专心准备演奏会」', hit: true },
+            { ln: 2841, text: '「演奏会结束后，搬家公司会来把行李运走。…我不会再回那间公寓了」', hit: true },
+            { ln: 2846, text: '和纱脸上挂着一抹轻描淡写的笑容。只是拼命咬紧牙关挤出的笑容。', hit: true },
+            { ln: 2850, text: '「所以这一次，这一次真的…到此为止，再见了」', hit: true },
+            { ln: 2852, text: '然后，将那句被她自己推翻过无数次的宣言，执拗地又重复了一遍。', hit: false }
+          ]
+        },
+        {
+          nodeId: 'n2',
+          kind: 'context',
+          depth: 1,
+          label: '他逃向雪菜',
+          brief35: '他怕自己拒绝不了和纱，于是躲进雪菜身边',
+          summary150: '可春希没有去。他害怕那个无法拒绝和纱、仍真心喜欢她的自己，于是逃到雪菜身边，用好不容易得来的三年幸福压住动摇——这正是和纱哭问「为什么没来」的直接原因。',
+          sourcePath: 'white-album-2/3015.txt',
+          sourceLineStart: 1005,
+          sourceLineEnd: 1027,
+          sourceVerified: true,
+          sourceQuote: '我害怕无法拒绝和纱的自己。我害怕依然真心喜欢着和纱的自己。……所以我没有去见和纱，而是来见了雪菜。我没有去听和纱的钢琴，而是来听了雪菜的声音。',
+          sourceSlice: [
+            { ln: 1005, text: '而且我…', hit: true },
+            { ln: 1006, text: '我害怕和和纱在一起时的自己。', hit: true },
+            { ln: 1013, text: '我害怕无法拒绝和纱的自己。', hit: true },
+            { ln: 1014, text: '我害怕依然真心喜欢着和纱的自己。', hit: true },
+            { ln: 1015, text: '我害怕如果我真心面对和纱，', hit: true },
+            { ln: 1016, text: '究竟会发生什么，看不清未来的恐惧令我战栗…', hit: true },
+            { ln: 1023, text: '所以我没有去见和纱，而是来见了雪菜。', hit: true },
+            { ln: 1024, text: '我没有去听和纱的钢琴，而是来听了雪菜的声音。', hit: true },
+            { ln: 1025, text: '因为此刻的幸福…', hit: true },
+            { ln: 1026, text: '花了整整三年才好不容易得到的幸福，', hit: true },
+            { ln: 1027, text: '我绝对不想失去。', hit: true }
+          ]
+        },
+        {
+          nodeId: 'n3',
+          kind: 'local',
+          depth: 1,
+          label: '扣住双手的由来',
+          brief35: '她带伤挥拳，他抓住双腕，自己也动弹不得',
+          summary150: '和纱醒来后挥拳打他，那只右手本就被玻璃割成重伤仍不肯收手。春希先抓右腕再抓左腕，把她双手按死，自己也被她压在地上——所以想摸头时，他的双手确实腾不出来。',
+          sourcePath: 'white-album-2/3016.txt',
+          sourceLineStart: 756,
+          sourceLineEnd: 789,
+          sourceVerified: true,
+          sourceQuote: '那只右手，正狠狠地朝我的脸颊挥来。……那只本该受了重伤的右手。……继右臂之后，我又抓住了她的左手手腕，夺去了和纱双手的自由。',
+          sourceSlice: [
+            { ln: 756, text: '那只右手，正狠狠地朝我的脸颊挥来。', hit: true },
+            { ln: 757, text: '……那只本该受了重伤的右手。', hit: true },
+            { ln: 765, text: '她压在被推倒的我身上，这回连左手也挥起了拳头。', hit: true },
+            { ln: 768, text: '和纱：「为什么你没来！？我的……我的！」', hit: true },
+            { ln: 775, text: '春希：「我不是叫你住手了吗！你知不知道自己的手指值多少钱啊！？」', hit: true },
+            { ln: 783, text: '和纱：「放开……放开我啊！」', hit: true },
+            { ln: 785, text: '春希：「怎么可能放开！」', hit: true },
+            { ln: 786, text: '继右臂之后，我又抓住了她的左手手腕，夺去了和纱双手的自由。', hit: true },
+            { ln: 788, text: '……而我作为夺去和纱双臂自由的代价，交出了自己身体的自由。', hit: true }
+          ]
+        },
+        {
+          nodeId: 'n4',
+          kind: 'local',
+          depth: 1,
+          label: '早已越界的吻',
+          brief35: '她昏迷时他吻了她受伤的手，界线已破',
+          summary150: '她昏迷时，春希先替她处理伤口上的血，最后变成了吻。那已不是单纯照料，而是他越过了自己划的界线：温柔里掺进了男女之情，只差一个动作就会决堤。',
+          sourcePath: 'white-album-2/3016.txt',
+          sourceLineStart: 684,
+          sourceLineEnd: 706,
+          sourceVerified: true,
+          sourceQuote: '这举动里倾注的，绝不只是对和纱的关心，还有着另一种截然不同的感情。……而是落向伤口的……落向和纱的，吻。',
+          sourceSlice: [
+            { ln: 684, text: '起初，我只是想把自己滴落的水珠擦拭干净。', hit: true },
+            { ln: 686, text: '只是想给伤口消消毒。只是想确认里面有没有残留的碎玻璃。', hit: true },
+            { ln: 690, text: '若是为了抹去自责，这未免太过自私。', hit: true },
+            { ln: 691, text: '若是为了传达安心，这未免太过激烈。', hit: true },
+            { ln: 692, text: '而若是想传达除此之外更强烈的感情，又实在太缺乏觉悟——便是这样一种行为。', hit: true },
+            { ln: 698, text: '然而，这分明是逾越了自己所划界线的行为。', hit: true },
+            { ln: 699, text: '我，又动摇了。', hit: true },
+            { ln: 700, text: '这举动里倾注的，绝不只是对和纱的关心，还有着另一种截然不同的感情。', hit: true },
+            { ln: 704, text: '可我现在所做的，却不属于其中任何一种态度，', hit: true },
+            { ln: 706, text: '而是落向伤口的……落向和纱的，吻。', hit: true }
+          ]
+        },
+        {
+          nodeId: 'n5',
+          kind: 'concept',
+          depth: 1,
+          label: '摸头等于表态',
+          brief35: '此刻的安慰就是选择，落下手便再无退路',
+          summary150: '正因如此，摸头在这里不是长辈式安慰，而是恋人式的接纳。她高烧失控，任何温柔都会被放大成承诺；手一落下，等于告诉和纱「我选你」，她不会再放手，他对雪菜的承诺也随之崩塌。这才是他咬紧牙关不敢松手的真正逻辑。',
+          sourcePath: '',
+          sourceLineStart: null,
+          sourceLineEnd: null,
+          sourceVerified: false,
+          sourceQuote: ''
+        }
+      ],
+      edges: [
+        { edgeId: 'e1', fromNodeId: 'n1', toNodeId: 'origin', relation: 'context', label: '她哭泣的由头', isAudit: false },
+        { edgeId: 'e2', fromNodeId: 'n2', toNodeId: 'origin', relation: 'context', label: '缺席的直接原因', isAudit: false },
+        { edgeId: 'e3', fromNodeId: 'n3', toNodeId: 'origin', relation: 'define',  label: '双手被占', isAudit: false },
+        { edgeId: 'e4', fromNodeId: 'n4', toNodeId: 'origin', relation: 'prove',   label: '越界的前科', isAudit: false },
+        { edgeId: 'e5', fromNodeId: 'n5', toNodeId: 'origin', relation: 'define',  label: '为何不能摸', isAudit: false }
+      ],
+      expansions: {
+        n1: {
+          node: {
+            nodeId: 'exp_n1',
+            kind: 'assumption',
+            depth: 2,
+            label: '屡次推翻的永别宣言',
+            brief35: '这句「到此为止」此前已被两人彼此推翻过无数次',
+            summary150: '和纱说出「到此为止，再见了」并非心如止水，而是建立在「你只要来听完这场琴我就死心」的最后契约之上。春希爽约，恰恰撕毁了她给自己准备的体面退场条件。',
+            sourcePath: 'white-album-2/3013.txt',
+            sourceLineStart: 2852,
+            sourceLineEnd: 2854,
+            sourceVerified: true,
+            sourceQuote: '然后，将那句被她自己推翻过无数次…也被我推翻过无数次的宣言，执拗地又重复了一遍。',
+            sourceSlice: [
+              { ln: 2850, text: '「所以这一次，这一次真的…到此为止，再见了」', hit: false },
+              { ln: 2852, text: '然后，将那句被她自己推翻过无数次…', hit: true },
+              { ln: 2853, text: '也被我推翻过无数次的宣言，', hit: true },
+              { ln: 2854, text: '执拗地又重复了一遍。', hit: true }
+            ]
+          },
+          edge: { edgeId: 'e_exp_n1', fromNodeId: 'exp_n1', toNodeId: 'n1', relation: 'context', label: '未竟的执念', isAudit: false }
+        },
+        n2: {
+          node: {
+            nodeId: 'exp_n2',
+            kind: 'assumption',
+            depth: 2,
+            label: '三年修补的脆弱平衡',
+            brief35: '与雪菜的幸福建立在「绝不直面和纱」的隐含前提上',
+            summary150: '春希用三年才与雪菜重新拼凑出安稳日常，但这份平静有一个极脆弱的前提：只要不去听她的琴、不见她的人，就可以假装过去的感情已经结痂。一旦直面和纱，平衡立刻失守。',
+            sourcePath: '',
+            sourceLineStart: null,
+            sourceLineEnd: null,
+            sourceVerified: false,
+            sourceQuote: ''
+          },
+          edge: { edgeId: 'e_exp_n2', fromNodeId: 'exp_n2', toNodeId: 'n2', relation: 'prove', label: '不敢破局的前提', isAudit: false }
+        },
+        n3: {
+          node: {
+            nodeId: 'exp_n3',
+            kind: 'local',
+            depth: 2,
+            label: '砸窗割伤的右手',
+            brief35: '她攥石头砸玻璃闯进旧宅，右手手背早已割开流血',
+            summary150: '春希死活不肯放开她手腕，并非怕挨打，而是因为她用来挥拳的正是那只刚刚被玻璃割伤、关乎钢琴家生涯的右手。护住她的手与护住理性在这里拧成了死结。',
+            sourcePath: 'white-album-2/3016.txt',
+            sourceLineStart: 645,
+            sourceLineEnd: 651,
+            sourceVerified: true,
+            sourceQuote: '最让我如遭抓心挠肺般剧痛的，是印在她右手手背上的、暗红色的诅咒印记……连赖以为生的右手都狠狠割伤了……',
+            sourceSlice: [
+              { ln: 645, text: '最让我如遭抓心挠肺般剧痛的，', hit: true },
+              { ln: 646, text: '是印在她右手手背上的、暗红色的诅咒印记。', hit: true },
+              { ln: 650, text: '大概是手里攥着石头砸破玻璃时，', hit: true },
+              { ln: 651, text: '连赖以为生的右手都狠狠割伤了……', hit: true }
+            ]
+          },
+          edge: { edgeId: 'e_exp_n3', fromNodeId: 'exp_n3', toNodeId: 'n3', relation: 'prove', label: '伤手出处', isAudit: false }
+        },
+        n4: {
+          node: {
+            nodeId: 'exp_n4',
+            kind: 'assumption',
+            depth: 2,
+            label: '理智堤坝早有裂痕',
+            brief35: '照料与越界之间只隔一层自我说服的薄纸',
+            summary150: '从「替她消毒」滑向「吻住伤口」，说明春希面对和纱时「普通朋友 / 采访编辑」的身份设定早已失效——他嘴上划的界线，潜意识里一触即溃。',
+            sourcePath: '',
+            sourceLineStart: null,
+            sourceLineEnd: null,
+            sourceVerified: false,
+            sourceQuote: ''
+          },
+          edge: { edgeId: 'e_exp_n4', fromNodeId: 'exp_n4', toNodeId: 'n4', relation: 'define', label: '心理滑坡', isAudit: false }
+        },
+        n5: {
+          node: {
+            nodeId: 'exp_n5',
+            kind: 'assumption',
+            depth: 2,
+            label: '排他性的恋人承诺',
+            brief35: '对雪菜的忠贞要求他切断一切暧昧安抚',
+            summary150: '在三人的历史纠葛下，不存在「只作为朋友摸头安慰」的中间态。任何逾越社交距离的安抚都会被双方同时解读为重新站队，因此「不敢摸」成为守住底线的最后一道闸门。',
+            sourcePath: '',
+            sourceLineStart: null,
+            sourceLineEnd: null,
+            sourceVerified: false,
+            sourceQuote: ''
+          },
+          edge: { edgeId: 'e_exp_n5', fromNodeId: 'exp_n5', toNodeId: 'n5', relation: 'define', label: '隐含前提', isAudit: false }
+        }
+      },
+      auditItem: {
+        node: {
+          nodeId: 'audit_1',
+          kind: 'audit',
+          depth: 1,
+          label: '物理受限还是心理借口？',
+          brief35: '即便双手空着他也明白「摸了便无法挽回」，受占更像防线',
+          summary150: '【审计红线】原文前半句把「摸不到头」归因于「双手被占着」，后半句却紧接着自白「现在要是摸了她的头会酿成无法挽回的后果」。物理扣住双腕其实替他挡住了一个更残酷的事实：即使松开手，他也没有资格去安抚她。',
+          sourcePath: 'white-album-2/3016.txt',
+          sourceLineStart: 879,
+          sourceLineEnd: 882,
+          sourceVerified: true,
+          sourceQuote: '可我却因为双手被占着……当然，我也明白，现在要是摸了她的头，无论从哪种意义上都会酿成无法挽回的后果。',
+          sourceSlice: [
+            { ln: 879, text: '可我却因为双手被占着，', hit: true },
+            { ln: 880, text: '连抚摸痛哭流涕的和纱的头都做不到。', hit: true },
+            { ln: 881, text: '……当然，我也明白，现在要是摸了她的头，', hit: true },
+            { ln: 882, text: '无论从哪种意义上都会酿成无法挽回的后果。', hit: true }
+          ]
+        },
+        edge: { edgeId: 'e_audit_1', fromNodeId: 'audit_1', toNodeId: 'origin', relation: 'conflict', label: '物理归因 vs 心理红线', isAudit: true }
+      }
+    },
+
+    /* ── Case 2: case-mxdbn1h8 ── */
+    {
+      id: 'case-mxdbn1h8',
+      group: 'literature',
+      tabBadge: '文学 2',
+      tabLabel: '被拒后的温柔照顾',
+      title: '被拒之后的温柔照顾',
+      originFile: 'white-album-2/3017.txt',
+      originLineStart: 176,
+      originLineEnd: 177,
+      defaultSelectedId: 'n1',
+      toolCallsCount: 26,
+      isCode: false,
+      attribution: '文学演示引文节选自《WHITE ALBUM2》，仅作溯流证据墙跨文本检索示例',
+      synthesisText: '和纱在 3015.txt 就已录好「明知会玉碎」的告白，在 3016.txt 甚至退让到只求一段冬季限定的「虚假的爱」却仍被春希亲口拒绝；偏偏她砸窗割伤了赖以弹琴的右手又发高烧，生活上无法摆脱他的照料。五条线索合拢后，她脱口而出的「除了酷刑还能是什么」便有了完整重量：只给爱的形式、抽走爱的实质，让每一次温柔都变成提醒她只配怜悯的刑具。',
+      nodes: [
+        {
+          nodeId: 'origin',
+          kind: 'origin',
+          depth: 0,
+          label: '被拒之后的温柔照顾',
+          brief35: '钢琴家和纱前一晚向已有女友雪菜的春希告白，甚至退让到只求一段假关系，仍被当面拒绝。',
+          summary150: '钢琴家和纱前一晚向已有女友雪菜的春希告白，甚至退让到只求一段假关系，仍被当面拒绝。此刻她发着烧、弹琴的右手被玻璃割伤，拒绝她的春希却守在身边喂饭换药；她装睡躲了一整天，开口第一句就是：这种照顾简直是酷刑。',
+          sourcePath: 'white-album-2/3017.txt',
+          sourceLineStart: 176,
+          sourceLineEnd: 177,
+          sourceVerified: true,
+          sourceQuote: '「被彻底拒绝自己的对象照顾，\n这除了酷刑之外还能是什么啊」',
+          sourceSlice: [
+            { ln: 171, text: '春希：「甩什么的，我才没有……」', hit: false },
+            { ln: 174, text: '是一声毫无生气的低语。', hit: false },
+            { ln: 175, text: '和纱', hit: false },
+            { ln: 176, text: '「被彻底拒绝自己的对象照顾，', hit: true },
+            { ln: 177, text: '这除了酷刑之外还能是什么啊」', hit: true }
+          ]
+        },
+        {
+          nodeId: 'n1',
+          kind: 'local',
+          depth: 1,
+          label: '昨晚的当面拒绝',
+          brief35: '春希明说“现在没法接受你”，即“彻底拒绝”现场',
+          summary150: '前一夜春希把话挑明：不让任何人受伤的恋爱已不存在，他必须选择伤害谁，所以“现在，没法接受你”。当和纱试探是否还有一丝可能时，他又厉声吼回去。这就是她口中“被彻底拒绝”的一手出处，也是她今天不肯睁眼面对他的直接原因。',
+          sourcePath: 'white-album-2/3016.txt',
+          sourceLineStart: 1400,
+          sourceLineEnd: 1418,
+          sourceVerified: true,
+          sourceQuote: '「所以我……现在，没法接受你。……对不起」「那意思是……哪怕那只是极其微茫的希望……」「别说出来！怎么可能会有那种事！」',
+          sourceSlice: [
+            { ln: 1400, text: '春希：「不让任何人受伤的恋爱，已经不可能再有了。究竟必须去伤害谁，我必须做出决定」', hit: true },
+            { ln: 1406, text: '春希：「所以我……现在，没法接受你。……对不起」', hit: true },
+            { ln: 1410, text: '和纱：「那意思是……那意思是说……」', hit: true },
+            { ln: 1412, text: '春希：「别再说话了」', hit: true },
+            { ln: 1414, text: '和纱：「难不成、难不成说……哪怕那只是极其微茫的希望……」', hit: true },
+            { ln: 1417, text: '春希：「别说出来！怎么可能会有那种事！」', hit: true }
+          ]
+        },
+        {
+          nodeId: 'n2',
+          kind: 'local',
+          depth: 1,
+          label: '连假爱也被挡回',
+          brief35: '她退到只要“赝品”的爱，仍被拒绝，退路全断',
+          summary150: '她先把底线一降再降：真正的爱不要了，因为那属于雪菜；只求一段“和五年前一样”的假爱，只到这个冬天结束，甚至允许他继续爱雪菜。春希连这份赝品也不给。所以“彻底”不只是失恋，而是连自欺的退路都被堵死——这才让后续的照料格外难堪。',
+          sourcePath: 'white-album-2/3016.txt',
+          sourceLineStart: 1234,
+          sourceLineEnd: 1259,
+          sourceVerified: true,
+          sourceQuote: '「只要现在就好。和五年前一样的爱法就行哦……」「真正的爱我不要了。因为那是属于雪菜的。……不过，唯独虚假的爱，就给我吧」',
+          sourceSlice: [
+            { ln: 1235, text: '和纱：「只要现在就好。和五年前一样的爱法就行哦……」', hit: true },
+            { ln: 1237, text: '仿佛要堵死我最后的退路一般……', hit: true },
+            { ln: 1239, text: '和纱：「真正的爱我不要了。因为那是属于雪菜的。」', hit: true },
+            { ln: 1241, text: '「……不过，唯独虚假的爱，就给我吧」', hit: true },
+            { ln: 1245, text: '「只要在我离开日本之前的这段时间……只要到冬天结束之前，就够了」', hit: true },
+            { ln: 1247, text: '她所求的，是赝品。是虚幻的爱、逢场作戏的爱。', hit: true }
+          ]
+        },
+        {
+          nodeId: 'n3',
+          kind: 'local',
+          depth: 1,
+          label: '弹琴的右手被割伤',
+          brief35: '右手被玻璃划开又发高烧，照料成了离不开的生存必需',
+          summary150: '她攥着石头砸破玻璃闯进旧宅，右手手背被划开一道口子——那是她“赖以为生的右手”。加上高烧蜷在地下室，换药、喂饭、擦汗都不再是温情点缀，而是她此刻没力气拒绝、也离不开的生存必需。也因此，“照顾”才成了她逃不掉的东西。',
+          sourcePath: 'white-album-2/3016.txt',
+          sourceLineStart: 644,
+          sourceLineEnd: 654,
+          sourceVerified: true,
+          sourceQuote: '是印在她右手手背上的、暗红色的诅咒印记。那里被玻璃狠狠划开了一道口子……大概是手里攥着石头砸破玻璃时，连赖以为生的右手都狠狠割伤了……',
+          sourceSlice: [
+            { ln: 645, text: '最让我如遭抓心挠肺般剧痛的，', hit: true },
+            { ln: 646, text: '是印在她右手手背上的、暗红色的诅咒印记。', hit: true },
+            { ln: 647, text: '那里被玻璃狠狠划开了一道口子，却依然在往外渗着鲜红的液体。', hit: true },
+            { ln: 650, text: '大概是手里攥着石头砸破玻璃时，连赖以为生的右手都狠狠割伤了……', hit: true },
+            { ln: 653, text: '站在她这个职业的立场上，简直匪夷所思，只能称之为愚蠢至极的蛮行。', hit: true }
+          ]
+        },
+        {
+          nodeId: 'n4',
+          kind: 'local',
+          depth: 1,
+          label: '算好玉碎的告白',
+          brief35: '她明知会被拒仍要告白，本就是一场自我了断',
+          summary150: '她事先录下的话说得很清楚：她知道春希身边有雪菜，自己“不可能被接受”，也“大概会玉碎”，却仍只想把这五年的心意传达出去。也就是说，这场告白从一开始就按“被拒绝”来设计，是自我了断而非求成；正因如此，事后被温柔对待才比被冷酷对待更难承受。',
+          sourcePath: 'white-album-2/3015.txt',
+          sourceLineStart: 1586,
+          sourceLineEnd: 1605,
+          sourceVerified: true,
+          sourceQuote: '「我呢……待会儿就要向你告白了。而且，大概会玉碎吧」「我知道的，你身边有雪菜。所以你不可能接受我，这种事我从一开始就知道」',
+          sourceSlice: [
+            { ln: 1588, text: '和纱：『我呢…待会儿就要向你告白了。而且，大概会玉碎吧』', hit: true },
+            { ln: 1593, text: '不是恶作剧。根本不是那么轻松的东西。', hit: true },
+            { ln: 1596, text: '『我知道的，你身边有雪菜。所以你不可能接受我，这种事我从一开始就知道』', hit: true },
+            { ln: 1603, text: '『总想着哪怕能把现在真正的心意传达给春希也好…能让你明白我的这五年也好…』', hit: true },
+            { ln: 1605, text: '『这样一厢情愿的梦，我还是舍弃不掉』', hit: true }
+          ]
+        },
+        {
+          nodeId: 'n5',
+          kind: 'concept',
+          depth: 1,
+          label: '温柔为何成刑具',
+          brief35: '给了爱的形式却抽走爱的实质，接受即承认只配怜悯',
+          summary150: '若他冷漠，她还能恨他、断干净；可他一边拒绝爱情，一边以温柔姿态喂饭擦汗，等于把“被爱”的形式递给她、却把“被爱”的实质抽走。她身体上离不开这份照料，情感上又无法把它当成爱，接受它就等于承认自己只配得到怜悯——同样的动作落在她身上，才成了刑罚。',
+          sourcePath: '',
+          sourceLineStart: null,
+          sourceLineEnd: null,
+          sourceVerified: false,
+          sourceQuote: ''
+        }
+      ],
+      edges: [
+        { edgeId: 'e1', fromNodeId: 'n1', toNodeId: 'origin', relation: 'prove',   label: '正是拒绝现场', isAudit: false },
+        { edgeId: 'e2', fromNodeId: 'n2', toNodeId: 'origin', relation: 'prove',   label: '退路也被堵死', isAudit: false },
+        { edgeId: 'e3', fromNodeId: 'n3', toNodeId: 'origin', relation: 'context', label: '伤在此手', isAudit: false },
+        { edgeId: 'e4', fromNodeId: 'n4', toNodeId: 'origin', relation: 'context', label: '早知会被拒', isAudit: false },
+        { edgeId: 'e5', fromNodeId: 'n5', toNodeId: 'origin', relation: 'prove',   label: '点破酷刑逻辑', isAudit: false }
+      ],
+      expansions: {
+        n1: {
+          node: {
+            nodeId: 'exp2_n1',
+            kind: 'assumption',
+            depth: 2,
+            label: '「现在」二字的刺痛',
+            brief35: '他下意识说的是「现在没法接受」，反倒泄露出动摇',
+            summary150: '春希并非铁石心肠地否定过去，他脱口而出的限定词「现在」被敏锐的和纱瞬间捕捉，因此才慌忙提高嗓音打断——这种口是心非的拒绝让次日的温柔更难被单纯归类。',
+            sourcePath: 'white-album-2/3016.txt',
+            sourceLineStart: 1421,
+            sourceLineEnd: 1423,
+            sourceVerified: true,
+            sourceQuote: '我之所以不由自主地提高了嗓音，是因为被她察觉到了那个过于刺痛的可能性。那个绝不可能的选择的可能性。',
+            sourceSlice: [
+              { ln: 1421, text: '我之所以不由自主地提高了嗓音，', hit: true },
+              { ln: 1422, text: '是因为被她察觉到了那个过于刺痛的可能性。', hit: true },
+              { ln: 1423, text: '那个绝不可能的选择的可能性。', hit: true }
+            ]
+          },
+          edge: { edgeId: 'e_exp2_n1', fromNodeId: 'exp2_n1', toNodeId: 'n1', relation: 'prove', label: '拒绝里的破绽', isAudit: false }
+        },
+        n2: {
+          node: {
+            nodeId: 'exp2_n2',
+            kind: 'assumption',
+            depth: 2,
+            label: '零和抉择的道德洁癖',
+            brief35: '春希无法接受「谁都不得罪却谁都受伤」的折中方案',
+            summary150: '拒绝「虚假的爱」源于春希一贯的责任感：他认定自己一旦开口答应冬季限定，就绝不可能真的在冬天结束时抽身，因此宁愿当场斩断。',
+            sourcePath: '',
+            sourceLineStart: null,
+            sourceLineEnd: null,
+            sourceVerified: false,
+            sourceQuote: ''
+          },
+          edge: { edgeId: 'e_exp2_n2', fromNodeId: 'exp2_n2', toNodeId: 'n2', relation: 'context', label: '挡回的底因', isAudit: false }
+        }
+      },
+      auditItem: {
+        node: {
+          nodeId: 'audit_2',
+          kind: 'audit',
+          depth: 1,
+          label: '照料行为中的自我赎罪',
+          brief35: '春希留下照顾未必全为和纱着想，也含着缓解负罪感的动机',
+          summary150: '【审计红线】如果把「照顾」只理解为单向善意，会忽略其中的不对等：春希因爽约和拒绝而深陷愧疚，留下照料客观上抚慰了他的良心，却把承受情感余震的代价全部留给了无处可逃的病人。',
+          sourcePath: '',
+          sourceLineStart: null,
+          sourceLineEnd: null,
+          sourceVerified: false,
+          sourceQuote: ''
+        },
+        edge: { edgeId: 'e_audit_2', fromNodeId: 'audit_2', toNodeId: 'origin', relation: 'conflict', label: '善意照料 vs 赎罪需求', isAudit: true }
+      }
+    },
+
+    /* ── Case 3: case-mxdbnxvl ── */
+    {
+      id: 'case-mxdbnxvl',
+      group: 'literature',
+      tabBadge: '文学 3',
+      tabLabel: '被拒后的求抛弃',
+      title: '被拒后的求抛弃',
+      originFile: 'white-album-2/3017.txt',
+      originLineStart: 675,
+      originLineEnd: 682,
+      defaultSelectedId: 'n4',
+      toolCallsCount: 30,
+      isCode: false,
+      attribution: '文学演示引文节选自《WHITE ALBUM2》，仅作溯流证据墙跨文本检索示例',
+      synthesisText: '从 3016.txt 音乐会失约埋下被弃底火、砸窗伤手逼出依赖照料、再到昨晚「现在没法接受你」的当面拒绝，直到 3017.txt 饭桌上一句「像婴儿」「适可而止」点着情绪——和纱哭着逼他亲口说出「抛弃我」，本质是用确定的痛斩断悬而未决的暧昧希望，把狠心的责任推回春希嘴里。',
+      nodes: [
+        {
+          nodeId: 'origin',
+          kind: 'origin',
+          depth: 0,
+          label: '被拒后的求抛弃',
+          brief35: '五年前相爱又分开的冬马和纱与春希，如今他身边已有恋人雪菜；她手受伤后由他照料。',
+          summary150: '五年前相爱又分开的冬马和纱与春希，如今他身边已有恋人雪菜；她手受伤后由他照料。她哭着逼他亲口说出「抛弃我」，把昨晚的拒绝再讲一遍，好结束这种暧昧的温柔。',
+          sourcePath: 'white-album-2/3017.txt',
+          sourceLineStart: 675,
+          sourceLineEnd: 682,
+          sourceVerified: true,
+          sourceQuote: '和纱\n「抛弃我啊，由你亲口……\n清清楚楚地告诉我啊」\n春希\n「……」\n和纱\n「就像昨晚那样，啊」',
+          sourceSlice: [
+            { ln: 671, text: '和纱：「说让我适可而止啊。说你已经照顾不下去了啊」', hit: false },
+            { ln: 675, text: '和纱', hit: true },
+            { ln: 676, text: '「抛弃我啊，由你亲口……', hit: true },
+            { ln: 677, text: '清清楚楚地告诉我啊」', hit: true },
+            { ln: 679, text: '春希：「……」', hit: true },
+            { ln: 681, text: '和纱：「就像昨晚那样，啊」', hit: true },
+            { ln: 682, text: '事已至此，我已经没有任何反抗的余地了。', hit: true }
+          ]
+        },
+        {
+          nodeId: 'n1',
+          kind: 'local',
+          depth: 1,
+          label: '他失约她的音乐会',
+          brief35: '她回国只为弹给他听，他却临阵逃走',
+          summary150: '她回国开音乐会，只为让他来听；他却临阵逃走，她弹砸了并认定自己「失去了一切」。「抛弃」不是今晚才冒出来的词，而是她此刻翻旧账的底火。',
+          sourcePath: 'white-album-2/3016.txt',
+          sourceLineStart: 994,
+          sourceLineEnd: 1009,
+          sourceVerified: true,
+          sourceQuote: '「可你却没有来，我弹出了最糟糕的演奏，这一次，我真的失去了一切」……因为我想把和纱那份过于纯粹的心意“当作没察觉到”，我从和纱的视线中、从和纱的身边消失了。',
+          sourceSlice: [
+            { ln: 995, text: '当音乐会的帷幕拉开时……逃走的人，只有我、一个。', hit: true },
+            { ln: 998, text: '和纱：「我明明只是为了弹给你听才回来的……这一次，就彻底死心的」', hit: true },
+            { ln: 1004, text: '「可你却没有来，我弹出了最糟糕的演奏，这一次，我真的失去了一切」', hit: true },
+            { ln: 1007, text: '因为我想把和纱那份过于纯粹的心意“当作没察觉到”，', hit: true },
+            { ln: 1009, text: '我从和纱的视线中、从和纱的身边消失了。', hit: true }
+          ]
+        },
+        {
+          nodeId: 'n2',
+          kind: 'local',
+          depth: 1,
+          label: '徒手砸窗伤了右手',
+          brief35: '她砸破旧宅窗户，割伤赖以谋生的右手',
+          summary150: '她独自摸回旧宅，攥着石头砸窗时割开右手手背——那是钢琴家的命。加上左手腕也伤着，两只手都用不上，喂饭、洗澡只能由春希代劳，他成了她的「手」。',
+          sourcePath: 'white-album-2/3016.txt',
+          sourceLineStart: 645,
+          sourceLineEnd: 651,
+          sourceVerified: true,
+          sourceQuote: '是印在她右手手背上的、暗红色的诅咒印记。那里被玻璃狠狠划开了一道口子……大概是手里攥着石头砸破玻璃时，连赖以为生的右手都狠狠割伤了……',
+          sourceSlice: [
+            { ln: 645, text: '最让我如遭抓心挠肺般剧痛的，', hit: true },
+            { ln: 646, text: '是印在她右手手背上的、暗红色的诅咒印记。', hit: true },
+            { ln: 647, text: '那里被玻璃狠狠划开了一道口子，尽管周围已经干涸发黑，却依然在渗着鲜红的液体。', hit: true },
+            { ln: 650, text: '大概是手里攥着石头砸破玻璃时，连赖以为生的右手都狠狠割伤了……', hit: true }
+          ]
+        },
+        {
+          nodeId: 'n3',
+          kind: 'local',
+          depth: 1,
+          label: '昨晚他亲口拒绝',
+          brief35: '他说「现在没法接受你」，她记成抛弃',
+          summary150: '他承认不讨厌甚至喜欢她，却因已有雪菜、且认定一旦接受就再也放不开，明确说「现在没法接受你」。她把这句拒绝记成「抛弃」，今晚要他照原样再说一遍。',
+          sourcePath: 'white-album-2/3016.txt',
+          sourceLineStart: 1394,
+          sourceLineEnd: 1408,
+          sourceVerified: true,
+          sourceQuote: '「所以，我没法像五年前那样。我做不到以离别为前提去拥抱你」……「所以我……现在，没法接受你。……对不起」',
+          sourceSlice: [
+            { ln: 1394, text: '春希：「所以，我没法像五年前那样。我做不到以离别为前提去拥抱你」', hit: true },
+            { ln: 1400, text: '「不让任何人受伤的恋爱，已经不可能再有了。究竟必须去伤害谁，我必须做出决定」', hit: true },
+            { ln: 1406, text: '「所以我……现在，没法接受你。……对不起」', hit: true }
+          ]
+        },
+        {
+          nodeId: 'n4',
+          kind: 'local',
+          depth: 1,
+          label: '一句婴儿点着火',
+          brief35: '他嫌她像婴儿，却又只给能自己吃的饭团',
+          summary150: '他嫌她「跟婴儿不相上下」，她顺势要求被彻底照顾；他却特意做饭团让她自己吃，只肯帮一半。她于是拿「饿死」相逼，他一句「适可而止」刚出口就被她抓住，逼他补完下半句。',
+          sourcePath: 'white-album-2/3017.txt',
+          sourceLineStart: 644,
+          sourceLineEnd: 658,
+          sourceVerified: true,
+          sourceQuote: '「你刚才说过吧？说现在的我就是个婴儿」……「算了！我睡了！然后活活饿死！」「和纱，你给我适可而止……唔」',
+          sourceSlice: [
+            { ln: 644, text: '和纱：「你刚才说过吧？说现在的我就是个婴儿」', hit: true },
+            { ln: 649, text: '「让我有点自觉。有什么事就叫你……」', hit: true },
+            { ln: 652, text: '春希：「不，所以我才……特意做了连你也能自己吃的……」', hit: true },
+            { ln: 655, text: '和纱：「算了！我睡了！然后活活饿死！」', hit: true },
+            { ln: 658, text: '春希：「和纱，你给我适可而止……唔」', hit: true }
+          ]
+        },
+        {
+          nodeId: 'n5',
+          kind: 'concept',
+          depth: 1,
+          label: '求抛弃是反向索取',
+          brief35: '被暧昧地照顾，比被干脆抛弃更难熬',
+          summary150: '被自己告白的对象温柔照料，比被干脆抛弃更折磨：暧昧让她抱着幻想，又时时被提醒已被拒绝。她要他亲口说「抛弃我」，是用确定的痛切断不确定的希望，同时把狠心的责任塞回他嘴里。',
+          sourcePath: '',
+          sourceLineStart: null,
+          sourceLineEnd: null,
+          sourceVerified: false,
+          sourceQuote: ''
+        }
+      ],
+      edges: [
+        { edgeId: 'e1', fromNodeId: 'n1', toNodeId: 'origin', relation: 'context', label: '埋下被弃感', isAudit: false },
+        { edgeId: 'e2', fromNodeId: 'n2', toNodeId: 'origin', relation: 'prove',   label: '逼出照顾关系', isAudit: false },
+        { edgeId: 'e3', fromNodeId: 'n3', toNodeId: 'origin', relation: 'prove',   label: '正是昨晚那样', isAudit: false },
+        { edgeId: 'e4', fromNodeId: 'n4', toNodeId: 'origin', relation: 'prove',   label: '逼出下半句', isAudit: false },
+        { edgeId: 'e5', fromNodeId: 'n5', toNodeId: 'origin', relation: 'define',  label: '点破真实动机', isAudit: false }
+      ],
+      expansions: {
+        n4: {
+          node: {
+            nodeId: 'exp3_n4',
+            kind: 'assumption',
+            depth: 2,
+            label: '刻意维持的半步距离',
+            brief35: '捏成方便自食的饭团，正是他想划清照料边界的细节',
+            summary150: '春希不愿亲手喂饭、特意把食物做成单手可拿的饭团，潜台词是「只履行人道照料，不越界亲密」。和纱一眼看穿这份小心翼翼的回避，才借题爆发。',
+            sourcePath: '',
+            sourceLineStart: null,
+            sourceLineEnd: null,
+            sourceVerified: false,
+            sourceQuote: ''
+          },
+          edge: { edgeId: 'e_exp3_n4', fromNodeId: 'exp3_n4', toNodeId: 'n4', relation: 'context', label: '回避的信号', isAudit: false }
+        }
+      },
+      auditItem: {
+        node: {
+          nodeId: 'audit_3',
+          kind: 'audit',
+          depth: 1,
+          label: '口头求断与实际留人',
+          brief35: '逼他说出「抛弃」实则精准击中春希最说不出口的软肋',
+          summary150: '【审计红线】如果她真想彻底断绝，直接赶人离开比逼他开口更有效；可她偏偏要求春希亲口宣告抛弃——她比谁都清楚他优柔寡断的性格，这句话最终结果反而是让春希彻底失去反抗余地、乖乖留下来照顾她。',
+          sourcePath: 'white-album-2/3017.txt',
+          sourceLineStart: 682,
+          sourceLineEnd: 683,
+          sourceVerified: true,
+          sourceQuote: '事已至此，我已经没有任何反抗的余地了。',
+          sourceSlice: [
+            { ln: 681, text: '和纱：「就像昨晚那样，啊」', hit: false },
+            { ln: 682, text: '事已至此，我已经没有任何反抗的余地了。', hit: true }
+          ]
+        },
+        edge: { edgeId: 'e_audit_3', fromNodeId: 'audit_3', toNodeId: 'origin', relation: 'conflict', label: '求抛弃 vs 困住对方', isAudit: true }
+      }
+    },
+
+    /* ── Case 4: code-01-readonly-sandbox ── */
+    {
+      id: 'code-01-readonly-sandbox',
+      group: 'code',
+      tabBadge: '代码 1',
+      tabLabel: '只读看守拦截待批',
+      title: '只读看守拦截待批',
+      originFile: 'dsh-pinocchio/lib/upstream-service.js',
+      originLineStart: 1268,
+      originLineEnd: 1281,
+      defaultSelectedId: 'n3',
+      toolCallsCount: 18,
+      isCode: true,
+      attribution: '代码溯源演示节选自 匹诺曹桌面（dsh-pinocchio）核心源码 · 真实只读 Agent 溯源轨迹',
+      synthesisText: '匹诺曹桌面（dsh-pinocchio）的溯流引擎在文件头立下「1 证据墙 = 1 隐藏只读会话」契约，建会话时经 applyReadonlyPermissionPreset 优先挑选 sandbox: read-only 且 approval: never 的预设，但无法保证所有运行时都不触发待批弹窗；因此轮询循环先用 normalizePendingInput 将宿主异构的 pendingInput 归一为精确的“有/无”，一旦非空即刻执行 controller.cancel 熔断止损，防止无人值守会话死等超时或突破只读边界。',
+      nodes: [
+        {
+          nodeId: 'origin',
+          kind: 'origin',
+          depth: 0,
+          label: '只读看守拦截待批',
+          brief35: '「溯流证据墙」后台藏着只读取证小助手，这段代码是它的轮询看守，一旦发现待批请求立刻掐断。',
+          summary150: '「溯流证据墙」后台藏着一个只读取证小助手，这段代码是它的轮询看守：每隔片刻问一次宿主它在忙什么、有没有卡在等人批准。一旦发现待批请求就立刻掐断会话并记下“已拦截”，既不让整轮干等，也守住只读底线。',
+          sourcePath: 'lib/upstream-service.js',
+          sourceLineStart: 1268,
+          sourceLineEnd: 1281,
+          sourceVerified: true,
+          sourceQuote: 'const pendingInput = normalizePendingInput(st && st.pendingInput)\nif (pendingInput) {\n  if (typeof controller.cancel === \'function\') {\n    await controller.cancel({ sessionId }, makeTimeoutSignal(5000)).catch(() => {})\n  }\n  errorCode = \'pending-approval\'\n  errorMessage = \'溯源模式为严格只读，已自动拦截需要授权的操作\'\n}',
+          sourceSlice: [
+            { ln: 1269, text: '  await sleep(agentPollMs)', hit: false },
+            { ln: 1270, text: '  continue', hit: false },
+            { ln: 1273, text: 'const pendingInput = normalizePendingInput(st && st.pendingInput)', hit: true },
+            { ln: 1274, text: 'if (pendingInput) {', hit: true },
+            { ln: 1275, text: '  if (typeof controller.cancel === \'function\') {', hit: true },
+            { ln: 1276, text: '    await controller.cancel({ sessionId }, makeTimeoutSignal(5000)).catch(() => {})', hit: true },
+            { ln: 1277, text: '  }', hit: true },
+            { ln: 1278, text: '  errorCode = \'pending-approval\'', hit: true },
+            { ln: 1279, text: '  errorMessage = \'溯源模式为严格只读，已自动拦截需要授权的操作\'', hit: true },
+            { ln: 1280, text: '  extraEvents.push({ type: \'pending-input-blocked\', pendingInput })', hit: true }
+          ]
+        },
+        {
+          nodeId: 'n1',
+          kind: 'local',
+          depth: 1,
+          label: '一墙一隐藏只读会话',
+          brief35: '每块证据墙对应一个后台只读 Agent 会话',
+          summary150: '文件头写明匹诺曹桌面（dsh-pinocchio）这套机制的总约定：每块证据墙对应一个藏在后台的只读 Agent 会话，工作目录指向真实工程，权限被限制为只读；它一旦冒出任何“等你点头”的待办，就立刻取消会话——当前分支正是这条总规则的具体实现。',
+          sourcePath: 'lib/upstream-service.js',
+          sourceLineStart: 1,
+          sourceLineEnd: 13,
+          sourceVerified: true,
+          sourceQuote: 'Immediate `sessionController.cancel` circuit breaker if any `pendingInput` appears',
+          sourceSlice: [
+            { ln: 1, text: '/**', hit: true },
+            { ln: 2, text: ' * Host-side read-only Agent trace engine & deterministic SpecGuard for', hit: true },
+            { ln: 3, text: ' * Upstream Evidence Board（「溯流 · 证据墙」）. ', hit: true },
+            { ln: 5, text: ' * - 1 Evidence Board = 1 hidden read-only Agent session (`sandbox: \'read-only\'`)', hit: true },
+            { ln: 7, text: ' * - Immediate `sessionController.cancel` circuit breaker if any `pendingInput` appears', hit: true },
+            { ln: 8, text: ' * - Deterministic SpecGuard with real filesystem & line-range anti-hallucination grounding', hit: true },
+            { ln: 13, text: ' * Zero module-level mutable state.', hit: true }
+          ]
+        },
+        {
+          nodeId: 'n2',
+          kind: 'local',
+          depth: 1,
+          label: '只读预设挑选',
+          brief35: '建会话时挑只读权限预设，优先从不弹窗的',
+          summary150: '新建或恢复隐藏会话时，代码会翻权限预设目录，只挑沙箱级别为只读的项：优先选“从不弹窗”的，其次选自动或失败才弹的，最后才退而取任意一个。因此只读虽已尽量收紧，运行时仍可能冒出需要人点头的请求，看守必须兜底。',
+          sourcePath: 'lib/upstream-service.js',
+          sourceLineStart: 993,
+          sourceLineEnd: 1034,
+          sourceVerified: true,
+          sourceQuote: 'candidates.find((c) => c.approval === \'never\') || candidates.find((c) => c.approval === \'auto\' || c.approval === \'on-failure\')',
+          sourceSlice: [
+            { ln: 993, text: 'async function applyReadonlyPermissionPreset({ sessionId, controller, permissionPresets, sessions }) {', hit: true },
+            { ln: 1004, text: '  const candidates = []', hit: true },
+            { ln: 1013, text: '  if (spec && spec.sandbox === \'read-only\') {', hit: true },
+            { ln: 1014, text: '    candidates.push({ value: opt.value, sandbox: spec.sandbox, approval: spec.approval || \'\' })', hit: true },
+            { ln: 1017, text: '  const chosen =', hit: true },
+            { ln: 1018, text: '    candidates.find((c) => c.approval === \'never\') ||', hit: true },
+            { ln: 1019, text: '    candidates.find((c) => c.approval === \'auto\' || c.approval === \'on-failure\') ||', hit: true },
+            { ln: 1020, text: '    candidates[0] || null', hit: true }
+          ]
+        },
+        {
+          nodeId: 'n3',
+          kind: 'local',
+          depth: 1,
+          label: '待批输入归一化',
+          brief35: '把宿主各种形状的待办统一成有/无',
+          summary150: '宿主回报的待办可能是数组（空闲时是空数组）、字符串或对象。这一步先统一形状：空数组、空对象或明确标了“没待办”的都归一成空，只有真有待办才返回对象并区分“等回答”还是“等批准”，供下一行判断是否拦截。',
+          sourcePath: 'lib/upstream-service.js',
+          sourceLineStart: 109,
+          sourceLineEnd: 136,
+          sourceVerified: true,
+          sourceQuote: 'if (kinds.length === 0) return null ... const primary = kinds.includes(\'question\') ? \'question\' : \'approval\'',
+          sourceSlice: [
+            { ln: 109, text: 'function normalizePendingInput(raw) {', hit: true },
+            { ln: 110, text: '  if (!raw) return null', hit: true },
+            { ln: 111, text: '  if (Array.isArray(raw)) {', hit: true },
+            { ln: 119, text: '    if (kinds.length === 0) return null', hit: true },
+            { ln: 120, text: '    const primary = kinds.includes(\'question\') ? \'question\' : \'approval\'', hit: true },
+            { ln: 122, text: '    return firstObj ? Object.assign({ kind: primary, kinds }, firstObj) : { kind: primary, kinds }', hit: true },
+            { ln: 129, text: '  if (typeof raw === \'object\') {', hit: true },
+            { ln: 132, text: '    const hasActive = values.some((v) => (Array.isArray(v) ? v.length > 0 : Boolean(v)))', hit: true },
+            { ln: 133, text: '    return hasActive ? raw : null', hit: true },
+            { ln: 136, text: '}', hit: true }
+          ]
+        },
+        {
+          nodeId: 'n4',
+          kind: 'concept',
+          depth: 1,
+          label: '无人应答就地止损',
+          brief35: '没人会应答，干等超时、放行破约，故取消',
+          summary150: '这个隐藏会话没有真人盯着，它弹出的批准或提问没人会回答：干等只会白白耗到整轮超时，自动放行又会破坏只读承诺。所以代码选择主动取消并记下一条“被拦”事件，把是否缩小范围、换种问法的决定交回用户。',
+          sourcePath: '',
+          sourceLineStart: null,
+          sourceLineEnd: null,
+          sourceVerified: false,
+          sourceQuote: ''
+        }
+      ],
+      edges: [
+        { edgeId: 'e1', fromNodeId: 'n1', toNodeId: 'origin', relation: 'context', label: '总体设计', isAudit: false },
+        { edgeId: 'e2', fromNodeId: 'n2', toNodeId: 'origin', relation: 'context', label: '权限前提', isAudit: false },
+        { edgeId: 'e3', fromNodeId: 'n3', toNodeId: 'origin', relation: 'define',  label: '判定条件', isAudit: false },
+        { edgeId: 'e4', fromNodeId: 'n4', toNodeId: 'origin', relation: 'context', label: '动机', isAudit: false }
+      ],
+      expansions: {
+        n2: {
+          node: {
+            nodeId: 'exp4_n2',
+            kind: 'assumption',
+            depth: 2,
+            label: '预设退化仍需二次兜底',
+            brief35: '目录可能只提供 on-failure 预设，故静态配置不能替代动态熔断',
+            summary150: 'applyReadonlyPermissionPreset 允许在缺少 never 预设时降级选择 auto / on-failure 甚至 candidates[0]；这意味着权限预设只是第一道防线，轮询看守的实时 cancel 才是不可逾越的第二道保险。',
+            sourcePath: '',
+            sourceLineStart: null,
+            sourceLineEnd: null,
+            sourceVerified: false,
+            sourceQuote: ''
+          },
+          edge: { edgeId: 'e_exp4_n2', fromNodeId: 'exp4_n2', toNodeId: 'n2', relation: 'prove', label: '为何需兜底', isAudit: false }
+        },
+        n3: {
+          node: {
+            nodeId: 'exp4_n3',
+            kind: 'assumption',
+            depth: 2,
+            label: '空数组在 JS 中为真值',
+            brief35: '直接判断 if (st.pendingInput) 会把空闲的 [] 误判成待批',
+            summary150: '多端 Agent 宿主在无待办时常返回空数组 [] 或空对象 {}，直接写 if (st.pendingInput) 会导致每轮都被误杀；normalizePendingInput 正是为了消除宿主协议差异带来的假阳性。',
+            sourcePath: '',
+            sourceLineStart: null,
+            sourceLineEnd: null,
+            sourceVerified: false,
+            sourceQuote: ''
+          },
+          edge: { edgeId: 'e_exp4_n3', fromNodeId: 'exp4_n3', toNodeId: 'n3', relation: 'define', label: '防假阳性', isAudit: false }
+        }
+      },
+      auditItem: {
+        node: {
+          nodeId: 'audit_4',
+          kind: 'audit',
+          depth: 1,
+          label: 'cancel 异常吞掉后的悬挂风险',
+          brief35: 'controller.cancel 限时 5s 且 catch 忽略，宿主卡死时需依赖外层清理',
+          summary150: '【审计红线】熔断调用了 makeTimeoutSignal(5000) 并以 .catch(() => {}) 静默吞掉取消失败。虽然防止了看守自身崩溃，但若宿主侧取消超时，后台隐藏会话仍可能短暂滞留，必须靠后续 resetAll 或归档流程回收。',
+          sourcePath: 'lib/upstream-service.js',
+          sourceLineStart: 1275,
+          sourceLineEnd: 1277,
+          sourceVerified: true,
+          sourceQuote: 'if (typeof controller.cancel === \'function\') {\n  await controller.cancel({ sessionId }, makeTimeoutSignal(5000)).catch(() => {})\n}',
+          sourceSlice: [
+            { ln: 1275, text: 'if (typeof controller.cancel === \'function\') {', hit: true },
+            { ln: 1276, text: '  await controller.cancel({ sessionId }, makeTimeoutSignal(5000)).catch(() => {})', hit: true },
+            { ln: 1277, text: '}', hit: true }
+          ]
+        },
+        edge: { edgeId: 'e_audit_4', fromNodeId: 'audit_4', toNodeId: 'origin', relation: 'conflict', label: '静默容错 vs 残留隐患', isAudit: true }
+      }
+    },
+
+    /* ── Case 5: code-04-prism-mutation-watchers ── */
+    {
+      id: 'code-04-prism-mutation-watchers',
+      group: 'code',
+      tabBadge: '代码 2',
+      tabLabel: '改文件前先关监视',
+      title: '改文件前为何先关监视',
+      originFile: 'dsh-pinocchio/lib/prism-service.js',
+      originLineStart: 1003,
+      originLineEnd: 1016,
+      defaultSelectedId: 'n2',
+      toolCallsCount: 22,
+      isCode: true,
+      attribution: '代码溯源演示节选自 匹诺曹桌面（dsh-pinocchio）核心源码 · 真实只读 Agent 溯源轨迹',
+      synthesisText: '匹诺曹桌面（dsh-pinocchio）的 Prism 侧栏用 watchers Map 持有最多 16 个目录 fs.watch 句柄以自动刷新摘要；但由于 Windows 上活跃的目录监视句柄会阻塞改名/移动/删除，prepareFileMutation 在任何文件变更前，先用 normalizePrismPathKey 统一大小写与斜杠口径，再按补尾斜杠后的双向前缀判定父子目录波及范围，并调用 clearWatcher 清理防抖定时器、关闭系统句柄并移出注册表。',
+      nodes: [
+        {
+          nodeId: 'origin',
+          kind: 'origin',
+          depth: 0,
+          label: '改文件前为何先关监视',
+          brief35: 'Prism 用 fs.watch 盯着可见文件夹，Windows 上持有句柄会阻塞重命名或删除，故变更前先释放。',
+          summary150: 'Prism 是匹诺曹桌面（dsh-pinocchio）里给文件夹做「自动摘要」的侧栏服务，它用 fs.watch（系统级目录监视器）盯着用户当前可见的文件夹，文件一变就自动刷新摘要。但 Windows 上只要这个监视句柄还开着，去移动、重命名或删除对应文件夹就会被系统拒绝；选中的这个函数就是在真正动文件之前，先把与目标路径重叠的监视全部关掉。',
+          sourcePath: 'lib/prism-service.js',
+          sourceLineStart: 1003,
+          sourceLineEnd: 1016,
+          sourceVerified: true,
+          sourceQuote: 'async function prepareFileMutation(paths = []) {\n  const targets = (Array.isArray(paths) ? paths : [paths]).map(normalizePrismPathKey).filter(Boolean)\n  for (const watchedKey of Array.from(watchers.keys())) {\n    if (watchedKey === targetKey || watchedKey.startsWith(prefix) || targetKey.startsWith(watchPrefix)) {\n      clearWatcher(watchedKey); break\n    }\n  }\n}',
+          sourceSlice: [
+            { ln: 1003, text: 'async function prepareFileMutation(paths = []) {', hit: true },
+            { ln: 1004, text: '  const targets = (Array.isArray(paths) ? paths : [paths]).map(normalizePrismPathKey).filter(Boolean)', hit: true },
+            { ln: 1005, text: '  if (targets.length === 0) return', hit: true },
+            { ln: 1006, text: '  for (const watchedKey of Array.from(watchers.keys())) {', hit: true },
+            { ln: 1008, text: '      const prefix = targetKey.endsWith(\'/\') ? targetKey : targetKey + \'/\'', hit: true },
+            { ln: 1009, text: '      const watchPrefix = watchedKey.endsWith(\'/\') ? watchedKey : watchedKey + \'/\'', hit: true },
+            { ln: 1010, text: '      if (watchedKey === targetKey || watchedKey.startsWith(prefix) || targetKey.startsWith(watchPrefix)) {', hit: true },
+            { ln: 1011, text: '        clearWatcher(watchedKey)', hit: true },
+            { ln: 1012, text: '        break', hit: true }
+          ]
+        },
+        {
+          nodeId: 'n1',
+          kind: 'context',
+          depth: 1,
+          label: '监视注册表 watchers',
+          brief35: '按归一化路径存的活监视器表，每项带句柄与防抖定时器',
+          summary150: '服务实例内部有一张 watchers 表：键是路径归一化后的字符串，值是该目录的 fs.watch 句柄、原始路径和一个防抖计时器。谁在这张表里，谁的目录就被系统句柄占着——这正是后面要清理的对象，也是 prepareFileMutation 遍历的起点。',
+          sourcePath: 'lib/prism-service.js',
+          sourceLineStart: 662,
+          sourceLineEnd: 662,
+          sourceVerified: true,
+          sourceQuote: 'const watchers = new Map() // pathKey -> { rawPath, watcher, debounceTimer }',
+          sourceSlice: [
+            { ln: 661, text: '', hit: false },
+            { ln: 662, text: 'const watchers = new Map() // pathKey -> { rawPath, watcher, debounceTimer }', hit: true },
+            { ln: 663, text: 'const dirtyKeys = new Set()', hit: false },
+            { ln: 664, text: 'const lastGenAtByKey = new Map()', hit: false },
+            { ln: 665, text: 'const inFlightKeys = new Set()', hit: false }
+          ]
+        },
+        {
+          nodeId: 'n2',
+          kind: 'local',
+          depth: 1,
+          label: '关掉一个监视器',
+          brief35: 'clearWatcher 清防抖定时器、close 句柄、从表中删除',
+          summary150: '真正释放资源的是 clearWatcher：先取消还没触发的防抖回调，再调 watcher.close() 交还系统的目录监视句柄，最后从 watchers 表里删掉这一项。选中代码里每一处 clearWatcher(watchedKey) 都是在执行这三步，它才是「释放」的实体。',
+          sourcePath: 'lib/prism-service.js',
+          sourceLineStart: 873,
+          sourceLineEnd: 883,
+          sourceVerified: true,
+          sourceQuote: 'function clearWatcher(pathKey) {\n  const rec = watchers.get(pathKey)\n  if (!rec) return\n  if (rec.debounceTimer) clearTimeout(rec.debounceTimer)\n  rec.watcher.close()\n  watchers.delete(pathKey)\n}',
+          sourceSlice: [
+            { ln: 873, text: 'function clearWatcher(pathKey) {', hit: true },
+            { ln: 874, text: '  const rec = watchers.get(pathKey)', hit: true },
+            { ln: 875, text: '  if (!rec) return', hit: true },
+            { ln: 876, text: '  if (rec.debounceTimer) clearTimeout(rec.debounceTimer)', hit: true },
+            { ln: 877, text: '  try {', hit: true },
+            { ln: 878, text: '    rec.watcher.close()', hit: true },
+            { ln: 879, text: '  } catch { /* ignore close error */ }', hit: true },
+            { ln: 882, text: '  watchers.delete(pathKey)', hit: true },
+            { ln: 883, text: '}', hit: true }
+          ]
+        },
+        {
+          nodeId: 'n3',
+          kind: 'context',
+          depth: 1,
+          label: 'Windows 占用冲突',
+          brief35: '文件头明写：改文件前必须释放 Windows 监视句柄',
+          summary150: '本模块开头的设计说明直接挑明了这条纪律：可见性受控的 fs.watch（最多 16 个句柄）必须配合 prepareFileMutation / onFilesMutated，在做文件变更前释放 Windows 句柄。也就是说这段函数不是随手写的清理，而是模块级约定的执行点。',
+          sourcePath: 'lib/prism-service.js',
+          sourceLineStart: 1,
+          sourceLineEnd: 11,
+          sourceVerified: true,
+          sourceQuote: '* - Visibility-gated `fs.watch` (max 16 handles) with Windows handle release\n *   before file mutations (`prepareFileMutation` / `onFilesMutated`)',
+          sourceSlice: [
+            { ln: 1, text: '/**', hit: true },
+            { ln: 2, text: ' * Host-side orchestration service for Prism:', hit: true },
+            { ln: 6, text: ' * - `PrismSpecGuard` validation & anti-hallucination filtering', hit: true },
+            { ln: 7, text: ' * - Visibility-gated `fs.watch` (max 16 handles) with Windows handle release', hit: true },
+            { ln: 8, text: ' *   before file mutations (`prepareFileMutation` / `onFilesMutated`)', hit: true },
+            { ln: 10, text: ' * Zero module-level mutable state.', hit: true },
+            { ln: 11, text: ' */', hit: true }
+          ]
+        },
+        {
+          nodeId: 'n4',
+          kind: 'local',
+          depth: 1,
+          label: '路径归一化口径',
+          brief35: '统一小写、正斜杠、去尾斜杠后再比较，避免误判',
+          summary150: '传进来的路径和表里的键不能直接比字符串：Windows 不区分大小写，还可能是反斜杠、带 UNC 长路径前缀或结尾斜杠。归一化函数先把路径解析成绝对路径，再把反斜杠换成 /、压掉重复和尾部斜杠、整体转小写，于是 workspace\\A\\b 与 workspace/a/b 得到同一个键。',
+          sourcePath: 'lib/prism-store.js',
+          sourceLineStart: 96,
+          sourceLineEnd: 113,
+          sourceVerified: true,
+          sourceQuote: 'export function normalizePrismPathKey(value) {\n  const raw = String(value == null ? \'\' : value).trim().replace(/^\\\\\\\\\\?\\\\/, \'\')\n  ...\n  return normalized.toLowerCase()\n}',
+          sourceSlice: [
+            { ln: 96, text: 'export function normalizePrismPathKey(value) {', hit: true },
+            { ln: 97, text: '  const raw = String(value == null ? \'\' : value).trim().replace(/^\\\\\\\\\\?\\\\/, \'\')', hit: true },
+            { ln: 100, text: '  if (!raw) return \'\'', hit: true },
+            { ln: 103, text: '  resolved = path.resolve(raw)', hit: true },
+            { ln: 107, text: '  let normalized = resolved.replace(/\\\\/g, \'/\').replace(/\\/+/g, \'/\')', hit: true },
+            { ln: 108, text: '  while (normalized.length > 1 && normalized.endsWith(\'/\')) {', hit: true },
+            { ln: 110, text: '    normalized = normalized.slice(0, -1)', hit: true },
+            { ln: 112, text: '  return normalized.toLowerCase()', hit: true },
+            { ln: 113, text: '}', hit: true }
+          ]
+        },
+        {
+          nodeId: 'n5',
+          kind: 'concept',
+          depth: 1,
+          label: '双向包含判定',
+          brief35: '补尾斜杠后双向前缀比，父目录与子目录互相波及',
+          summary150: '为什么不止比相等：删掉或移走这个目录本身，等于让它的子目录路径全部失效；而父目录被移动或删除时，其下所有监视也随之作废。所以既要看「监视的是目标的下级」，也要看「目标是监视的下级」。判断前先给两边补上结尾斜杠，是为了让 proj/a 不误伤 proj/ab 这类只有前缀相同的兄弟目录。',
+          sourcePath: '',
+          sourceLineStart: null,
+          sourceLineEnd: null,
+          sourceVerified: false,
+          sourceQuote: ''
+        }
+      ],
+      edges: [
+        { edgeId: 'e1', fromNodeId: 'n1', toNodeId: 'origin', relation: 'context', label: '被清理的对象', isAudit: false },
+        { edgeId: 'e2', fromNodeId: 'n2', toNodeId: 'origin', relation: 'define',  label: '实际释放动作', isAudit: false },
+        { edgeId: 'e3', fromNodeId: 'n3', toNodeId: 'origin', relation: 'context', label: '设计纪律来源', isAudit: false },
+        { edgeId: 'e4', fromNodeId: 'n4', toNodeId: 'origin', relation: 'define',  label: '比较前的统一口径', isAudit: false },
+        { edgeId: 'e5', fromNodeId: 'n5', toNodeId: 'origin', relation: 'prove',   label: '为何这样匹配', isAudit: false }
+      ],
+      expansions: {
+        n2: {
+          node: {
+            nodeId: 'exp5_n2',
+            kind: 'assumption',
+            depth: 2,
+            label: '防抖回调的幽灵刷新',
+            brief35: '若只 close 句柄不清 debounceTimer，已排队的回调仍会访问已删目录',
+            summary150: 'clearWatcher 把 clearTimeout(rec.debounceTimer) 写在 watcher.close() 之前，是为了杜绝「目录刚刚被用户删除，200ms 前排队的防抖回调突然触发去读旧路径」导致的 ENOENT 噪音。',
+            sourcePath: '',
+            sourceLineStart: null,
+            sourceLineEnd: null,
+            sourceVerified: false,
+            sourceQuote: ''
+          },
+          edge: { edgeId: 'e_exp5_n2', fromNodeId: 'exp5_n2', toNodeId: 'n2', relation: 'prove', label: '清理顺序原因', isAudit: false }
+        },
+        n3: {
+          node: {
+            nodeId: 'exp5_n3',
+            kind: 'assumption',
+            depth: 2,
+            label: 'Windows 目录句柄锁语义',
+            brief35: 'NTFS 对打开 ReadDirectoryChangesW 句柄的目录拒绝重命名与删除',
+            summary150: '与 POSIX 文件系统允许 unlink/rename 已打开目录不同，Windows 上只要进程持有目录的 fs.watch 句柄，重命名或删除该目录及其祖先都会抛出 EBUSY / EPERM 错误，必须先显式 close()。',
+            sourcePath: '',
+            sourceLineStart: null,
+            sourceLineEnd: null,
+            sourceVerified: false,
+            sourceQuote: ''
+          },
+          edge: { edgeId: 'e_exp5_n3', fromNodeId: 'exp5_n3', toNodeId: 'n3', relation: 'prove', label: 'OS 底层约束', isAudit: false }
+        }
+      },
+      auditItem: {
+        node: {
+          nodeId: 'audit_5',
+          kind: 'audit',
+          depth: 1,
+          label: '释放到重挂间的盲区窗口',
+          brief35: '若文件变更抛错中断，未调用 onFilesMutated 会导致该目录暂失监听',
+          summary150: '【审计红线】prepareFileMutation 先于实际 fs 操作执行，而重新同步监视由操作完成后的 onFilesMutated 负责。若外层变更操作中途失败或被取消，需要确保 finally 分支仍触发重挂，否则用户当前可见目录将静默失去自动刷新。',
+          sourcePath: '',
+          sourceLineStart: null,
+          sourceLineEnd: null,
+          sourceVerified: false,
+          sourceQuote: ''
+        },
+        edge: { edgeId: 'e_audit_5', fromNodeId: 'audit_5', toNodeId: 'origin', relation: 'conflict', label: '先释放 vs 失败未重挂', isAudit: true }
+      }
+    }
+  ];
+
+  /* ═══════════════════════════════════════════════════════════════════════
+   * 3. Runtime State (Per-Case Cloned Interactive Graph)
+   * ═══════════════════════════════════════════════════════════════════════ */
+  var params = new URLSearchParams(location.search);
+  var isShotMode = params.get('shot') === '1';
+  var requestedCaseId = params.get('case') || '';
+
+  var caseStates = {};
+  function initCaseState(caseDef) {
+    return {
+      caseId: caseDef.id,
+      nodes: caseDef.nodes.map(function (n) {
+        return Object.assign({}, n, { understood: false, posManual: false, posX: null, posY: null, isNewPop: false });
+      }),
+      edges: caseDef.edges.map(function (e) { return Object.assign({}, e); }),
+      selectedNodeId: caseDef.defaultSelectedId || 'n1',
+      focusNodeId: caseDef.defaultSelectedId || 'n1',
+      drawerOpen: true,
+      auditEnabled: false,
+      synthOpen: false,
+      expandedKeys: {},
+      pan: { x: 0, y: 0 },
+      zoom: 1,
+      hasCustomViewport: false
+    };
+  }
+  CASES.forEach(function (c) { caseStates[c.id] = initCaseState(c); });
+
+  var activeCaseId = CASES.some(function (c) { return c.id === requestedCaseId; })
+    ? requestedCaseId
+    : CASES[0].id;
+  var viewMode = 'board'; // 'board' | 'focus'
+  var appearance = 'dark';
+  var toastTimer = null;
+
+  /* ═══════════════════════════════════════════════════════════════════════
+   * 4. DOM References
+   * ═══════════════════════════════════════════════════════════════════════ */
+  var elCaseSwitcher = document.getElementById('caseSwitcher');
+  var elThemeToggle = document.getElementById('themeToggle');
+  var elWinTitle = document.getElementById('winTitle');
+  var elWinAnchor = document.getElementById('winAnchor');
+  var elTabBoard = document.getElementById('tabBoard');
+  var elTabFocus = document.getElementById('tabFocus');
+  var elSpecGuardPill = document.getElementById('specGuardPill');
+  var elAuditToggleBtn = document.getElementById('auditToggleBtn');
+  var elHintBanner = document.getElementById('hintBanner');
+  var elHintClose = document.getElementById('hintClose');
+  var elSynthBar = document.getElementById('synthBar');
+  var elSynthText = document.getElementById('synthText');
+  var elSynthClose = document.getElementById('synthClose');
+  var elBoardWrap = document.getElementById('boardWrap');
+  var elBoardCanvas = document.getElementById('boardCanvas');
+  var elBoardStage = document.getElementById('boardStage');
+  var elBoardEdges = document.getElementById('boardEdges');
+  var elBoardCards = document.getElementById('boardCards');
+  var elDetailDrawer = document.getElementById('detailDrawer');
+  var elZoomVal = document.getElementById('zoomVal');
+  var elBtnZoomOut = document.getElementById('btnZoomOut');
+  var elBtnZoomIn = document.getElementById('btnZoomIn');
+  var elBtnAutoArrange = document.getElementById('btnAutoArrange');
+  var elFocusView = document.getElementById('focusView');
+  var elFocusCrumbs = document.getElementById('focusCrumbs');
+  var elFocusNavIdx = document.getElementById('focusNavIdx');
+  var elBtnFocusPrev = document.getElementById('btnFocusPrev');
+  var elBtnFocusNext = document.getElementById('btnFocusNext');
+  var elFocusContent = document.getElementById('focusContent');
+  var elFootMeta = document.getElementById('footMeta');
+  var elFootAttribution = document.getElementById('footAttribution');
+  var elBtnSynthToggle = document.getElementById('btnSynthToggle');
+  var elToastPop = document.getElementById('toastPop');
+  var elDemoAssistWrap = document.getElementById('demoAssistWrap');
+  var elBtnDemoAssist = document.getElementById('btnDemoAssist');
+  var elDemoAssistMenu = document.getElementById('demoAssistMenu');
+  var elBtnDemoGuide = document.getElementById('btnDemoGuide');
+  var elWizardBackdrop = document.getElementById('wizardBackdrop');
+  var elBtnWizardClose = document.getElementById('btnWizardClose');
+  var elBtnWizardStart = document.getElementById('btnWizardStart');
+  var elWizardDontShow = document.getElementById('wizardDontShow');
+  var WIZARD_DISMISS_KEY = 'dsh_demo_upstream_wizard_dismissed';
+
+  /* ═══════════════════════════════════════════════════════════════════════
+   * 5. Helpers & Deterministic Layered DAG Layout (Zero Overlap)
+   * ═══════════════════════════════════════════════════════════════════════ */
+  function getActiveCaseDef() {
+    return CASES.find(function (c) { return c.id === activeCaseId; }) || CASES[0];
+  }
+  function getActiveState() {
+    return caseStates[activeCaseId];
+  }
+
+  function escapeHtml(str) {
+    return String(str == null ? '' : str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function formatCoordShort(node) {
+    if (!node || !node.sourcePath) return '';
+    var parts = String(node.sourcePath).split('/');
+    var name = parts[parts.length - 1] || node.sourcePath;
+    if (node.sourceLineStart) {
+      var r = node.sourceLineEnd && node.sourceLineEnd > node.sourceLineStart
+        ? 'L' + node.sourceLineStart + '–' + node.sourceLineEnd
+        : 'L' + node.sourceLineStart;
+      return name + ' · ' + r;
+    }
+    return name;
+  }
+
+  function formatCoordFull(node) {
+    if (!node || !node.sourcePath) return '';
+    if (node.sourceLineStart) {
+      var r = node.sourceLineEnd && node.sourceLineEnd > node.sourceLineStart
+        ? 'L' + node.sourceLineStart + '–' + node.sourceLineEnd
+        : 'L' + node.sourceLineStart;
+      return node.sourcePath + ' · ' + r;
+    }
+    return node.sourcePath;
+  }
+
+  function showToast(msg) {
+    if (!elToastPop) return;
+    elToastPop.textContent = msg;
+    elToastPop.classList.add('is-show');
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () {
+      elToastPop.classList.remove('is-show');
+    }, 2400);
+  }
+
+  function getVisibleGraph(st) {
+    var visibleNodes = st.nodes.filter(function (n) {
+      return st.auditEnabled || n.kind !== 'audit';
+    });
+    var idSet = new Set(visibleNodes.map(function (n) { return n.nodeId; }));
+    var visibleEdges = st.edges.filter(function (e) {
+      return idSet.has(e.fromNodeId) && idSet.has(e.toNodeId) && (st.auditEnabled || (!e.isAudit && e.relation !== 'conflict'));
+    });
+    return { visibleNodes: visibleNodes, visibleEdges: visibleEdges };
+  }
+
+  var CARD_W = 276;
+  var CARD_H = 88;
+  var ORIGIN_W = 342;
+  var ORIGIN_H = 266;
+  var COL_GAP_2COL = 240;
+  var COL_GAP_3COL = 154;
+  var ROW_GAP = 16;
+  var PAD_X = 48;
+  var PAD_Y = 36;
+
+  function computeLayout(visibleNodes, visibleEdges) {
+    var byId = new Map();
+    visibleNodes.forEach(function (n) { byId.set(n.nodeId, n); });
+
+    var incomingByTarget = new Map();
+    visibleEdges.forEach(function (e) {
+      if (!incomingByTarget.has(e.toNodeId)) incomingByTarget.set(e.toNodeId, []);
+      incomingByTarget.get(e.toNodeId).push(e.fromNodeId);
+    });
+
+    var derivedDepth = new Map();
+    if (byId.has('origin')) {
+      derivedDepth.set('origin', 0);
+      var queue = ['origin'];
+      while (queue.length > 0) {
+        var cur = queue.shift();
+        var d = derivedDepth.get(cur) || 0;
+        (incomingByTarget.get(cur) || []).forEach(function (upId) {
+          if (!byId.has(upId) || derivedDepth.has(upId)) return;
+          derivedDepth.set(upId, d + 1);
+          queue.push(upId);
+        });
+      }
+    }
+
+    var maxDepth = 0;
+    var effectiveDepth = new Map();
+    visibleNodes.forEach(function (n) {
+      var d = n.nodeId === 'origin' ? 0 : (derivedDepth.has(n.nodeId) ? derivedDepth.get(n.nodeId) : (n.depth || 1));
+      effectiveDepth.set(n.nodeId, d);
+      if (d > maxDepth) maxDepth = d;
+    });
+
+    var colGap = maxDepth >= 2 ? COL_GAP_3COL : COL_GAP_2COL;
+    var columns = new Map();
+    visibleNodes.forEach(function (n) {
+      var col = Math.max(0, maxDepth - (effectiveDepth.get(n.nodeId) || 0));
+      if (!columns.has(col)) columns.set(col, []);
+      columns.get(col).push(n);
+    });
+
+    function cardSize(node) {
+      return node.kind === 'origin'
+        ? { w: ORIGIN_W, h: ORIGIN_H }
+        : { w: CARD_W, h: CARD_H };
+    }
+
+    // Determine column heights to vertically center every column cleanly
+    var maxColH = ORIGIN_H;
+    columns.forEach(function (colNodes) {
+      var h = 0;
+      colNodes.forEach(function (n, idx) {
+        h += cardSize(n).h + (idx > 0 ? ROW_GAP : 0);
+      });
+      if (h > maxColH) maxColH = h;
+    });
+
+    // Compute x for each column
+    var colX = [];
+    var cursorX = PAD_X;
+    for (var c = 0; c <= maxDepth; c++) {
+      colX[c] = cursorX;
+      var colW = (c === maxDepth) ? ORIGIN_W : CARD_W;
+      cursorX += colW + colGap;
+    }
+
+    var positions = {};
+    var orderScore = new Map();
+
+    // Place from rightmost (origin) to leftmost so depth-2 nodes align vertically with their depth-1 target
+    for (var col = maxDepth; col >= 0; col--) {
+      var list = columns.get(col) || [];
+      if (list.length === 0) continue;
+
+      if (col < maxDepth) {
+        // Keep base order for depth-1, sort depth-2 by downstream target Y
+        if (col < maxDepth - 1) {
+          list.sort(function (a, b) {
+            var score = function (node) {
+              var outs = visibleEdges.filter(function (e) { return e.fromNodeId === node.nodeId && orderScore.has(e.toNodeId); });
+              if (!outs.length) return 0;
+              return outs.reduce(function (acc, e) { return acc + orderScore.get(e.toNodeId); }, 0) / outs.length;
+            };
+            return score(a) - score(b);
+          });
+        }
+      }
+
+      var totalH = 0;
+      list.forEach(function (n, idx) { totalH += cardSize(n).h + (idx > 0 ? ROW_GAP : 0); });
+      var startY = PAD_Y + Math.max(0, Math.round((maxColH - totalH) / 2));
+
+      // Special alignment for depth >= 2 when there are only 1-2 expanded nodes: align close to target Y without overlap
+      if (col < maxDepth - 1 && list.length <= 3) {
+        var desiredYs = list.map(function (n) {
+          var outs = visibleEdges.filter(function (e) { return e.fromNodeId === n.nodeId && orderScore.has(e.toNodeId); });
+          var targetCenter = outs.length ? orderScore.get(outs[0].toNodeId) : (PAD_Y + maxColH / 2);
+          return Math.max(PAD_Y, Math.round(targetCenter - cardSize(n).h / 2));
+        });
+        for (var i = 1; i < desiredYs.length; i++) {
+          var minNext = desiredYs[i - 1] + cardSize(list[i - 1]).h + ROW_GAP;
+          if (desiredYs[i] < minNext) desiredYs[i] = minNext;
+        }
+        list.forEach(function (n, idx) {
+          var sz = cardSize(n);
+          var x = n.posManual && Number.isFinite(n.posX) ? n.posX : colX[col];
+          var y = n.posManual && Number.isFinite(n.posY) ? n.posY : desiredYs[idx];
+          positions[n.nodeId] = { x: x, y: y, width: sz.w, height: sz.h };
+          orderScore.set(n.nodeId, y + sz.h / 2);
+        });
+      } else {
+        var curY = startY;
+        list.forEach(function (n) {
+          var sz = cardSize(n);
+          var x = n.posManual && Number.isFinite(n.posX) ? n.posX : colX[col];
+          var y = n.posManual && Number.isFinite(n.posY) ? n.posY : curY;
+          positions[n.nodeId] = { x: x, y: y, width: sz.w, height: sz.h };
+          orderScore.set(n.nodeId, y + sz.h / 2);
+          curY += sz.h + ROW_GAP;
+        });
+      }
+    }
+
+    var minX = Infinity, minY = Infinity, maxRight = 0, maxBottom = 0;
+    Object.keys(positions).forEach(function (id) {
+      var r = positions[id];
+      if (r.x < minX) minX = r.x;
+      if (r.y < minY) minY = r.y;
+      if (r.x + r.width > maxRight) maxRight = r.x + r.width;
+      if (r.y + r.height > maxBottom) maxBottom = r.y + r.height;
+    });
+    if (!Number.isFinite(minX)) { minX = 0; minY = 0; }
+
+    return {
+      positions: positions,
+      width: Math.max(760, Math.round(maxRight + PAD_X)),
+      height: Math.max(480, Math.round(maxBottom + PAD_Y)),
+      bounds: { minX: minX, minY: minY, maxX: maxRight, maxY: maxBottom },
+      maxDepth: maxDepth
+    };
+  }
+
+  function cubicPoint(p0, p1, p2, p3, t) {
+    var mt = 1 - t;
+    return mt * mt * mt * p0 + 3 * mt * mt * t * p1 + 3 * mt * t * t * p2 + t * t * t * p3;
+  }
+
+  function computeBezier(fromRect, toRect, targetAnchorOffsetY) {
+    var fromCx = fromRect.x + fromRect.width / 2;
+    var toCx = toRect.x + toRect.width / 2;
+    var leftToRight = fromCx <= toCx;
+    var x1 = leftToRight ? fromRect.x + fromRect.width : fromRect.x;
+    var y1 = fromRect.y + fromRect.height / 2;
+    var x2 = leftToRight ? toRect.x : toRect.x + toRect.width;
+    var y2 = toRect.y + toRect.height / 2 + (targetAnchorOffsetY || 0);
+    var dx = Math.max(44, Math.abs(x2 - x1) * 0.48);
+    var cx1 = leftToRight ? x1 + dx : x1 - dx;
+    var cx2 = leftToRight ? x2 - dx : x2 + dx;
+    var d = 'M ' + Math.round(x1) + ' ' + Math.round(y1) +
+      ' C ' + Math.round(cx1) + ' ' + Math.round(y1) + ', ' +
+      Math.round(cx2) + ' ' + Math.round(y2) + ', ' +
+      Math.round(x2) + ' ' + Math.round(y2);
+    // Evaluate label pill position at t=0.40 where fan curves are cleanly separated
+    var lx = Math.round(cubicPoint(x1, cx1, cx2, x2, 0.42));
+    var ly = Math.round(cubicPoint(y1, y1, y2, y2, 0.42));
+    return { d: d, lx: lx, ly: ly };
+  }
+
+  function buildPathToOrigin(visibleNodes, visibleEdges, currentNodeId) {
+    var byId = new Map();
+    visibleNodes.forEach(function (n) { byId.set(n.nodeId, n); });
+    var origin = byId.get('origin');
+    var current = byId.get(currentNodeId) || origin;
+    if (!current) return [];
+    if (!origin || current.nodeId === origin.nodeId) return [current];
+
+    var upAdj = new Map();
+    visibleEdges.forEach(function (e) {
+      if (!upAdj.has(e.toNodeId)) upAdj.set(e.toNodeId, []);
+      upAdj.get(e.toNodeId).push(e.fromNodeId);
+    });
+
+    var visited = new Set([origin.nodeId]);
+    var parentOf = new Map();
+    var q = [origin.nodeId];
+    var found = false;
+    while (q.length > 0) {
+      var cur = q.shift();
+      if (cur === current.nodeId) { found = true; break; }
+      (upAdj.get(cur) || []).forEach(function (nxt) {
+        if (visited.has(nxt) || !byId.has(nxt)) return;
+        visited.add(nxt);
+        parentOf.set(nxt, cur);
+        q.push(nxt);
+      });
+    }
+    if (!found) return [origin, current];
+    var ids = [];
+    var w = current.nodeId;
+    var guard = new Set();
+    while (w && !guard.has(w)) {
+      guard.add(w);
+      ids.push(w);
+      if (w === origin.nodeId) break;
+      w = parentOf.get(w) || '';
+    }
+    ids.reverse();
+    return ids.map(function (id) { return byId.get(id); }).filter(Boolean);
+  }
+
+  /* ═══════════════════════════════════════════════════════════════════════
+   * 6. Viewport Auto-Fit & Transform
+   * ═══════════════════════════════════════════════════════════════════════ */
+  function fitViewport(st, layout) {
+    var rect = elBoardCanvas.getBoundingClientRect();
+    var vw = rect.width || 1040;
+    var vh = rect.height || 680;
+    var b = layout.bounds;
+    var contentW = Math.max(100, b.maxX - b.minX);
+    var contentH = Math.max(100, b.maxY - b.minY);
+    var padTop = 30;
+    var padBottom = 60; // keep bottom zoom & legend pills completely clear
+    var padSide = 36;
+    var availW = Math.max(320, vw - padSide * 2);
+    var availH = Math.max(240, vh - padTop - padBottom);
+    var scale = Math.min(1, availW / contentW, availH / contentH);
+    scale = Math.round(Math.max(0.6, Math.min(1.5, scale)) * 100) / 100;
+    var scaledW = contentW * scale;
+    var scaledH = contentH * scale;
+    var panX = Math.round((vw - scaledW) / 2 - b.minX * scale);
+    var panY = Math.round(padTop + (availH - scaledH) / 2 - b.minY * scale);
+    st.zoom = scale;
+    st.pan = { x: panX, y: panY };
+  }
+
+  function applyStageTransform(st) {
+    elBoardStage.style.transform = 'translate(' + st.pan.x + 'px, ' + st.pan.y + 'px) scale(' + st.zoom + ')';
+    elZoomVal.textContent = Math.round(st.zoom * 100) + '%';
+  }
+
+  /* ═══════════════════════════════════════════════════════════════════════
+   * 7. Render Everything
+   * ═══════════════════════════════════════════════════════════════════════ */
+  var currentLayout = null;
+
+  function renderCaseSwitcher() {
+    var html = '';
+    CASES.forEach(function (c, idx) {
+      if (idx === 3) html += '<span class="case-divider" aria-hidden="true"></span>';
+      var isAct = c.id === activeCaseId;
+      html += '<button type="button" class="case-tab' + (isAct ? ' active' : '') + '" data-case-id="' + c.id + '">' +
+        '<span class="case-tag">' + escapeHtml(c.tabBadge) + '</span>' +
+        '<span>' + escapeHtml(c.tabLabel) + '</span>' +
+        '</button>';
+    });
+    elCaseSwitcher.innerHTML = html;
+    syncAssistMenuActiveCase();
+  }
+
+  function syncAssistMenuActiveCase() {
+    if (!elDemoAssistMenu) return;
+    var items = elDemoAssistMenu.querySelectorAll('[data-assist-case]');
+    for (var i = 0; i < items.length; i++) {
+      var id = items[i].getAttribute('data-assist-case');
+      items[i].classList.toggle('is-active', id === activeCaseId);
+    }
+  }
+
+  function renderEdges(st, visibleEdges, layout) {
+    var positions = layout.positions;
+    var w = layout.width;
+    var h = layout.height;
+    elBoardEdges.setAttribute('width', String(w));
+    elBoardEdges.setAttribute('height', String(h));
+    elBoardEdges.setAttribute('viewBox', '0 0 ' + w + ' ' + h);
+
+    // Distribute incoming arrow anchor points cleanly along the left edge of origin
+    var incomingOrigin = visibleEdges
+      .filter(function (e) { return e.toNodeId === 'origin' && positions[e.fromNodeId]; })
+      .sort(function (a, b) {
+        return (positions[a.fromNodeId].y + positions[a.fromNodeId].height / 2) -
+          (positions[b.fromNodeId].y + positions[b.fromNodeId].height / 2);
+      });
+    var anchorOffsetByEdgeId = {};
+    var nIn = incomingOrigin.length;
+    incomingOrigin.forEach(function (e, idx) {
+      var span = Math.min(132, Math.max(0, (nIn - 1) * 26));
+      anchorOffsetByEdgeId[e.edgeId] = nIn > 1 ? Math.round(-span / 2 + (span * idx) / (nIn - 1)) : 0;
+    });
+
+    var svg = '<defs>' +
+      '<marker id="arrowProve" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">' +
+        '<path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="var(--edge-prove)"></path>' +
+      '</marker>' +
+      '<marker id="arrowDefine" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">' +
+        '<path d="M 0 1.8 L 8.2 5 L 0 8.2 z" fill="var(--edge-define)"></path>' +
+      '</marker>' +
+      '<marker id="arrowConflict" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">' +
+        '<path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="var(--edge-conflict)"></path>' +
+      '</marker>' +
+    '</defs>';
+
+    visibleEdges.forEach(function (edge) {
+      var fr = positions[edge.fromNodeId];
+      var tr = positions[edge.toNodeId];
+      if (!fr || !tr) return;
+      var geom = computeBezier(fr, tr, anchorOffsetByEdgeId[edge.edgeId] || 0);
+      var meta = EDGE_META[edge.relation] || EDGE_META.context;
+      var markerAttr = edge.relation === 'prove'
+        ? ' marker-end="url(#arrowProve)"'
+        : edge.relation === 'conflict'
+          ? ' marker-end="url(#arrowConflict)"'
+          : edge.relation === 'define'
+            ? ' marker-end="url(#arrowDefine)"'
+            : '';
+
+      var isRelSelected = st.selectedNodeId && (edge.fromNodeId === st.selectedNodeId || edge.toNodeId === st.selectedNodeId);
+      var groupCls = 'fm-upstream-edge-group ' + meta.cls + (isRelSelected ? ' is-highlight' : '');
+
+      svg += '<g class="' + groupCls + '">';
+      svg += '<path class="fm-upstream-edge-path ' + meta.cls + '" d="' + geom.d + '"' + markerAttr + '></path>';
+      if (edge.label) {
+        var chars = Array.from(edge.label);
+        var estW = Math.max(54, chars.reduce(function (acc, ch) { return acc + (ch.charCodeAt(0) > 127 ? 11.2 : 6.6); }, 0) + 16);
+        var rx = Math.round(geom.lx - estW / 2);
+        var ry = Math.round(geom.ly - 10.5);
+        svg += '<rect class="edge-pill-rect" x="' + rx + '" y="' + ry + '" width="' + Math.round(estW) + '" height="20" rx="10"></rect>';
+        svg += '<text class="fm-upstream-edge-label" x="' + geom.lx + '" y="' + (geom.ly + 3.5) + '" text-anchor="middle">' + escapeHtml(edge.label) + '</text>';
+      }
+      svg += '</g>';
+    });
+
+    elBoardEdges.innerHTML = svg;
+  }
+
+  function renderCards(caseDef, st, visibleNodes, layout) {
+    var positions = layout.positions;
+    var html = '';
+    visibleNodes.forEach(function (node) {
+      var rect = positions[node.nodeId];
+      if (!rect) return;
+      var meta = KIND_META[node.kind] || KIND_META.concept;
+      var isSel = node.nodeId === st.selectedNodeId;
+      var cls = 'fm-upstream-card ' + meta.cls +
+        (isSel ? ' is-selected' : '') +
+        (node.understood ? ' is-understood' : '') +
+        (node.isNewPop ? ' is-new-pop' : '');
+
+      var coordHtml = '';
+      if (node.sourceVerified && node.sourcePath) {
+        coordHtml = '<span class="fm-upstream-card-coord">✓ ' + escapeHtml(formatCoordShort(node)) + '</span>';
+      } else if (node.kind === 'concept') {
+        coordHtml = '<span class="fm-upstream-card-coord is-concept">核心逻辑推演</span>';
+      } else if (node.kind === 'assumption') {
+        coordHtml = '<span class="fm-upstream-card-coord is-assumption">深层隐含前提</span>';
+      } else if (node.kind === 'audit') {
+        coordHtml = '<span class="fm-upstream-card-coord is-audit">严谨审计挑刺</span>';
+      }
+
+      html += '<div class="' + cls + '" data-node-id="' + escapeHtml(node.nodeId) + '" style="left:' + rect.x + 'px;top:' + rect.y + 'px;width:' + rect.width + 'px;min-height:' + rect.height + 'px;">';
+      html += '<div class="fm-upstream-card-head">' +
+        '<span class="fm-upstream-card-icon">' + meta.icon + '</span>' +
+        '<span class="fm-upstream-card-title" title="' + escapeHtml(node.label) + '">' + escapeHtml(node.label) + '</span>' +
+        (node.understood ? '<span class="fm-upstream-card-done" title="已读理解">✓</span>' : '<span class="fm-upstream-card-kind-tag">' + meta.label + '</span>') +
+      '</div>';
+
+      if (node.kind === 'origin') {
+        html += '<div class="origin-quote-box' + (caseDef.isCode ? ' is-code' : '') + '"><div class="origin-quote-text">' + escapeHtml(node.sourceQuote) + '</div></div>';
+        html += '<div class="origin-summary-excerpt">' + escapeHtml(node.summary150) + '</div>';
+      } else {
+        html += '<div class="fm-upstream-card-brief">' + escapeHtml(node.brief35 || node.summary150) + '</div>';
+      }
+
+      html += '<div class="fm-upstream-card-foot">' + coordHtml + '</div>';
+      html += '</div>';
+    });
+
+    elBoardCards.innerHTML = html;
+
+    // Clear pop animation flag after first render
+    st.nodes.forEach(function (n) { n.isNewPop = false; });
+  }
+
+  function renderSourcePanelHtml(node, isCode, openByDefault) {
+    if (node.sourceVerified && node.sourcePath) {
+      var sliceHtml = '';
+      if (Array.isArray(node.sourceSlice) && node.sourceSlice.length > 0) {
+        var rows = node.sourceSlice.map(function (r) {
+          return '<div class="slice-row' + (r.hit ? ' is-hit' : '') + '">' +
+            '<span class="slice-mark">' + (r.hit ? '&gt;' : '') + '</span>' +
+            '<span class="slice-ln">' + r.ln + '</span>' +
+            '<span class="slice-txt">' + escapeHtml(r.text || ' ') + '</span>' +
+          '</div>';
+        }).join('');
+        sliceHtml = '<details class="slice-details"' + (openByDefault ? ' open' : '') + '>' +
+          '<summary>展开核验原文上下文切片（&gt; 标出锚定行）</summary>' +
+          '<div class="slice-lines' + (isCode ? '' : ' is-lit') + '">' + rows + '</div>' +
+        '</details>';
+      }
+      return '<div class="fm-upstream-source-card">' +
+        '<div class="source-verify-bar">' +
+          '<span class="verify-badge">✓ 原文坐标已核验</span>' +
+          '<span class="fm-upstream-source-coord">' + escapeHtml(formatCoordFull(node)) + '</span>' +
+        '</div>' +
+        (node.sourceQuote
+          ? '<blockquote class="source-quote-blockquote' + (isCode ? ' is-code' : '') + '">' + escapeHtml(node.sourceQuote) + '</blockquote>'
+          : '') +
+        sliceHtml +
+      '</div>';
+    }
+    var noteCls = node.kind === 'assumption' ? ' is-assumption' : (node.kind === 'audit' ? ' is-audit' : '');
+    var noteMsg = node.kind === 'assumption'
+      ? '🏛️ 此卡片为深层基础假设节点，用于显式点破隐藏在文本或设计背后的未言明前提。'
+      : node.kind === 'audit'
+        ? '⚠️ 此卡片为严谨审计红线节点，用于挑出叙事张力、逻辑跳步或边界风险。'
+        : '🧱 此卡片为前置概念/逻辑桥梁节点，基于上方多条已核验原文铁证归因提炼，不伪造虚假行号。';
+    return '<div class="concept-note-card' + noteCls + '">' + noteMsg + '</div>';
+  }
+
+  function canExpandNode(caseDef, st, nodeId) {
+    return Boolean(caseDef.expansions && caseDef.expansions[nodeId] && !st.expandedKeys[nodeId]);
+  }
+
+  function renderDrawer(caseDef, st, visibleNodes, visibleEdges) {
+    var node = visibleNodes.find(function (n) { return n.nodeId === st.selectedNodeId; }) || null;
+    if (!st.drawerOpen || !node) {
+      elDetailDrawer.classList.add('is-closed');
+      return;
+    }
+    elDetailDrawer.classList.remove('is-closed');
+    var meta = KIND_META[node.kind] || KIND_META.concept;
+
+    // Connected edge badge
+    var outEdge = visibleEdges.find(function (e) { return e.fromNodeId === node.nodeId; });
+    var relHtml = '';
+    if (outEdge) {
+      var targetNode = visibleNodes.find(function (n) { return n.nodeId === outEdge.toNodeId; });
+      var eMeta = EDGE_META[outEdge.relation] || EDGE_META.context;
+      relHtml = '<div class="drawer-rel-row">' +
+        '<span class="drawer-rel-badge ' + eMeta.cls + '">' + eMeta.label + '：' + escapeHtml(outEdge.label) + '</span>' +
+        (targetNode ? '<span>→ ' + escapeHtml(targetNode.label) + '</span>' : '') +
+      '</div>';
+    } else if (node.kind === 'origin') {
+      relHtml = '<div class="drawer-rel-row"><span class="drawer-rel-badge is-prove">★ 溯流汇聚原点</span><span>← 已关联 ' + visibleEdges.length + ' 条上游支流</span></div>';
+    }
+
+    var expandAvail = canExpandNode(caseDef, st, node.nodeId);
+    var alreadyExpanded = Boolean(st.expandedKeys[node.nodeId]);
+    var expandLabel = alreadyExpanded
+      ? '✓ 已展开上游'
+      : (expandAvail ? '↖ 继续向上追溯 (演示)' : (node.kind === 'origin' ? '⚡ 切换顺流总结' : '↖ 已达叶节点'));
+
+    elDetailDrawer.innerHTML =
+      '<div class="fm-upstream-drawer-head">' +
+        '<span class="fm-upstream-kind-pill ' + meta.cls + '">' + meta.icon + ' ' + meta.label + '</span>' +
+        '<button type="button" class="fm-upstream-drawer-close" id="btnCloseDrawer" title="收起详情抽屉">×</button>' +
+      '</div>' +
+      '<div class="fm-upstream-drawer-title">' + escapeHtml(node.label) + '</div>' +
+      relHtml +
+      '<div class="fm-upstream-drawer-summary">' + escapeHtml(node.summary150 || node.brief35) + '</div>' +
+      renderSourcePanelHtml(node, caseDef.isCode, true) +
+      '<div class="fm-upstream-drawer-actions">' +
+        '<button type="button" class="fm-upstream-act-btn is-primary" id="btnDrawerExpand"' + (!expandAvail && node.kind !== 'origin' ? ' disabled' : '') + '>' + expandLabel + '</button>' +
+        '<button type="button" class="fm-upstream-act-btn' + (node.understood ? ' is-done' : '') + '" id="btnDrawerUnderstood">' + (node.understood ? '✓ 已读理解' : '✓ 标记已读') + '</button>' +
+        '<button type="button" class="fm-upstream-act-btn" id="btnDrawerFocus">📄 单卡精读</button>' +
+      '</div>';
+  }
+
+  function renderFocusView(caseDef, st, visibleNodes, visibleEdges) {
+    var curNode = visibleNodes.find(function (n) { return n.nodeId === st.focusNodeId; }) || visibleNodes[0];
+    if (!curNode) return;
+    st.focusNodeId = curNode.nodeId;
+    var curIdx = visibleNodes.findIndex(function (n) { return n.nodeId === curNode.nodeId; });
+    elFocusNavIdx.textContent = (curIdx + 1) + ' / ' + visibleNodes.length;
+
+    // Breadcrumbs
+    var crumbs = buildPathToOrigin(visibleNodes, visibleEdges, curNode.nodeId);
+    elFocusCrumbs.innerHTML = crumbs.map(function (cNode, idx) {
+      var m = KIND_META[cNode.kind] || KIND_META.concept;
+      var isCur = cNode.nodeId === curNode.nodeId;
+      return (idx > 0 ? '<span class="fm-upstream-crumb-sep">←</span>' : '') +
+        '<button type="button" class="fm-upstream-crumb-btn' + (isCur ? ' is-current' : '') + '" data-focus-id="' + escapeHtml(cNode.nodeId) + '">' +
+        m.icon + ' ' + escapeHtml(cNode.label) + '</button>';
+    }).join('');
+
+    var meta = KIND_META[curNode.kind] || KIND_META.concept;
+    var upstreamItems = visibleEdges
+      .filter(function (e) { return e.toNodeId === curNode.nodeId; })
+      .map(function (e) {
+        return { edge: e, node: visibleNodes.find(function (n) { return n.nodeId === e.fromNodeId; }) };
+      })
+      .filter(function (x) { return x.node; });
+
+    var downstreamItems = visibleEdges
+      .filter(function (e) { return e.fromNodeId === curNode.nodeId; })
+      .map(function (e) {
+        return { edge: e, node: visibleNodes.find(function (n) { return n.nodeId === e.toNodeId; }) };
+      })
+      .filter(function (x) { return x.node; });
+
+    var expandAvail = canExpandNode(caseDef, st, curNode.nodeId);
+
+    var capsulesHtml = '';
+    if (upstreamItems.length > 0) {
+      capsulesHtml += '<section><div class="fm-upstream-focus-sec-head">' +
+        '<span>直接上游前置（' + upstreamItems.length + '）</span>' +
+        (expandAvail ? '<button type="button" class="fm-upstream-act-btn is-primary" id="btnFocusExpand">↖ 继续向上追溯 (演示)</button>' : '') +
+      '</div><div class="fm-upstream-capsule-grid">' +
+      upstreamItems.map(function (item) {
+        var uMeta = KIND_META[item.node.kind] || KIND_META.concept;
+        return '<button type="button" class="fm-upstream-capsule ' + uMeta.cls + '" data-focus-id="' + escapeHtml(item.node.nodeId) + '">' +
+          '<div class="fm-upstream-capsule-top"><span>' + uMeta.icon + ' ' + escapeHtml(item.node.label) + '</span>' +
+          '<span class="fm-upstream-capsule-rel">' + escapeHtml(item.edge.label) + '</span></div>' +
+          '<div class="fm-upstream-capsule-brief">' + escapeHtml(item.node.brief35 || item.node.summary150) + '</div>' +
+        '</button>';
+      }).join('') + '</div></section>';
+    } else {
+      capsulesHtml += '<section><div class="fm-upstream-focus-sec-head">' +
+        '<span>' + (expandAvail ? '可继续沿此节点向上深挖' : '已抵达当前支流最上游') + '</span>' +
+        (expandAvail ? '<button type="button" class="fm-upstream-act-btn is-primary" id="btnFocusExpand">↖ 继续向上追溯 (演示)</button>' : '') +
+      '</div></section>';
+    }
+
+    if (downstreamItems.length > 0) {
+      capsulesHtml += '<section><div class="fm-upstream-focus-sec-head"><span>汇入下游节点（' + downstreamItems.length + '）</span></div>' +
+      '<div class="fm-upstream-capsule-grid">' +
+      downstreamItems.map(function (item) {
+        var dMeta = KIND_META[item.node.kind] || KIND_META.concept;
+        return '<button type="button" class="fm-upstream-capsule ' + dMeta.cls + '" data-focus-id="' + escapeHtml(item.node.nodeId) + '">' +
+          '<div class="fm-upstream-capsule-top"><span>' + dMeta.icon + ' ' + escapeHtml(item.node.label) + '</span>' +
+          '<span class="fm-upstream-capsule-rel">→ ' + escapeHtml(item.edge.label) + '</span></div>' +
+          '<div class="fm-upstream-capsule-brief">' + escapeHtml(item.node.brief35 || item.node.summary150) + '</div>' +
+        '</button>';
+      }).join('') + '</div></section>';
+    }
+
+    elFocusContent.innerHTML =
+      '<article class="fm-upstream-focus-card ' + meta.cls + '">' +
+        '<div class="fm-upstream-focus-head">' +
+          '<span class="fm-upstream-kind-pill ' + meta.cls + '">' + meta.icon + ' ' + meta.label + '</span>' +
+          '<button type="button" class="fm-upstream-act-btn' + (curNode.understood ? ' is-done' : '') + '" id="btnFocusUnderstood">' +
+            (curNode.understood ? '✓ 已读理解' : '✓ 标记已读理解') +
+          '</button>' +
+        '</div>' +
+        '<h3 class="fm-upstream-focus-title">' + escapeHtml(curNode.label) + '</h3>' +
+        '<p class="fm-upstream-focus-body">' + escapeHtml(curNode.summary150 || curNode.brief35) + '</p>' +
+        renderSourcePanelHtml(curNode, caseDef.isCode, true) +
+      '</article>' +
+      capsulesHtml;
+  }
+
+  function renderAll(options) {
+    var opts = options || {};
+    var caseDef = getActiveCaseDef();
+    var st = getActiveState();
+    var graph = getVisibleGraph(st);
+    var visibleNodes = graph.visibleNodes;
+    var visibleEdges = graph.visibleEdges;
+
+    // Header & Meta
+    elWinTitle.textContent = caseDef.title;
+    elWinAnchor.textContent = caseDef.originFile + ' · L' + caseDef.originLineStart + '–' + caseDef.originLineEnd;
+
+    var verifiedNodes = visibleNodes.filter(function (n) { return n.nodeId !== 'origin' && n.sourceVerified; });
+    var sourcedNodes = visibleNodes.filter(function (n) { return n.nodeId !== 'origin' && n.sourcePath; });
+    elSpecGuardPill.textContent = '✓ ' + verifiedNodes.length + '/' + Math.max(1, sourcedNodes.length) + ' 原文坐标已核验';
+
+    elAuditToggleBtn.classList.toggle('is-audit-on', st.auditEnabled);
+    elAuditToggleBtn.textContent = st.auditEnabled ? '🚩 红线已开' : '🚩 红线';
+
+    elSynthText.textContent = caseDef.synthesisText;
+    elSynthBar.classList.toggle('is-open', st.synthOpen);
+    elBtnSynthToggle.classList.toggle('active', st.synthOpen);
+    elBtnSynthToggle.textContent = st.synthOpen ? '⚡ 收起顺流总结' : '⚡ 汇聚回原点总结';
+
+    var upstreamCount = visibleNodes.filter(function (n) { return n.nodeId !== 'origin'; }).length;
+    var understoodCount = visibleNodes.filter(function (n) { return n.understood; }).length;
+    elFootMeta.textContent = '已探索 ' + upstreamCount + ' 个上游节点 · 已读 ' + understoodCount + '/' + visibleNodes.length + ' · 只读检索 ' + caseDef.toolCallsCount + ' 次';
+    elFootAttribution.textContent = caseDef.attribution;
+
+    // View mode toggle
+    elTabBoard.classList.toggle('active', viewMode === 'board');
+    elTabBoard.setAttribute('aria-selected', viewMode === 'board' ? 'true' : 'false');
+    elTabFocus.classList.toggle('active', viewMode === 'focus');
+    elTabFocus.setAttribute('aria-selected', viewMode === 'focus' ? 'true' : 'false');
+
+    elBoardWrap.style.display = viewMode === 'board' ? 'flex' : 'none';
+    elFocusView.classList.toggle('is-active', viewMode === 'focus');
+
+    renderCaseSwitcher();
+
+    if (viewMode === 'board') {
+      renderDrawer(caseDef, st, visibleNodes, visibleEdges);
+      currentLayout = computeLayout(visibleNodes, visibleEdges);
+      elBoardStage.style.width = currentLayout.width + 'px';
+      elBoardStage.style.height = currentLayout.height + 'px';
+      renderEdges(st, visibleEdges, currentLayout);
+      renderCards(caseDef, st, visibleNodes, currentLayout);
+
+      if (opts.fit || !st.hasCustomViewport) {
+        fitViewport(st, currentLayout);
+      }
+      applyStageTransform(st);
+    } else {
+      renderFocusView(caseDef, st, visibleNodes, visibleEdges);
+    }
+  }
+
+  /* ═══════════════════════════════════════════════════════════════════════
+   * 8. Interactive Actions
+   * ═══════════════════════════════════════════════════════════════════════ */
+  function expandUpstreamNode(nodeId) {
+    var caseDef = getActiveCaseDef();
+    var st = getActiveState();
+    if (nodeId === 'origin') {
+      st.synthOpen = !st.synthOpen;
+      renderAll({ fit: false });
+      return;
+    }
+    var exp = caseDef.expansions && caseDef.expansions[nodeId];
+    if (!exp || st.expandedKeys[nodeId]) return;
+
+    st.expandedKeys[nodeId] = true;
+    var newNode = Object.assign({}, exp.node, { understood: false, posManual: false, posX: null, posY: null, isNewPop: true });
+    var newEdge = Object.assign({}, exp.edge);
+    st.nodes.push(newNode);
+    st.edges.push(newEdge);
+    st.selectedNodeId = newNode.nodeId;
+    st.focusNodeId = newNode.nodeId;
+    st.drawerOpen = true;
+    st.hasCustomViewport = false;
+    renderAll({ fit: true });
+    showToast('↖ 已沿此支流向上追溯：' + newNode.label);
+  }
+
+  function toggleUnderstood(nodeId) {
+    var st = getActiveState();
+    var target = st.nodes.find(function (n) { return n.nodeId === nodeId; });
+    if (!target) return;
+    target.understood = !target.understood;
+    renderAll({ fit: false });
+    showToast(target.understood ? '✓ 已标记理解「' + target.label + '」' : '已取消已读标记');
+  }
+
+  function toggleAuditRedline() {
+    var caseDef = getActiveCaseDef();
+    var st = getActiveState();
+    st.auditEnabled = !st.auditEnabled;
+    if (st.auditEnabled && caseDef.auditItem) {
+      var exists = st.nodes.some(function (n) { return n.nodeId === caseDef.auditItem.node.nodeId; });
+      if (!exists) {
+        st.nodes.push(Object.assign({}, caseDef.auditItem.node, { understood: false, posManual: false, posX: null, posY: null, isNewPop: true }));
+        st.edges.push(Object.assign({}, caseDef.auditItem.edge));
+      }
+      st.selectedNodeId = caseDef.auditItem.node.nodeId;
+      st.focusNodeId = caseDef.auditItem.node.nodeId;
+      st.drawerOpen = true;
+      st.hasCustomViewport = false;
+      renderAll({ fit: true });
+      showToast('🚩 已开启严谨审计红线：发现 1 处隐含前提 / 逻辑冲突');
+    } else {
+      if (st.selectedNodeId && st.selectedNodeId.indexOf('audit_') === 0) {
+        st.selectedNodeId = caseDef.defaultSelectedId || 'origin';
+        st.focusNodeId = st.selectedNodeId;
+      }
+      st.hasCustomViewport = false;
+      renderAll({ fit: true });
+      showToast('已关闭审计红线图层');
+    }
+  }
+
+  function autoArrangeBoard() {
+    var st = getActiveState();
+    st.nodes.forEach(function (n) {
+      n.posManual = false;
+      n.posX = null;
+      n.posY = null;
+    });
+    st.hasCustomViewport = false;
+    renderAll({ fit: true });
+    showToast('⊞ 已自动整理证据墙排布并居中视野');
+  }
+
+  function stepFocus(delta) {
+    var st = getActiveState();
+    var graph = getVisibleGraph(st);
+    var list = graph.visibleNodes;
+    if (!list.length) return;
+    var idx = list.findIndex(function (n) { return n.nodeId === st.focusNodeId; });
+    var nextIdx = (idx + delta + list.length) % list.length;
+    st.focusNodeId = list[nextIdx].nodeId;
+    st.selectedNodeId = list[nextIdx].nodeId;
+    renderAll({ fit: false });
+  }
+
+  /* ═══════════════════════════════════════════════════════════════════════
+   * 9. Drag Individual Cards + Pan & Zoom Canvas (Live SVG Edge Updates)
+   * ═══════════════════════════════════════════════════════════════════════ */
+  var activeDrag = null;
+
+  elBoardCards.addEventListener('pointerdown', function (e) {
+    if (e.button !== 0) return;
+    var cardEl = e.target.closest('.fm-upstream-card');
+    if (!cardEl) return;
+    e.stopPropagation();
+
+    var nodeId = cardEl.getAttribute('data-node-id');
+    var st = getActiveState();
+    var node = st.nodes.find(function (n) { return n.nodeId === nodeId; });
+    if (!node || !currentLayout || !currentLayout.positions[nodeId]) return;
+
+    var startRect = currentLayout.positions[nodeId];
+    activeDrag = {
+      type: 'card',
+      node: node,
+      cardEl: cardEl,
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      origX: startRect.x,
+      origY: startRect.y,
+      moved: false
+    };
+  });
+
+  elBoardCards.addEventListener('dblclick', function (e) {
+    var cardEl = e.target.closest('.fm-upstream-card');
+    if (!cardEl) return;
+    e.stopPropagation();
+    var nodeId = cardEl.getAttribute('data-node-id');
+    var st = getActiveState();
+    st.selectedNodeId = nodeId;
+    st.focusNodeId = nodeId;
+    viewMode = 'focus';
+    renderAll({ fit: false });
+  });
+
+  elBoardCanvas.addEventListener('pointerdown', function (e) {
+    if (e.button !== 0) return;
+    if (e.target.closest('.fm-upstream-card, .fm-upstream-canvas-tools')) return;
+    e.preventDefault();
+    var st = getActiveState();
+    activeDrag = {
+      type: 'pan',
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      origPanX: st.pan.x,
+      origPanY: st.pan.y,
+      moved: false
+    };
+    elBoardCanvas.classList.add('is-panning');
+  });
+
+  window.addEventListener('pointermove', function (e) {
+    if (!activeDrag) return;
+    var st = getActiveState();
+    if (activeDrag.type === 'card') {
+      var dx = (e.clientX - activeDrag.startClientX) / st.zoom;
+      var dy = (e.clientY - activeDrag.startClientY) / st.zoom;
+      if (!activeDrag.moved && Math.hypot(dx, dy) < 4) return;
+      if (!activeDrag.moved) {
+        activeDrag.moved = true;
+        activeDrag.cardEl.classList.add('is-dragging');
+      }
+      var nx = Math.max(12, Math.round(activeDrag.origX + dx));
+      var ny = Math.max(12, Math.round(activeDrag.origY + dy));
+      activeDrag.node.posManual = true;
+      activeDrag.node.posX = nx;
+      activeDrag.node.posY = ny;
+      activeDrag.cardEl.style.left = nx + 'px';
+      activeDrag.cardEl.style.top = ny + 'px';
+
+      if (currentLayout && currentLayout.positions[activeDrag.node.nodeId]) {
+        currentLayout.positions[activeDrag.node.nodeId].x = nx;
+        currentLayout.positions[activeDrag.node.nodeId].y = ny;
+        // Expand stage SVG bounds if dragged beyond current box
+        var r = currentLayout.positions[activeDrag.node.nodeId];
+        if (r.x + r.width + PAD_X > currentLayout.width) {
+          currentLayout.width = r.x + r.width + PAD_X;
+          elBoardStage.style.width = currentLayout.width + 'px';
+        }
+        if (r.y + r.height + PAD_Y > currentLayout.height) {
+          currentLayout.height = r.y + r.height + PAD_Y;
+          elBoardStage.style.height = currentLayout.height + 'px';
+        }
+        var graph = getVisibleGraph(st);
+        renderEdges(st, graph.visibleEdges, currentLayout);
+      }
+    } else if (activeDrag.type === 'pan') {
+      var pdx = e.clientX - activeDrag.startClientX;
+      var pdy = e.clientY - activeDrag.startClientY;
+      if (!activeDrag.moved && Math.hypot(pdx, pdy) < 3) return;
+      activeDrag.moved = true;
+      st.hasCustomViewport = true;
+      st.pan.x = Math.round(activeDrag.origPanX + pdx);
+      st.pan.y = Math.round(activeDrag.origPanY + pdy);
+      applyStageTransform(st);
+    }
+  });
+
+  window.addEventListener('pointerup', function () {
+    if (!activeDrag) return;
+    var drag = activeDrag;
+    activeDrag = null;
+    elBoardCanvas.classList.remove('is-panning');
+
+    if (drag.type === 'card') {
+      drag.cardEl.classList.remove('is-dragging');
+      if (!drag.moved) {
+        var st = getActiveState();
+        var prevDrawer = st.drawerOpen;
+        st.selectedNodeId = drag.node.nodeId;
+        st.focusNodeId = drag.node.nodeId;
+        st.drawerOpen = true;
+        renderAll({ fit: !prevDrawer && !st.hasCustomViewport });
+      }
+    }
+  });
+
+  elBoardCanvas.addEventListener('wheel', function (e) {
+    if (viewMode !== 'board') return;
+    e.preventDefault();
+    var st = getActiveState();
+    var rect = elBoardCanvas.getBoundingClientRect();
+    var cursorX = e.clientX - rect.left;
+    var cursorY = e.clientY - rect.top;
+    var delta = e.deltaY < 0 ? 0.1 : -0.1;
+    var nextZoom = Math.round(Math.max(0.6, Math.min(1.5, st.zoom + delta)) * 100) / 100;
+    if (nextZoom === st.zoom) return;
+    var ratio = nextZoom / st.zoom;
+    st.pan.x = Math.round(cursorX - (cursorX - st.pan.x) * ratio);
+    st.pan.y = Math.round(cursorY - (cursorY - st.pan.y) * ratio);
+    st.zoom = nextZoom;
+    st.hasCustomViewport = true;
+    applyStageTransform(st);
+  }, { passive: false });
+
+  function toggleAppearance() {
+    appearance = appearance === 'dark' ? 'light' : 'dark';
+    document.body.setAttribute('data-appearance', appearance);
+    elThemeToggle.textContent = appearance === 'dark' ? '🌙 深色毛玻璃' : '☀️ 浅色毛玻璃';
+  }
+
+  function readWizardDismissed() {
+    try {
+      return sessionStorage.getItem(WIZARD_DISMISS_KEY) === '1';
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function writeWizardDismissed(dismissed) {
+    try {
+      if (dismissed) {
+        sessionStorage.setItem(WIZARD_DISMISS_KEY, '1');
+      } else {
+        sessionStorage.removeItem(WIZARD_DISMISS_KEY);
+      }
+    } catch (_) {}
+  }
+
+  function isWizardOpen() {
+    return Boolean(elWizardBackdrop && elWizardBackdrop.classList.contains('is-open'));
+  }
+
+  function openWizard() {
+    if (isShotMode || !elWizardBackdrop) return;
+    closeAssistMenu();
+    if (elWizardDontShow) {
+      elWizardDontShow.checked = readWizardDismissed();
+    }
+    elWizardBackdrop.classList.add('is-open');
+    elWizardBackdrop.setAttribute('aria-hidden', 'false');
+  }
+
+  function closeWizard() {
+    if (!elWizardBackdrop) return;
+    if (elWizardDontShow) {
+      writeWizardDismissed(Boolean(elWizardDontShow.checked));
+    }
+    elWizardBackdrop.classList.remove('is-open');
+    elWizardBackdrop.setAttribute('aria-hidden', 'true');
+  }
+
+  function isAssistMenuOpen() {
+    return Boolean(elDemoAssistMenu && elDemoAssistMenu.classList.contains('is-open'));
+  }
+
+  function openAssistMenu() {
+    if (isShotMode || !elDemoAssistMenu || !elBtnDemoAssist) return;
+    syncAssistMenuActiveCase();
+    elDemoAssistMenu.classList.add('is-open');
+    elBtnDemoAssist.setAttribute('aria-expanded', 'true');
+    elBtnDemoAssist.classList.add('is-assist-open');
+  }
+
+  function closeAssistMenu() {
+    if (!elDemoAssistMenu || !elBtnDemoAssist) return;
+    elDemoAssistMenu.classList.remove('is-open');
+    elBtnDemoAssist.setAttribute('aria-expanded', 'false');
+    elBtnDemoAssist.classList.remove('is-assist-open');
+  }
+
+  function toggleAssistMenu() {
+    if (isAssistMenuOpen()) {
+      closeAssistMenu();
+    } else {
+      openAssistMenu();
+    }
+  }
+
+  function switchToCase(nextId) {
+    if (!nextId || !CASES.some(function (c) { return c.id === nextId; })) return;
+    if (nextId !== activeCaseId) {
+      activeCaseId = nextId;
+    }
+    renderAll({ fit: !getActiveState().hasCustomViewport });
+  }
+
+  function runAssistPreset(presetId) {
+    var caseDef = getActiveCaseDef();
+    var st = getActiveState();
+
+    if (presetId === 'expand-depth2') {
+      viewMode = 'board';
+      var exps = caseDef.expansions || {};
+      var expKeys = Object.keys(exps);
+      var pickKey = '';
+      if (st.selectedNodeId && exps[st.selectedNodeId] && !st.expandedKeys[st.selectedNodeId] && exps[st.selectedNodeId].node.kind === 'assumption') {
+        pickKey = st.selectedNodeId;
+      } else if (caseDef.defaultSelectedId && exps[caseDef.defaultSelectedId] && !st.expandedKeys[caseDef.defaultSelectedId] && exps[caseDef.defaultSelectedId].node.kind === 'assumption') {
+        pickKey = caseDef.defaultSelectedId;
+      } else {
+        for (var i = 0; i < expKeys.length; i++) {
+          if (!st.expandedKeys[expKeys[i]] && exps[expKeys[i]].node.kind === 'assumption') {
+            pickKey = expKeys[i];
+            break;
+          }
+        }
+        if (!pickKey) {
+          for (var j = 0; j < expKeys.length; j++) {
+            if (!st.expandedKeys[expKeys[j]]) {
+              pickKey = expKeys[j];
+              break;
+            }
+          }
+        }
+      }
+      if (pickKey) {
+        st.selectedNodeId = pickKey;
+        st.drawerOpen = true;
+        expandUpstreamNode(pickKey);
+      } else {
+        var existingDepth2 = st.nodes.find(function (n) { return n.depth >= 2 && n.kind === 'assumption'; }) ||
+          st.nodes.find(function (n) { return n.depth >= 2; });
+        if (existingDepth2) {
+          existingDepth2.isNewPop = true;
+          st.selectedNodeId = existingDepth2.nodeId;
+          st.focusNodeId = existingDepth2.nodeId;
+          st.drawerOpen = true;
+          st.hasCustomViewport = false;
+          renderAll({ fit: true });
+          showToast('🏛️ 已定位二层基础假设：' + existingDepth2.label);
+        }
+      }
+      return;
+    }
+
+    if (presetId === 'audit-and-synth') {
+      viewMode = 'board';
+      if (!st.auditEnabled) {
+        st.auditEnabled = true;
+        if (caseDef.auditItem) {
+          var auditExists = st.nodes.some(function (n) { return n.nodeId === caseDef.auditItem.node.nodeId; });
+          if (!auditExists) {
+            st.nodes.push(Object.assign({}, caseDef.auditItem.node, { understood: false, posManual: false, posX: null, posY: null, isNewPop: true }));
+            st.edges.push(Object.assign({}, caseDef.auditItem.edge));
+          }
+        }
+      }
+      if (caseDef.auditItem) {
+        st.selectedNodeId = caseDef.auditItem.node.nodeId;
+        st.focusNodeId = caseDef.auditItem.node.nodeId;
+        st.drawerOpen = true;
+      }
+      st.synthOpen = true;
+      st.hasCustomViewport = false;
+      renderAll({ fit: true });
+      showToast('🚩 已开启审计红线冲突边，并展开 ⚡ 汇聚回原点总结');
+      return;
+    }
+
+    if (presetId === 'focus-view') {
+      st.focusNodeId = st.selectedNodeId || caseDef.defaultSelectedId || 'origin';
+      viewMode = 'focus';
+      renderAll({ fit: false });
+      showToast('📄 已切换「单卡精读」聚焦视图（可用 ← / → 方向键切卡）');
+      return;
+    }
+
+    if (presetId === 'arrange-and-theme') {
+      viewMode = 'board';
+      toggleAppearance();
+      st.nodes.forEach(function (n) {
+        n.posManual = false;
+        n.posX = null;
+        n.posY = null;
+      });
+      st.hasCustomViewport = false;
+      renderAll({ fit: true });
+      showToast('⊞ 已自动整理证据墙排布，并切换为「' + (appearance === 'dark' ? '深色毛玻璃' : '浅色毛玻璃') + '」');
+      return;
+    }
+
+    if (presetId === 'reopen-wizard') {
+      openWizard();
+    }
+  }
+
+  /* ═══════════════════════════════════════════════════════════════════════
+   * 10. Event Bindings
+   * ═══════════════════════════════════════════════════════════════════════ */
+  elCaseSwitcher.addEventListener('click', function (e) {
+    var btn = e.target.closest('.case-tab');
+    if (!btn) return;
+    var nextId = btn.getAttribute('data-case-id');
+    if (!nextId || nextId === activeCaseId) return;
+    switchToCase(nextId);
+  });
+
+  elThemeToggle.addEventListener('click', toggleAppearance);
+
+  if (elBtnDemoAssist) {
+    elBtnDemoAssist.addEventListener('click', function (e) {
+      e.stopPropagation();
+      toggleAssistMenu();
+    });
+  }
+
+  if (elDemoAssistMenu) {
+    elDemoAssistMenu.addEventListener('click', function (e) {
+      var caseBtn = e.target.closest('[data-assist-case]');
+      if (caseBtn) {
+        var cid = caseBtn.getAttribute('data-assist-case');
+        closeAssistMenu();
+        switchToCase(cid);
+        var cDef = getActiveCaseDef();
+        showToast('已切换案例：' + cDef.tabBadge + ' · ' + cDef.title);
+        return;
+      }
+      var presetBtn = e.target.closest('[data-assist-preset]');
+      if (presetBtn) {
+        var pid = presetBtn.getAttribute('data-assist-preset');
+        closeAssistMenu();
+        runAssistPreset(pid);
+      }
+    });
+  }
+
+  if (elBtnDemoGuide) {
+    elBtnDemoGuide.addEventListener('click', function () {
+      openWizard();
+    });
+  }
+
+  document.addEventListener('click', function (e) {
+    if (isAssistMenuOpen() && elDemoAssistWrap && !elDemoAssistWrap.contains(e.target)) {
+      closeAssistMenu();
+    }
+  });
+
+  if (elBtnWizardClose) {
+    elBtnWizardClose.addEventListener('click', closeWizard);
+  }
+  if (elBtnWizardStart) {
+    elBtnWizardStart.addEventListener('click', closeWizard);
+  }
+  if (elWizardBackdrop) {
+    elWizardBackdrop.addEventListener('click', function (e) {
+      if (e.target === elWizardBackdrop) {
+        closeWizard();
+      }
+    });
+  }
+
+  elTabBoard.addEventListener('click', function () {
+    if (viewMode === 'board') return;
+    viewMode = 'board';
+    renderAll({ fit: !getActiveState().hasCustomViewport });
+  });
+
+  elTabFocus.addEventListener('click', function () {
+    if (viewMode === 'focus') return;
+    var st = getActiveState();
+    st.focusNodeId = st.selectedNodeId || 'origin';
+    viewMode = 'focus';
+    renderAll({ fit: false });
+  });
+
+  elAuditToggleBtn.addEventListener('click', toggleAuditRedline);
+
+  elHintClose.addEventListener('click', function () {
+    elHintBanner.classList.add('is-dismissed');
+    var st = getActiveState();
+    if (!st.hasCustomViewport) renderAll({ fit: true });
+  });
+
+  elBtnSynthToggle.addEventListener('click', function () {
+    var st = getActiveState();
+    st.synthOpen = !st.synthOpen;
+    renderAll({ fit: !st.hasCustomViewport });
+  });
+
+  elSynthClose.addEventListener('click', function () {
+    var st = getActiveState();
+    st.synthOpen = false;
+    renderAll({ fit: !st.hasCustomViewport });
+  });
+
+  elBtnZoomOut.addEventListener('click', function () {
+    var st = getActiveState();
+    st.zoom = Math.round(Math.max(0.6, st.zoom - 0.12) * 100) / 100;
+    st.hasCustomViewport = true;
+    applyStageTransform(st);
+  });
+
+  elBtnZoomIn.addEventListener('click', function () {
+    var st = getActiveState();
+    st.zoom = Math.round(Math.min(1.5, st.zoom + 0.12) * 100) / 100;
+    st.hasCustomViewport = true;
+    applyStageTransform(st);
+  });
+
+  elBtnAutoArrange.addEventListener('click', autoArrangeBoard);
+
+  elDetailDrawer.addEventListener('click', function (e) {
+    var st = getActiveState();
+    if (e.target.closest('#btnCloseDrawer')) {
+      st.drawerOpen = false;
+      renderAll({ fit: !st.hasCustomViewport });
+      return;
+    }
+    if (e.target.closest('#btnDrawerExpand')) {
+      expandUpstreamNode(st.selectedNodeId);
+      return;
+    }
+    if (e.target.closest('#btnDrawerUnderstood')) {
+      toggleUnderstood(st.selectedNodeId);
+      return;
+    }
+    if (e.target.closest('#btnDrawerFocus')) {
+      st.focusNodeId = st.selectedNodeId || 'origin';
+      viewMode = 'focus';
+      renderAll({ fit: false });
+    }
+  });
+
+  elFocusCrumbs.addEventListener('click', function (e) {
+    var btn = e.target.closest('[data-focus-id]');
+    if (!btn) return;
+    var st = getActiveState();
+    st.focusNodeId = btn.getAttribute('data-focus-id');
+    st.selectedNodeId = st.focusNodeId;
+    renderAll({ fit: false });
+  });
+
+  elFocusContent.addEventListener('click', function (e) {
+    var cap = e.target.closest('[data-focus-id]');
+    if (cap) {
+      var st = getActiveState();
+      st.focusNodeId = cap.getAttribute('data-focus-id');
+      st.selectedNodeId = st.focusNodeId;
+      renderAll({ fit: false });
+      return;
+    }
+    if (e.target.closest('#btnFocusUnderstood')) {
+      toggleUnderstood(getActiveState().focusNodeId);
+      return;
+    }
+    if (e.target.closest('#btnFocusExpand')) {
+      expandUpstreamNode(getActiveState().focusNodeId);
+    }
+  });
+
+  elBtnFocusPrev.addEventListener('click', function () { stepFocus(-1); });
+  elBtnFocusNext.addEventListener('click', function () { stepFocus(1); });
+
+  window.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape') {
+      if (isWizardOpen()) {
+        e.preventDefault();
+        closeWizard();
+        return;
+      }
+      if (isAssistMenuOpen()) {
+        e.preventDefault();
+        closeAssistMenu();
+        return;
+      }
+    }
+    if (isWizardOpen()) return;
+    if (viewMode === 'focus') {
+      if (e.key === 'ArrowLeft') { e.preventDefault(); stepFocus(-1); }
+      if (e.key === 'ArrowRight') { e.preventDefault(); stepFocus(1); }
+    }
+  });
+
+  var resizeTimer = null;
+  window.addEventListener('resize', function () {
+    if (resizeTimer) clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(function () {
+      var st = getActiveState();
+      if (viewMode === 'board' && !st.hasCustomViewport) {
+        renderAll({ fit: true });
+      }
+    }, 80);
+  });
+
+  /* ── Initial Render ── */
+  if (isShotMode && !requestedCaseId) {
+    activeCaseId = 'case-mxdbiksj';
+  }
+  renderAll({ fit: true });
+  if (!isShotMode && !readWizardDismissed()) {
+    openWizard();
+  }
+})();
+</script>
+</body>
+</html>

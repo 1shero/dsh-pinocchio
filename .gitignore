@@ -1,0 +1,39 @@
+# 环境与工具产物，不进仓库
+
+.acl-reports/
+node_modules/
+*.log
+
+# 系统杂物
+Thumbs.db
+.DS_Store
+
+/client.next.js
+/client-*.next.js
+
+/.selftest
+
+/.thumbs-off
+
+# 发布产物（可用 `npm run release` 重新生成）
+release/
+
+# 本地 PDF 测试用的运行时副本（624MB，勿提交）
+pdf-test/
+
+# Office 预览缓存（可随时删除）
+/cache/
+
+# 本地测试工具与 Playwright 调查脚本（仅本地保留）
+/tools/
+/.superpowers/
+
+
+# Debug screenshots / artifacts (do not commit)
+/artifacts/
+/final-card-*.png
+/mini-card-*.png
+
+# 内部开发草稿、设计想法与阶段计划（频繁变动，仅本地保留，不进版本库）
+docs/dev/
+docs/superpowers/

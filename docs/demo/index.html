@@ -1,0 +1,1725 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="description" content="匹诺曹桌面（DSH Pinocchio v0.7.3）交互式试玩馆：零后端纯前端体验工作区总管、AI 面板增强、面包机文件停放区、文件夹棱镜、溯流证据墙与桌面多窗文件管理。">
+<title>匹诺曹桌面 · 交互式试玩馆（DSH Pinocchio v0.7.3）</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230B1220'/%3E%3Cpath d='M7 11.5C7 10.1 8.1 9 9.5 9H13.4L15.4 11.2H22.5C23.9 11.2 25 12.3 25 13.7V21.5C25 22.9 23.9 24 22.5 24H9.5C8.1 24 7 22.9 7 21.5V11.5Z' fill='%23E2B86B'/%3E%3C/svg%3E">
+<style>
+/* ─── Design Tokens: Dark (Midnight Navy × Matte Champagne Gold) ─── */
+:root,
+html[data-theme="dark"] {
+  color-scheme: dark;
+  --bg-canvas: #0A111D;
+  --bg-canvas-aura: radial-gradient(960px 460px at 74% -6%, rgba(44, 78, 128, 0.28) 0%, rgba(18, 32, 54, 0.14) 52%, transparent 78%),
+                    radial-gradient(640px 380px at 14% 8%, rgba(226, 184, 107, 0.08) 0%, transparent 68%);
+  --bg-topbar: rgba(10, 17, 29, 0.78);
+  --bg-surface: #101A2B;
+  --bg-surface-hover: #142238;
+  --bg-featured: linear-gradient(160deg, rgba(226, 184, 107, 0.09) 0%, rgba(16, 26, 43, 0.96) 44%, #101A2B 100%);
+  --bg-stage: #0B1322;
+  --bg-stage-featured: radial-gradient(280px 140px at 84% 16%, rgba(226, 184, 107, 0.16) 0%, transparent 72%), #0B1322;
+  --bg-pill: rgba(214, 228, 248, 0.06);
+  --bg-pill-hover: rgba(214, 228, 248, 0.12);
+  --bg-modal-backdrop: rgba(4, 8, 16, 0.78);
+
+  --border-hairline: rgba(214, 228, 248, 0.10);
+  --border-strong: rgba(214, 228, 248, 0.18);
+  --border-accent: rgba(226, 184, 107, 0.38);
+  --border-featured: rgba(226, 184, 107, 0.28);
+
+  --ink-primary: #F2F5FA;
+  --ink-hero: #E2B86B;
+  --ink-secondary: #9BAAC0;
+  --ink-muted: #70829C;
+  --ink-on-accent: #141008;
+
+  --accent: #E2B86B;
+  --accent-hover: #ECC985;
+  --accent-soft: rgba(226, 184, 107, 0.14);
+  --accent-soft-hover: rgba(226, 184, 107, 0.22);
+  --btn-primary-bg: #E2B86B;
+  --btn-primary-hover: #ECC985;
+  --btn-primary-ink: #141008;
+
+  --shadow-card: 0 1px 0 rgba(255, 255, 255, 0.04) inset, 0 10px 28px rgba(2, 6, 14, 0.34);
+  --shadow-card-hover: 0 1px 0 rgba(226, 184, 107, 0.18) inset, 0 18px 42px rgba(2, 6, 14, 0.54);
+  --shadow-modal: 0 28px 80px rgba(0, 0, 0, 0.65);
+
+  /* Architectural SVG Tokens */
+  --svg-frame: #132035;
+  --svg-panel: #192944;
+  --svg-panel-alt: #0F1A2C;
+  --svg-stroke: rgba(214, 228, 248, 0.17);
+  --svg-stroke-soft: rgba(214, 228, 248, 0.09);
+  --svg-bar: rgba(214, 228, 248, 0.25);
+  --svg-bar-muted: rgba(214, 228, 248, 0.11);
+  --svg-gold: #E2B86B;
+  --svg-gold-soft: rgba(226, 184, 107, 0.18);
+  --svg-sage: #588A7E;
+  --svg-steel: #5F86B8;
+  --svg-ochre: #A9855C;
+  --svg-plum: #8B759E;
+  --svg-green: #58C292;
+  --svg-red: #DF7474;
+  --svg-dot: rgba(214, 228, 248, 0.32);
+}
+
+/* ─── Design Tokens: Light (Warm Alabaster × Apple Ink × Brushed Gold) ─── */
+html[data-theme="light"] {
+  color-scheme: light;
+  --bg-canvas: #F5F5F7;
+  --bg-canvas-aura: radial-gradient(900px 420px at 80% -8%, rgba(210, 222, 242, 0.55) 0%, transparent 70%),
+                    radial-gradient(560px 320px at 14% 6%, rgba(226, 184, 107, 0.12) 0%, transparent 68%);
+  --bg-topbar: rgba(245, 245, 247, 0.82);
+  --bg-surface: #FFFFFF;
+  --bg-surface-hover: #FFFFFF;
+  --bg-featured: linear-gradient(160deg, rgba(226, 184, 107, 0.12) 0%, #FFFFFF 46%, #FFFFFF 100%);
+  --bg-stage: #F0F2F6;
+  --bg-stage-featured: radial-gradient(280px 140px at 84% 16%, rgba(216, 168, 76, 0.18) 0%, transparent 74%), #EFF2F7;
+  --bg-pill: rgba(29, 29, 31, 0.05);
+  --bg-pill-hover: rgba(29, 29, 31, 0.09);
+  --bg-modal-backdrop: rgba(20, 24, 34, 0.52);
+
+  --border-hairline: rgba(29, 29, 31, 0.09);
+  --border-strong: rgba(29, 29, 31, 0.16);
+  --border-accent: rgba(168, 121, 36, 0.44);
+  --border-featured: rgba(182, 134, 46, 0.34);
+
+  --ink-primary: #1D1D1F;
+  --ink-hero: #1D1D1F;
+  --ink-secondary: #515866;
+  --ink-muted: #767E8C;
+  --ink-on-accent: #FFFFFF;
+
+  --accent: #9E6E1B;
+  --accent-hover: #7D5511;
+  --accent-soft: rgba(196, 146, 56, 0.13);
+  --accent-soft-hover: rgba(196, 146, 56, 0.21);
+  --btn-primary-bg: #1D1D1F;
+  --btn-primary-hover: #33353A;
+  --btn-primary-ink: #FFFFFF;
+
+  --shadow-card: 0 1px 2px rgba(29, 29, 31, 0.04), 0 8px 24px rgba(29, 29, 31, 0.045);
+  --shadow-card-hover: 0 2px 6px rgba(29, 29, 31, 0.05), 0 16px 36px rgba(29, 29, 31, 0.09);
+  --shadow-modal: 0 28px 80px rgba(15, 22, 36, 0.28);
+
+  /* Architectural SVG Tokens */
+  --svg-frame: #FFFFFF;
+  --svg-panel: #F3F5F9;
+  --svg-panel-alt: #E9EDF4;
+  --svg-stroke: rgba(29, 29, 31, 0.13);
+  --svg-stroke-soft: rgba(29, 29, 31, 0.07);
+  --svg-bar: rgba(29, 29, 31, 0.20);
+  --svg-bar-muted: rgba(29, 29, 31, 0.09);
+  --svg-gold: #D39E40;
+  --svg-gold-soft: rgba(211, 158, 64, 0.18);
+  --svg-sage: #6C988C;
+  --svg-steel: #6C8EB8;
+  --svg-ochre: #BC966B;
+  --svg-plum: #9681A8;
+  --svg-green: #33996B;
+  --svg-red: #CC5C5C;
+  --svg-dot: rgba(29, 29, 31, 0.22);
+}
+
+/* ─── Base & Reset ─── */
+*, *::before, *::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html {
+  font-family: "PingFang SC", -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", "Microsoft YaHei", sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+  background-color: var(--bg-canvas);
+  color: var(--ink-primary);
+  scroll-behavior: smooth;
+}
+
+body {
+  min-height: 100vh;
+  background-color: var(--bg-canvas);
+  background-image: var(--bg-canvas-aura);
+  background-repeat: no-repeat;
+  color: var(--ink-primary);
+  line-height: 1.5;
+  transition: background-color 0.24s ease, color 0.24s ease;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+button {
+  font-family: inherit;
+  color: inherit;
+  background: none;
+  border: none;
+  cursor: pointer;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* ─── Sticky Top Bar ─── */
+.topbar {
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  height: 50px;
+  background: var(--bg-topbar);
+  backdrop-filter: saturate(160%) blur(16px);
+  -webkit-backdrop-filter: saturate(160%) blur(16px);
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+.topbar-inner {
+  max-width: 1240px;
+  height: 100%;
+  margin: 0 auto;
+  padding: 0 28px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.brand-lockup {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.brand-mark {
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  border: 1px solid var(--border-featured);
+  background: var(--bg-stage);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.brand-name {
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--ink-primary);
+  white-space: nowrap;
+}
+
+.brand-version {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-pill);
+  white-space: nowrap;
+}
+
+.topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.platform-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-pill);
+  font-size: 12px;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+}
+
+.platform-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--svg-gold);
+  flex-shrink: 0;
+}
+
+.nav-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 8px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-pill);
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--ink-primary);
+  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+  white-space: nowrap;
+}
+
+.nav-btn:hover {
+  background: var(--bg-pill-hover);
+  border-color: var(--border-strong);
+}
+
+.nav-btn svg {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+
+/* ─── Main Container & Compact Editorial Hero ─── */
+.page-shell {
+  max-width: 1240px;
+  margin: 0 auto;
+  padding: 16px 28px 20px;
+}
+
+.hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(240px, 286px);
+  align-items: center;
+  gap: 28px;
+  padding: 2px 2px 16px;
+}
+
+.hero-copy {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.hero-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 12px;
+}
+
+.hero-ver-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border-featured);
+  background: var(--svg-gold-soft);
+  color: var(--ink-hero);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  vertical-align: middle;
+}
+
+.demo-scope-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+  margin: 0 2px 14px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-pill);
+  color: var(--ink-secondary);
+  font-size: 12.5px;
+  line-height: 1.58;
+}
+
+.demo-scope-banner svg {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--svg-gold);
+}
+
+.demo-scope-banner strong {
+  color: var(--ink-primary);
+  font-weight: 600;
+}
+
+.hero-title {
+  font-size: clamp(30px, 3.6vw, 40px);
+  font-weight: 600;
+  letter-spacing: -0.028em;
+  line-height: 1.12;
+  color: var(--ink-hero);
+}
+
+.hero-desc {
+  font-size: 14.5px;
+  line-height: 1.56;
+  color: var(--ink-secondary);
+  max-width: 58ch;
+}
+
+.hero-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 3px;
+}
+
+.btn-primary {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 36px;
+  padding: 0 17px;
+  border-radius: 10px;
+  background: var(--btn-primary-bg);
+  color: var(--btn-primary-ink);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  transition: background-color 0.16s ease, transform 0.16s ease;
+}
+
+.btn-primary:hover {
+  background: var(--btn-primary-hover);
+  transform: translateY(-1px);
+}
+
+.btn-secondary {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 36px;
+  padding: 0 15px;
+  border-radius: 10px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  color: var(--ink-primary);
+  font-size: 13px;
+  font-weight: 500;
+  transition: border-color 0.16s ease, background-color 0.16s ease, transform 0.16s ease;
+}
+
+.btn-secondary:hover {
+  border-color: var(--border-accent);
+  background: var(--bg-surface-hover);
+  transform: translateY(-1px);
+}
+
+.hero-meta-note {
+  font-size: 12px;
+  color: var(--ink-muted);
+  margin-left: 4px;
+}
+
+/* Signature Pinocchio Architectural Emblem (Right of Hero) */
+.hero-emblem-wrap {
+  justify-self: end;
+  width: 100%;
+  max-width: 272px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+}
+
+.hero-emblem {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+
+/* ─── Gallery Grid (3×2 Desktop, 2×3 Tablet, 1 Col Mobile) ─── */
+.gallery-section {
+  position: relative;
+}
+
+.gallery-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 15px;
+}
+
+.module-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  border-radius: 15px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+              border-color 0.22s ease,
+              box-shadow 0.22s ease,
+              background-color 0.22s ease;
+}
+
+.module-card.is-featured {
+  border-color: var(--border-featured);
+  background: var(--bg-featured);
+}
+
+.module-card:hover {
+  transform: translateY(-3px);
+  border-color: var(--border-accent);
+  box-shadow: var(--shadow-card-hover);
+}
+
+.card-stage-link {
+  display: block;
+  position: relative;
+  padding: 11px 11px 0;
+}
+
+.card-stage {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 7.8;
+  border-radius: 10px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-stage);
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.module-card.is-featured .card-stage {
+  background: var(--bg-stage-featured);
+  border-color: var(--border-featured);
+}
+
+.card-stage svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.featured-tag {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 21px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  border: 1px solid var(--border-accent);
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.featured-tag-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.card-body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  padding: 11px 14px 12px;
+  gap: 6px;
+}
+
+.card-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.card-icon {
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-pill);
+  color: var(--accent);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.module-card.is-featured .card-icon {
+  background: var(--accent-soft);
+  border-color: var(--border-featured);
+}
+
+.card-icon svg {
+  width: 14px;
+  height: 14px;
+}
+
+.card-title {
+  font-size: 15.5px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  color: var(--ink-primary);
+  line-height: 1.3;
+}
+
+.card-desc {
+  font-size: 12.5px;
+  line-height: 1.56;
+  color: var(--ink-secondary);
+  flex: 1;
+}
+
+.mention-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 5px;
+  margin: 0 1px;
+  border-radius: 4px;
+  border: 1px solid var(--border-accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-family: ui-monospace, "SF Mono", Consolas, monospace;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.card-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 7px;
+  margin-top: 2px;
+  border-top: 1px solid var(--border-hairline);
+}
+
+.card-launch {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--accent);
+  padding: 4px 2px;
+  transition: color 0.16s ease, gap 0.16s ease;
+}
+
+.module-card:hover .card-launch {
+  color: var(--accent-hover);
+  gap: 7px;
+}
+
+.card-preview-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 27px;
+  padding: 0 10px;
+  border-radius: 7px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-pill);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink-secondary);
+  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+}
+
+.card-preview-btn:hover {
+  background: var(--bg-pill-hover);
+  border-color: var(--border-strong);
+  color: var(--ink-primary);
+}
+
+.card-preview-btn svg {
+  width: 12px;
+  height: 12px;
+}
+
+/* Subtle Pulse for Workspace Manager Multi-Tier Subagent Matrix */
+@keyframes pulseSoft {
+  0%, 100% { opacity: 0.45; }
+  50% { opacity: 1; }
+}
+
+.pulse-a { animation: pulseSoft 2.4s ease-in-out infinite; }
+.pulse-b { animation: pulseSoft 2.4s ease-in-out 0.65s infinite; }
+.pulse-c { animation: pulseSoft 2.4s ease-in-out 1.3s infinite; }
+
+/* ─── Footer ─── */
+.site-footer {
+  margin-top: 16px;
+  padding-top: 13px;
+  border-top: 1px solid var(--border-hairline);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 20px;
+  font-size: 12px;
+  color: var(--ink-muted);
+}
+
+.footer-left {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+}
+
+.footer-sep {
+  opacity: 0.45;
+}
+
+.footer-right {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px;
+}
+
+.kbd-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: 5px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-pill);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-secondary);
+}
+
+.footer-link {
+  color: var(--ink-secondary);
+  transition: color 0.16s ease;
+}
+
+.footer-link:hover {
+  color: var(--accent);
+}
+
+/* ─── Inline Quick Preview Overlay (Seamless 6-Module Switcher) ─── */
+.preview-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+  background: var(--bg-modal-backdrop);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.2s ease;
+}
+
+.preview-overlay.is-open {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.preview-dialog {
+  width: 100%;
+  max-width: 1380px;
+  height: min(92vh, 880px);
+  display: flex;
+  flex-direction: column;
+  border-radius: 16px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-modal);
+  overflow: hidden;
+  transform: translateY(10px) scale(0.985);
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.preview-overlay.is-open .preview-dialog {
+  transform: translateY(0) scale(1);
+}
+
+.preview-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border-hairline);
+  background: var(--bg-surface);
+  flex-shrink: 0;
+}
+
+.preview-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.preview-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.preview-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.preview-tab:hover {
+  background: var(--bg-pill);
+  color: var(--ink-primary);
+}
+
+.preview-tab.is-active {
+  background: var(--accent-soft);
+  border-color: var(--border-accent);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.preview-tab-key {
+  font-size: 11px;
+  opacity: 0.72;
+  font-variant-numeric: tabular-nums;
+}
+
+.preview-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.preview-stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  background: var(--bg-stage);
+}
+
+.preview-loading {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  color: var(--ink-muted);
+  pointer-events: none;
+  transition: opacity 0.2s ease;
+}
+
+.preview-stage.is-loaded .preview-loading {
+  opacity: 0;
+}
+
+.preview-iframe {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  display: block;
+  background: transparent;
+}
+
+/* ─── Responsive Breakpoints ─── */
+@media (max-width: 1080px) {
+  .gallery-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .platform-badge {
+    display: none;
+  }
+  .hero {
+    grid-template-columns: minmax(0, 1fr) 260px;
+    gap: 24px;
+  }
+}
+
+@media (max-width: 740px) {
+  .topbar-inner {
+    padding: 0 16px;
+  }
+  .brand-version {
+    display: none;
+  }
+  .page-shell {
+    padding: 20px 16px 28px;
+  }
+  .hero {
+    grid-template-columns: 1fr;
+    gap: 18px;
+    padding-bottom: 20px;
+  }
+  .hero-emblem-wrap {
+    justify-self: start;
+    max-width: 240px;
+    justify-content: flex-start;
+  }
+  .gallery-grid {
+    grid-template-columns: 1fr;
+    gap: 14px;
+  }
+  .hero-meta-note {
+    display: none;
+  }
+  .preview-overlay {
+    padding: 8px;
+  }
+  .preview-dialog {
+    height: 94vh;
+    border-radius: 12px;
+  }
+  .preview-bar {
+    flex-wrap: wrap;
+  }
+  .kbd-hint {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="topbar-inner">
+    <a class="brand-lockup" href="./index.html" aria-label="匹诺曹桌面 · 交互式试玩馆">
+      <span class="brand-mark" aria-hidden="true">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
+          <path d="M3.5 7.5C3.5 6.4 4.4 5.5 5.5 5.5H9.6L11.5 7.6H18.5C19.6 7.6 20.5 8.5 20.5 9.6V17.5C20.5 18.6 19.6 19.5 18.5 19.5H5.5C4.4 19.5 3.5 18.6 3.5 17.5V7.5Z" fill="var(--svg-gold)"/>
+        </svg>
+      </span>
+      <span class="brand-name">匹诺曹桌面 · 交互式试玩馆</span>
+      <span class="brand-version">匹配插件 v0.7.3</span>
+    </a>
+
+    <div class="topbar-actions">
+      <span class="platform-badge">
+        <span class="platform-dot" aria-hidden="true"></span>
+        <span>仅支持 Windows 10/11 · 基于 DSH 0.2.2 开发</span>
+      </span>
+
+      <button type="button" class="nav-btn" id="themeToggle" aria-label="切换浅色与深色主题" aria-pressed="false">
+        <svg id="themeIconDark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="4"/>
+          <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>
+        </svg>
+        <svg id="themeIconLight" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="display:none" aria-hidden="true">
+          <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
+        </svg>
+        <span id="themeLabel">浅色</span>
+      </button>
+
+      <a class="nav-btn" href="https://github.com/1shero/dsh-pinocchio" target="_blank" rel="noopener noreferrer">
+        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+          <path d="M12 2C6.48 2 2 6.58 2 12.26c0 4.53 2.87 8.37 6.84 9.73.5.09.68-.22.68-.49 0-.24-.01-.88-.01-1.72-2.78.62-3.37-1.37-3.37-1.37-.45-1.18-1.11-1.5-1.11-1.5-.91-.64.07-.63.07-.63 1 .07 1.53 1.06 1.53 1.06.89 1.57 2.34 1.12 2.91.85.09-.66.35-1.12.63-1.38-2.22-.26-4.56-1.14-4.56-5.08 0-1.12.39-2.04 1.03-2.76-.1-.26-.45-1.3.1-2.72 0 0 .84-.28 2.75 1.05A9.38 9.38 0 0 1 12 6.84c.85 0 1.71.12 2.51.35 1.91-1.33 2.75-1.05 2.75-1.05.55 1.42.2 2.46.1 2.72.64.72 1.03 1.64 1.03 2.76 0 3.95-2.34 4.82-4.57 5.07.36.32.68.94.68 1.9 0 1.37-.01 2.48-.01 2.82 0 .27.18.59.69.49A10.27 10.27 0 0 0 22 12.26C22 6.58 17.52 2 12 2Z"/>
+        </svg>
+        <span>GitHub</span>
+      </a>
+    </div>
+  </div>
+</header>
+
+<main class="page-shell">
+  <section class="hero" aria-labelledby="hero-title">
+    <div class="hero-copy">
+      <div class="hero-title-row">
+        <h1 class="hero-title" id="hero-title">匹诺曹桌面</h1>
+        <span class="hero-ver-pill">匹配插件 v0.7.3 · 简化演示版</span>
+      </div>
+      <p class="hero-desc">在 DSH 中用熟悉的方式管理桌面文件和会话。下方六个核心模块均为零后端静态可交互演示，打开浏览器即可直接点击试玩。</p>
+      <div class="hero-controls">
+        <a class="btn-primary" href="./workspace-manager.html">
+          <span>进入工作区总管</span>
+          <span aria-hidden="true">→</span>
+        </a>
+        <button type="button" class="btn-secondary" id="openQuickSwitcher">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3" y="4" width="18" height="15" rx="2.5"/>
+            <path d="M 3 9 h 18 M 9 9 v 10"/>
+          </svg>
+          <span>嵌入快速预览</span>
+        </button>
+        <span class="hero-meta-note">6 个独立模块 · 无需安装与后端</span>
+      </div>
+    </div>
+
+    <div class="hero-emblem-wrap" aria-hidden="true">
+      <svg class="hero-emblem" viewBox="0 0 320 170" fill="none">
+        <!-- Main Desktop Window Silhouette (Echoing Approved Pinocchio Banner) -->
+        <rect x="66" y="12" width="240" height="132" rx="16" fill="var(--svg-frame)" stroke="var(--svg-stroke)" stroke-width="1.2"/>
+        <line x1="66" y1="38" x2="306" y2="38" stroke="var(--svg-stroke-soft)" stroke-width="1"/>
+        <circle cx="84" cy="25" r="3.2" fill="var(--svg-dot)"/>
+        <circle cx="96" cy="25" r="3.2" fill="var(--svg-dot)"/>
+        <circle cx="108" cy="25" r="3.2" fill="var(--svg-dot)"/>
+        <!-- Left Sidebar Pane -->
+        <rect x="78" y="49" width="54" height="82" rx="9" fill="var(--svg-panel)"/>
+        <rect x="87" y="61" width="32" height="5" rx="2.5" fill="var(--svg-steel)" opacity="0.72"/>
+        <rect x="87" y="72" width="36" height="4.5" rx="2.2" fill="var(--svg-bar)"/>
+        <rect x="87" y="83" width="26" height="4.5" rx="2.2" fill="var(--svg-bar-muted)"/>
+        <!-- Center 2×2 Morandi Workspace Grid -->
+        <rect x="140" y="49" width="88" height="82" rx="9" fill="var(--svg-panel)"/>
+        <rect x="150" y="59" width="30" height="27" rx="6" fill="var(--svg-sage)" opacity="0.78"/>
+        <rect x="188" y="59" width="30" height="27" rx="6" fill="var(--svg-steel)" opacity="0.78"/>
+        <rect x="150" y="94" width="30" height="27" rx="6" fill="var(--svg-ochre)" opacity="0.78"/>
+        <rect x="188" y="94" width="30" height="27" rx="6" fill="var(--svg-plum)" opacity="0.78"/>
+        <!-- Right AI / Preview Inspector Pane -->
+        <rect x="236" y="49" width="58" height="82" rx="9" fill="var(--svg-panel)"/>
+        <rect x="245" y="61" width="40" height="4.5" rx="2.2" fill="var(--svg-bar)"/>
+        <rect x="245" y="72" width="30" height="4" rx="2" fill="var(--svg-bar-muted)"/>
+        <rect x="245" y="85" width="40" height="34" rx="6" fill="var(--svg-panel-alt)" stroke="var(--svg-stroke-soft)"/>
+        <!-- Signature Floating Champagne-Gold Folder Emblem -->
+        <rect x="22" y="72" width="88" height="84" rx="20" fill="var(--bg-surface)" stroke="var(--border-featured)" stroke-width="1.3"/>
+        <path d="M44 103.5C44 100.5 46.4 98 49.5 98H60.2L65.2 103.6H82.5C85.5 103.6 88 106 88 109.1V126.5C88 129.5 85.5 132 82.5 132H49.5C46.4 132 44 129.5 44 126.5V103.5Z" fill="var(--svg-gold)"/>
+      </svg>
+    </div>
+  </section>
+
+  <aside class="demo-scope-banner" aria-label="演示版本与范围说明">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <circle cx="12" cy="12" r="9"/>
+      <path d="M12 10v6M12 7h.01"/>
+    </svg>
+    <div>
+      <strong>版本与简化说明（匹配 DSH Pinocchio v0.7.3 · DSH 0.2.2-rc.5 基线）</strong>：本试玩馆为<strong>零后端纯前端简化交互版</strong>，仅使用模拟数据还原各核心模块的外观、面板结构与代表性操作，<strong>未完整演示实机插件的全部功能</strong>（如本地文件系统真实读写/归档解压/图标与缩略图管线、WASM PDFium 与 LibreOffice 渲染、真实 AI 流式工具执行、SQLite 持久化账本及 DeepSeek 余额峰谷记账等）。每个演示页首次打开均附带功能向导，并可通过页面内的「演示辅助」一键触发隐藏操作与预设场景。
+    </div>
+  </aside>
+
+  <section class="gallery-section" aria-label="六个核心交互模块">
+    <div class="gallery-grid">
+
+      <!-- Card 1: Workspace Manager & AI Supervisor (Featured Hero #1) -->
+      <article class="module-card is-featured">
+        <a class="card-stage-link" href="./workspace-manager.html" tabindex="-1" aria-hidden="true">
+          <div class="card-stage">
+            <svg viewBox="0 0 360 206" fill="none">
+              <!-- Outer App Frame -->
+              <rect x="16" y="14" width="328" height="178" rx="12" fill="var(--svg-frame)" stroke="var(--svg-stroke)" stroke-width="1"/>
+              <line x1="16" y1="36" x2="344" y2="36" stroke="var(--svg-stroke-soft)"/>
+              <circle cx="30" cy="25" r="2.8" fill="var(--svg-dot)"/>
+              <circle cx="40" cy="25" r="2.8" fill="var(--svg-dot)"/>
+              <circle cx="50" cy="25" r="2.8" fill="var(--svg-dot)"/>
+              <!-- View Mode Pill (Card / List / Grid) -->
+              <rect x="268" y="19" width="64" height="12" rx="6" fill="var(--svg-panel)"/>
+              <rect x="270" y="21" width="20" height="8" rx="4" fill="var(--svg-gold-soft)"/>
+              <!-- AI Supervisor Briefing + Approval Bar -->
+              <rect x="26" y="44" width="308" height="32" rx="8" fill="var(--svg-gold-soft)" stroke="var(--border-featured)" stroke-width="0.9"/>
+              <circle cx="40" cy="60" r="5" fill="var(--svg-gold)"/>
+              <rect x="52" y="54" width="112" height="4.5" rx="2.2" fill="var(--svg-bar)"/>
+              <rect x="52" y="63" width="76" height="3.5" rx="1.8" fill="var(--svg-bar-muted)"/>
+              <rect x="242" y="52" width="40" height="16" rx="5" fill="var(--svg-gold)"/>
+              <rect x="287" y="52" width="38" height="16" rx="5" fill="var(--svg-panel)" stroke="var(--svg-stroke)"/>
+              <!-- 3 Workspace Cards -->
+              <rect x="26" y="85" width="97" height="96" rx="9" fill="var(--svg-panel)" stroke="var(--border-featured)" stroke-width="0.9"/>
+              <rect x="35" y="95" width="46" height="5" rx="2.5" fill="var(--svg-bar)"/>
+              <rect x="35" y="105" width="64" height="3.5" rx="1.8" fill="var(--svg-bar-muted)"/>
+              <!-- Nested Multi-Tier Subagent Pulse Light Matrix -->
+              <rect x="35" y="118" width="79" height="52" rx="6" fill="var(--svg-panel-alt)" stroke="var(--svg-stroke-soft)"/>
+              <circle cx="48" cy="131" r="3.4" fill="var(--svg-green)" class="pulse-a"/>
+              <line x1="51" y1="131" x2="64" y2="131" stroke="var(--svg-stroke)"/>
+              <circle cx="68" cy="131" r="2.8" fill="var(--svg-gold)" class="pulse-b"/>
+              <circle cx="82" cy="131" r="2.8" fill="var(--svg-green)" class="pulse-c"/>
+              <circle cx="96" cy="131" r="2.8" fill="var(--svg-steel)" class="pulse-a"/>
+              <path d="M48 135v18h14" stroke="var(--svg-stroke)" stroke-width="1"/>
+              <circle cx="68" cy="153" r="2.8" fill="var(--svg-gold)" class="pulse-c"/>
+              <circle cx="82" cy="153" r="2.8" fill="var(--svg-green)" class="pulse-a"/>
+              <circle cx="96" cy="153" r="2.8" fill="var(--svg-sage)" class="pulse-b"/>
+
+              <rect x="131" y="85" width="97" height="96" rx="9" fill="var(--svg-panel)" stroke="var(--svg-stroke-soft)"/>
+              <rect x="140" y="95" width="52" height="5" rx="2.5" fill="var(--svg-bar)"/>
+              <rect x="140" y="105" width="68" height="3.5" rx="1.8" fill="var(--svg-bar-muted)"/>
+              <rect x="140" y="118" width="79" height="22" rx="5" fill="var(--svg-panel-alt)"/>
+              <circle cx="151" cy="129" r="3" fill="var(--svg-steel)" class="pulse-b"/>
+              <rect x="160" y="127" width="48" height="4" rx="2" fill="var(--svg-bar-muted)"/>
+              <rect x="140" y="146" width="79" height="24" rx="5" fill="var(--svg-panel-alt)"/>
+              <circle cx="151" cy="158" r="2.6" fill="var(--svg-green)"/>
+              <circle cx="161" cy="158" r="2.6" fill="var(--svg-green)"/>
+              <circle cx="171" cy="158" r="2.6" fill="var(--svg-gold)" class="pulse-a"/>
+
+              <rect x="236" y="85" width="98" height="96" rx="9" fill="var(--svg-panel)" stroke="var(--svg-stroke-soft)"/>
+              <rect x="245" y="95" width="44" height="5" rx="2.5" fill="var(--svg-bar)"/>
+              <rect x="245" y="105" width="60" height="3.5" rx="1.8" fill="var(--svg-bar-muted)"/>
+              <rect x="245" y="120" width="36" height="48" rx="6" fill="var(--svg-sage)" opacity="0.24"/>
+              <rect x="287" y="120" width="36" height="48" rx="6" fill="var(--svg-plum)" opacity="0.24"/>
+            </svg>
+          </div>
+        </a>
+        <div class="card-body">
+          <div class="card-heading">
+            <span class="card-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="3" y="3" width="7.5" height="7.5" rx="2"/>
+                <rect x="13.5" y="3" width="7.5" height="7.5" rx="2"/>
+                <rect x="3" y="13.5" width="7.5" height="7.5" rx="2"/>
+                <circle cx="17.25" cy="17.25" r="3.75"/>
+              </svg>
+            </span>
+            <h2 class="card-title">工作区总管与 AI 总管</h2>
+            <span class="featured-tag">
+              <span class="featured-tag-dot" aria-hidden="true"></span>
+              <span>核心首选</span>
+            </span>
+          </div>
+          <p class="card-desc">多工作区卡片、列表与网格视图自由切换，集成 AI 总管简报与审批队列，以及多级嵌套子智能体脉冲灯阵。</p>
+          <div class="card-footer">
+            <a class="card-launch" href="./workspace-manager.html">立即试玩 →</a>
+            <button type="button" class="card-preview-btn" data-preview="workspace-manager">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M 15 3 h 6 v 6 M 9 21 H 3 v -6 M 21 3 l -7 7 M 3 21 l 7 -7"/>
+              </svg>
+              <span>快速预览</span>
+            </button>
+          </div>
+        </div>
+      </article>
+
+      <!-- Card 2: AI Panel Enhancements -->
+      <article class="module-card">
+        <a class="card-stage-link" href="./ai-panel.html" tabindex="-1" aria-hidden="true">
+          <div class="card-stage">
+            <svg viewBox="0 0 360 206" fill="none">
+              <rect x="16" y="14" width="328" height="178" rx="12" fill="var(--svg-frame)" stroke="var(--svg-stroke)"/>
+              <!-- Left Main Conversation + Phase Chapters + Cumulative Diff -->
+              <rect x="26" y="24" width="212" height="18" rx="6" fill="var(--svg-panel)" stroke="var(--svg-stroke-soft)"/>
+              <circle cx="38" cy="33" r="3.2" fill="var(--svg-gold)"/>
+              <rect x="47" y="31" width="76" height="4" rx="2" fill="var(--svg-bar)"/>
+              <rect x="184" y="28" width="46" height="10" rx="5" fill="var(--svg-panel-alt)"/>
+              <!-- Phase Chapter Block 1 -->
+              <rect x="26" y="50" width="212" height="48" rx="8" fill="var(--svg-panel)"/>
+              <rect x="35" y="59" width="44" height="11" rx="5.5" fill="var(--svg-gold-soft)"/>
+              <rect x="85" y="62" width="90" height="4.5" rx="2.2" fill="var(--svg-bar)"/>
+              <rect x="35" y="77" width="184" height="4" rx="2" fill="var(--svg-bar-muted)"/>
+              <rect x="35" y="86" width="142" height="4" rx="2" fill="var(--svg-bar-muted)"/>
+              <!-- Cumulative Cross-Turn Diff Card -->
+              <rect x="26" y="106" width="132" height="74" rx="8" fill="var(--svg-panel-alt)" stroke="var(--svg-stroke-soft)"/>
+              <rect x="35" y="115" width="54" height="4" rx="2" fill="var(--svg-bar)"/>
+              <rect x="35" y="126" width="112" height="11" rx="3.5" fill="var(--svg-green)" opacity="0.20"/>
+              <rect x="40" y="130" width="78" height="3.5" rx="1.8" fill="var(--svg-green)" opacity="0.85"/>
+              <rect x="35" y="142" width="112" height="11" rx="3.5" fill="var(--svg-red)" opacity="0.18"/>
+              <rect x="40" y="146" width="60" height="3.5" rx="1.8" fill="var(--svg-red)" opacity="0.82"/>
+              <rect x="35" y="158" width="112" height="11" rx="3.5" fill="var(--svg-green)" opacity="0.20"/>
+              <rect x="40" y="162" width="92" height="3.5" rx="1.8" fill="var(--svg-green)" opacity="0.85"/>
+              <!-- Floating Isolated Side-Ask Popover ("顺便问") -->
+              <rect x="148" y="114" width="96" height="68" rx="9" fill="var(--svg-frame)" stroke="var(--border-accent)" stroke-width="1"/>
+              <rect x="157" y="124" width="40" height="9" rx="4.5" fill="var(--svg-gold-soft)"/>
+              <rect x="157" y="140" width="76" height="4" rx="2" fill="var(--svg-bar)"/>
+              <rect x="157" y="149" width="62" height="4" rx="2" fill="var(--svg-bar-muted)"/>
+              <rect x="157" y="162" width="76" height="11" rx="5.5" fill="var(--svg-panel)" stroke="var(--svg-stroke-soft)"/>
+              <!-- Right Tree Timeline Bookmark Drawer -->
+              <rect x="252" y="24" width="82" height="156" rx="9" fill="var(--svg-panel)" stroke="var(--svg-stroke-soft)"/>
+              <line x1="268" y1="42" x2="268" y2="162" stroke="var(--svg-stroke)" stroke-width="1.2"/>
+              <circle cx="268" cy="44" r="4" fill="var(--svg-gold)"/>
+              <rect x="278" y="42" width="44" height="4" rx="2" fill="var(--svg-bar)"/>
+              <path d="M268 74h10" stroke="var(--svg-stroke)" stroke-width="1.2"/>
+              <circle cx="280" cy="74" r="3" fill="var(--svg-steel)"/>
+              <rect x="288" y="72" width="34" height="4" rx="2" fill="var(--svg-bar-muted)"/>
+              <path d="M268 102h10" stroke="var(--svg-stroke)" stroke-width="1.2"/>
+              <circle cx="280" cy="102" r="3" fill="var(--svg-sage)"/>
+              <rect x="288" y="100" width="38" height="4" rx="2" fill="var(--svg-bar-muted)"/>
+              <circle cx="268" cy="132" r="4" fill="var(--svg-gold)"/>
+              <rect x="278" y="130" width="42" height="4" rx="2" fill="var(--svg-bar)"/>
+              <circle cx="268" cy="160" r="3.5" fill="var(--svg-plum)"/>
+              <rect x="278" y="158" width="36" height="4" rx="2" fill="var(--svg-bar-muted)"/>
+            </svg>
+          </div>
+        </a>
+        <div class="card-body">
+          <div class="card-heading">
+            <span class="card-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M4 6h10M4 12h16M4 18h10"/>
+                <circle cx="19" cy="6" r="2"/>
+                <circle cx="19" cy="18" r="2"/>
+              </svg>
+            </span>
+            <h2 class="card-title">AI 面板增强</h2>
+          </div>
+          <p class="card-desc">阶段章节自动分块、左侧自适应书签抽屉、防晕锚定收起与动效、侧栏跨轮累计 Diff 及「顺便问」隔离浮窗。</p>
+          <div class="card-footer">
+            <a class="card-launch" href="./ai-panel.html">立即试玩 →</a>
+            <button type="button" class="card-preview-btn" data-preview="ai-panel">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M 15 3 h 6 v 6 M 9 21 H 3 v -6 M 21 3 l -7 7 M 3 21 l 7 -7"/>
+              </svg>
+              <span>快速预览</span>
+            </button>
+          </div>
+        </div>
+      </article>
+
+      <!-- Card 3: Toaster v5 & Embedded Rail File Dock -->
+      <article class="module-card">
+        <a class="card-stage-link" href="./toaster.html" tabindex="-1" aria-hidden="true">
+          <div class="card-stage">
+            <svg viewBox="0 0 360 206" fill="none">
+              <!-- Desktop Backdrop Frame + 32px Topbar with Smart Toaster Capsules -->
+              <rect x="16" y="14" width="328" height="178" rx="12" fill="var(--svg-frame)" stroke="var(--svg-stroke)"/>
+              <rect x="26" y="23" width="308" height="18" rx="6" fill="var(--svg-panel)" stroke="var(--svg-stroke-soft)"/>
+              <rect x="184" y="26.5" width="46" height="11" rx="5.5" fill="var(--svg-gold-soft)" stroke="var(--border-featured)" stroke-width="0.8"/>
+              <circle cx="223" cy="32" r="2.2" fill="var(--svg-gold)"/>
+              <rect x="235" y="26.5" width="46" height="11" rx="5.5" fill="var(--svg-panel-alt)" stroke="var(--svg-stroke)"/>
+              <rect x="286" y="26.5" width="42" height="11" rx="5.5" fill="none" stroke="var(--svg-bar-muted)" stroke-dasharray="2.5 2"/>
+              <!-- Single Finder Window with Embedded Narrow ToasterRail -->
+              <rect x="26" y="48" width="308" height="134" rx="9" fill="var(--svg-panel)" stroke="var(--svg-stroke)"/>
+              <!-- Left File Grid with Watched Folder Badge -->
+              <rect x="38" y="60" width="44" height="36" rx="7" fill="var(--svg-panel-alt)" stroke="var(--svg-stroke-soft)"/>
+              <rect x="46" y="69" width="20" height="14" rx="3" fill="var(--svg-steel)"/>
+              <rect x="64" y="83" width="14" height="9" rx="4.5" fill="var(--svg-gold)"/>
+              <rect x="90" y="60" width="44" height="36" rx="7" fill="var(--svg-panel-alt)" stroke="var(--svg-stroke-soft)"/>
+              <rect x="98" y="69" width="20" height="14" rx="3" fill="var(--svg-sage)"/>
+              <!-- 368px Morph A Floating Output Popover beside Rail -->
+              <rect x="144" y="60" width="128" height="112" rx="9" fill="var(--svg-frame)" stroke="var(--border-featured)" stroke-width="1"/>
+              <rect x="154" y="70" width="58" height="5" rx="2.5" fill="var(--svg-gold)"/>
+              <rect x="154" y="82" width="108" height="28" rx="5" fill="var(--svg-panel-alt)" stroke="var(--svg-stroke-soft)"/>
+              <rect x="161" y="89" width="72" height="3.5" rx="1.8" fill="var(--svg-bar)"/>
+              <rect x="161" y="97" width="88" height="3.5" rx="1.8" fill="var(--svg-bar-muted)"/>
+              <rect x="154" y="117" width="108" height="14" rx="4" fill="var(--svg-panel-alt)"/>
+              <rect x="154" y="135" width="108" height="14" rx="4" fill="var(--svg-panel-alt)"/>
+              <rect x="154" y="153" width="76" height="10" rx="4" fill="var(--svg-gold-soft)"/>
+              <!-- Embedded Narrow ToasterRail (Upper Squircles + Split + Lower Pure-Icon Dock Tiles) -->
+              <rect x="280" y="54" width="46" height="122" rx="8" fill="var(--svg-panel-alt)" stroke="var(--svg-stroke-soft)"/>
+              <!-- Upper 36x36 Squircle Cards -->
+              <rect x="286" y="62" width="15" height="15" rx="4.5" fill="var(--svg-gold-soft)" stroke="var(--svg-gold)" stroke-width="0.9"/>
+              <circle cx="299" cy="64" r="2.2" fill="var(--svg-gold)"/>
+              <rect x="305" y="62" width="15" height="15" rx="4.5" fill="var(--svg-panel)" stroke="var(--svg-stroke)"/>
+              <rect x="286" y="81" width="15" height="15" rx="4.5" fill="var(--svg-panel)" stroke="var(--svg-stroke)"/>
+              <circle cx="299" cy="83" r="2.2" fill="var(--svg-green)"/>
+              <rect x="305" y="81" width="15" height="15" rx="4.5" fill="var(--svg-panel)" stroke="var(--svg-stroke)"/>
+              <!-- Horizontal Rail Divider -->
+              <line x1="286" y1="106" x2="320" y2="106" stroke="var(--svg-stroke)" stroke-width="1"/>
+              <!-- Lower 34x34 Pure-Icon File Dock Tiles -->
+              <rect x="286" y="116" width="15" height="15" rx="4" fill="var(--svg-frame)" stroke="var(--svg-stroke-soft)"/>
+              <rect x="305" y="116" width="15" height="15" rx="4" fill="var(--svg-frame)" stroke="var(--svg-stroke-soft)"/>
+              <rect x="286" y="135" width="15" height="15" rx="4" fill="var(--svg-frame)" stroke="var(--svg-stroke-soft)"/>
+              <rect x="305" y="135" width="15" height="15" rx="4" fill="var(--svg-frame)" stroke="var(--svg-stroke-soft)"/>
+            </svg>
+          </div>
+        </a>
+        <div class="card-body">
+          <div class="card-heading">
+            <span class="card-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="3" y="8" width="18" height="11" rx="3"/>
+                <path d="M7 8V6a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v2"/>
+                <path d="M8 13h8"/>
+              </svg>
+            </span>
+            <h2 class="card-title">面包机与文件停放区</h2>
+          </div>
+          <p class="card-desc">文件窗内嵌窄侧栏双向拖拽 AI 批处理、Shift 8 扇区武器轮、文件夹监听与 5 跳熔断，下部自带全局纯图标文件停放格。</p>
+          <div class="card-footer">
+            <a class="card-launch" href="./toaster.html">立即试玩 →</a>
+            <button type="button" class="card-preview-btn" data-preview="toaster">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M 15 3 h 6 v 6 M 9 21 H 3 v -6 M 21 3 l -7 7 M 3 21 l 7 -7"/>
+              </svg>
+              <span>快速预览</span>
+            </button>
+          </div>
+        </div>
+      </article>
+
+      <!-- Card 4: Folder Prism -->
+      <article class="module-card">
+        <a class="card-stage-link" href="./prism.html" tabindex="-1" aria-hidden="true">
+          <div class="card-stage">
+            <svg viewBox="0 0 360 206" fill="none">
+              <rect x="16" y="14" width="328" height="178" rx="12" fill="var(--svg-frame)" stroke="var(--svg-stroke)"/>
+              <!-- Morandi Editorial Masthead -->
+              <rect x="28" y="25" width="304" height="42" rx="9" fill="var(--svg-sage)" opacity="0.16"/>
+              <rect x="28" y="25" width="304" height="42" rx="9" stroke="var(--svg-sage)" stroke-opacity="0.35"/>
+              <rect x="40" y="36" width="108" height="7" rx="3.5" fill="var(--svg-bar)"/>
+              <rect x="40" y="49" width="166" height="4" rx="2" fill="var(--svg-bar-muted)"/>
+              <!-- Dual Lens Indicator -->
+              <circle cx="256" cy="46" r="3.5" fill="var(--svg-green)"/>
+              <rect x="266" y="36" width="56" height="20" rx="10" fill="var(--svg-gold-soft)" stroke="var(--border-accent)" stroke-width="0.9"/>
+              <rect x="278" y="44" width="32" height="4" rx="2" fill="var(--svg-gold)"/>
+              <!-- 2-Column Editorial Core Files Briefing -->
+              <rect x="28" y="77" width="146" height="102" rx="9" fill="var(--svg-panel)" stroke="var(--svg-stroke-soft)"/>
+              <rect x="38" y="88" width="52" height="5" rx="2.5" fill="var(--svg-ochre)"/>
+              <rect x="38" y="100" width="124" height="4" rx="2" fill="var(--svg-bar)"/>
+              <rect x="38" y="109" width="110" height="4" rx="2" fill="var(--svg-bar-muted)"/>
+              <rect x="38" y="118" width="118" height="4" rx="2" fill="var(--svg-bar-muted)"/>
+              <line x1="38" y1="133" x2="162" y2="133" stroke="var(--svg-stroke-soft)"/>
+              <rect x="38" y="143" width="56" height="24" rx="6" fill="var(--svg-panel-alt)"/>
+              <rect x="102" y="143" width="60" height="24" rx="6" fill="var(--svg-panel-alt)"/>
+              <!-- Right Core File Quick-Glance List -->
+              <rect x="184" y="77" width="148" height="102" rx="9" fill="var(--svg-panel)" stroke="var(--svg-stroke-soft)"/>
+              <rect x="194" y="88" width="128" height="24" rx="6" fill="var(--svg-panel-alt)"/>
+              <circle cx="205" cy="100" r="3.5" fill="var(--svg-steel)"/>
+              <rect x="215" y="96" width="62" height="4" rx="2" fill="var(--svg-bar)"/>
+              <rect x="215" y="103" width="84" height="3" rx="1.5" fill="var(--svg-bar-muted)"/>
+
+              <rect x="194" y="118" width="128" height="24" rx="6" fill="var(--svg-panel-alt)"/>
+              <circle cx="205" cy="130" r="3.5" fill="var(--svg-plum)"/>
+              <rect x="215" y="126" width="74" height="4" rx="2" fill="var(--svg-bar)"/>
+              <rect x="215" y="133" width="68" height="3" rx="1.5" fill="var(--svg-bar-muted)"/>
+
+              <rect x="194" y="148" width="128" height="22" rx="6" fill="var(--svg-panel-alt)"/>
+              <circle cx="205" cy="159" r="3.5" fill="var(--svg-sage)"/>
+              <rect x="215" y="157" width="80" height="4" rx="2" fill="var(--svg-bar)"/>
+            </svg>
+          </div>
+        </a>
+        <div class="card-body">
+          <div class="card-heading">
+            <span class="card-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 3 3.5 19h17L12 3Z"/>
+                <path d="M12 3v16"/>
+              </svg>
+            </span>
+            <h2 class="card-title">文件夹棱镜</h2>
+          </div>
+          <p class="card-desc">莫兰迪社论级目录简报与 7 种刊物文风专属报道，支持四态主题跟随、演进时间线与核心文件导览。</p>
+          <div class="card-footer">
+            <a class="card-launch" href="./prism.html">立即试玩 →</a>
+            <button type="button" class="card-preview-btn" data-preview="prism">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M 15 3 h 6 v 6 M 9 21 H 3 v -6 M 21 3 l -7 7 M 3 21 l 7 -7"/>
+              </svg>
+              <span>快速预览</span>
+            </button>
+          </div>
+        </div>
+      </article>
+
+      <!-- Card 5: Upstream Evidence Board -->
+      <article class="module-card">
+        <a class="card-stage-link" href="./upstream.html" tabindex="-1" aria-hidden="true">
+          <div class="card-stage">
+            <svg viewBox="0 0 360 206" fill="none">
+              <rect x="16" y="14" width="328" height="178" rx="12" fill="var(--svg-frame)" stroke="var(--svg-stroke)"/>
+              <!-- Left-to-Right Layered Reasoning Bezier Edges -->
+              <path d="M108 64 C 134 64, 134 78, 152 78" stroke="var(--svg-gold)" stroke-width="1.3" opacity="0.8"/>
+              <path d="M108 134 C 134 134, 134 86, 152 86" stroke="var(--svg-stroke)" stroke-width="1.2"/>
+              <path d="M108 134 C 134 134, 134 146, 152 146" stroke="var(--svg-steel)" stroke-width="1.3" opacity="0.8"/>
+              <path d="M236 82 C 254 82, 254 102, 266 102" stroke="var(--svg-gold)" stroke-width="1.3"/>
+              <path d="M236 146 C 254 146, 254 114, 266 114" stroke="var(--svg-steel)" stroke-width="1.3"/>
+              <!-- Column 1: Source Line Anchor Nodes (#L Anchor) -->
+              <rect x="28" y="38" width="80" height="52" rx="8" fill="var(--svg-panel)" stroke="var(--svg-stroke)"/>
+              <rect x="36" y="47" width="34" height="10" rx="5" fill="var(--svg-gold-soft)"/>
+              <rect x="36" y="63" width="62" height="3.8" rx="1.9" fill="var(--svg-bar)"/>
+              <rect x="36" y="72" width="48" height="3.5" rx="1.8" fill="var(--svg-bar-muted)"/>
+              <circle cx="98" cy="52" r="4" fill="var(--svg-green)" opacity="0.85"/>
+
+              <rect x="28" y="108" width="80" height="54" rx="8" fill="var(--svg-panel)" stroke="var(--svg-stroke)"/>
+              <rect x="36" y="117" width="38" height="10" rx="5" fill="var(--svg-panel-alt)"/>
+              <rect x="36" y="133" width="60" height="3.8" rx="1.9" fill="var(--svg-bar)"/>
+              <rect x="36" y="142" width="52" height="3.5" rx="1.8" fill="var(--svg-bar-muted)"/>
+              <circle cx="98" cy="122" r="4" fill="var(--svg-green)" opacity="0.85"/>
+              <!-- Column 2: SpecGuard Verified Evidence Cards -->
+              <rect x="152" y="54" width="84" height="54" rx="8" fill="var(--svg-panel)" stroke="var(--border-featured)" stroke-width="1"/>
+              <rect x="160" y="64" width="46" height="4.5" rx="2.2" fill="var(--svg-gold)"/>
+              <rect x="160" y="75" width="66" height="3.8" rx="1.9" fill="var(--svg-bar)"/>
+              <rect x="160" y="84" width="54" height="3.5" rx="1.8" fill="var(--svg-bar-muted)"/>
+              <rect x="160" y="94" width="34" height="8" rx="4" fill="var(--svg-green)" opacity="0.24"/>
+
+              <rect x="152" y="120" width="84" height="52" rx="8" fill="var(--svg-panel)" stroke="var(--svg-stroke)"/>
+              <rect x="160" y="130" width="52" height="4.5" rx="2.2" fill="var(--svg-steel)"/>
+              <rect x="160" y="141" width="64" height="3.8" rx="1.9" fill="var(--svg-bar)"/>
+              <rect x="160" y="150" width="48" height="3.5" rx="1.8" fill="var(--svg-bar-muted)"/>
+              <!-- Column 3: Synthesized Claim Node -->
+              <rect x="266" y="76" width="66" height="66" rx="10" fill="var(--svg-gold-soft)" stroke="var(--svg-gold)" stroke-width="1"/>
+              <circle cx="280" cy="92" r="5" fill="var(--svg-gold)"/>
+              <rect x="275" y="106" width="48" height="4.5" rx="2.2" fill="var(--svg-bar)"/>
+              <rect x="275" y="116" width="40" height="3.8" rx="1.9" fill="var(--svg-bar-muted)"/>
+              <rect x="275" y="126" width="32" height="3.8" rx="1.9" fill="var(--svg-bar-muted)"/>
+            </svg>
+          </div>
+        </a>
+        <div class="card-body">
+          <div class="card-heading">
+            <span class="card-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="5" cy="7" r="2.2"/>
+                <circle cx="5" cy="17" r="2.2"/>
+                <circle cx="19" cy="12" r="2.5"/>
+                <path d="M7.2 7.5C11 7.5 11.5 11.5 16.5 11.8M7.2 16.5C11 16.5 11.5 12.5 16.5 12.2"/>
+              </svg>
+            </span>
+            <h2 class="card-title">溯流 · 证据墙</h2>
+          </div>
+          <p class="card-desc">左向右分层推理图谱与 SpecGuard 原文行号锚点核验，双视图精读《白色相簿2》长文本与本项目代码共 5 组真实案例。</p>
+          <div class="card-footer">
+            <a class="card-launch" href="./upstream.html">立即试玩 →</a>
+            <button type="button" class="card-preview-btn" data-preview="upstream">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M 15 3 h 6 v 6 M 9 21 H 3 v -6 M 21 3 l -7 7 M 3 21 l 7 -7"/>
+              </svg>
+              <span>快速预览</span>
+            </button>
+          </div>
+        </div>
+      </article>
+
+      <!-- Card 6: Desktop & Multi-Window File Management -->
+      <article class="module-card">
+        <a class="card-stage-link" href="./desktop.html" tabindex="-1" aria-hidden="true">
+          <div class="card-stage">
+            <svg viewBox="0 0 360 206" fill="none">
+              <!-- Desktop Wallpaper Frame -->
+              <rect x="16" y="14" width="328" height="178" rx="12" fill="var(--svg-panel-alt)" stroke="var(--svg-stroke)"/>
+              <!-- Subtle Wallpaper Gradient Disc -->
+              <circle cx="290" cy="64" r="56" fill="var(--svg-steel)" opacity="0.14"/>
+              <circle cx="88" cy="166" r="46" fill="var(--svg-plum)" opacity="0.12"/>
+              <!-- 32px Slim Topbar -->
+              <path d="M 28 14 H 332 A 12 12 0 0 1 344 26 V 32 H 16 V 26 A 12 12 0 0 1 28 14 Z" fill="var(--svg-frame)"/>
+              <line x1="16" y1="32" x2="344" y2="32" stroke="var(--svg-stroke-soft)"/>
+              <rect x="28" y="21" width="28" height="4" rx="2" fill="var(--svg-gold)"/>
+              <rect x="64" y="21" width="22" height="4" rx="2" fill="var(--svg-bar-muted)"/>
+              <rect x="304" y="21" width="28" height="4" rx="2" fill="var(--svg-bar)"/>
+              <!-- Desktop Stacks (Right Column Icons) -->
+              <rect x="306" y="46" width="24" height="22" rx="6" fill="var(--svg-gold)" opacity="0.82"/>
+              <rect x="306" y="78" width="24" height="22" rx="6" fill="var(--svg-sage)" opacity="0.72"/>
+              <rect x="306" y="110" width="24" height="22" rx="6" fill="var(--svg-steel)" opacity="0.72"/>
+              <!-- Multi-Tab 3-Pane Finder Pro Window -->
+              <rect x="28" y="44" width="262" height="134" rx="10" fill="var(--svg-frame)" stroke="var(--svg-stroke)" stroke-width="1"/>
+              <!-- Tab Strip -->
+              <line x1="28" y1="64" x2="290" y2="64" stroke="var(--svg-stroke-soft)"/>
+              <circle cx="40" cy="54" r="2.6" fill="var(--svg-dot)"/>
+              <circle cx="49" cy="54" r="2.6" fill="var(--svg-dot)"/>
+              <circle cx="58" cy="54" r="2.6" fill="var(--svg-dot)"/>
+              <rect x="74" y="49" width="58" height="11" rx="4" fill="var(--svg-gold-soft)"/>
+              <rect x="137" y="49" width="48" height="11" rx="4" fill="var(--svg-panel)"/>
+              <rect x="190" y="49" width="48" height="11" rx="4" fill="var(--svg-panel)"/>
+              <!-- 3 Panes: Sidebar | File List | Instant Preview -->
+              <rect x="36" y="72" width="52" height="98" rx="6" fill="var(--svg-panel)"/>
+              <rect x="43" y="82" width="34" height="4" rx="2" fill="var(--svg-gold)"/>
+              <rect x="43" y="93" width="38" height="3.5" rx="1.8" fill="var(--svg-bar)"/>
+              <rect x="43" y="103" width="30" height="3.5" rx="1.8" fill="var(--svg-bar-muted)"/>
+              <rect x="43" y="113" width="36" height="3.5" rx="1.8" fill="var(--svg-bar-muted)"/>
+
+              <rect x="94" y="72" width="98" height="98" rx="6" fill="var(--svg-panel)"/>
+              <rect x="100" y="80" width="86" height="14" rx="4" fill="var(--svg-gold-soft)"/>
+              <rect x="106" y="85" width="52" height="4" rx="2" fill="var(--svg-gold)"/>
+              <rect x="106" y="102" width="66" height="3.8" rx="1.9" fill="var(--svg-bar)"/>
+              <rect x="106" y="114" width="58" height="3.8" rx="1.9" fill="var(--svg-bar-muted)"/>
+              <rect x="106" y="126" width="72" height="3.8" rx="1.9" fill="var(--svg-bar-muted)"/>
+              <rect x="106" y="138" width="50" height="3.8" rx="1.9" fill="var(--svg-bar-muted)"/>
+
+              <rect x="198" y="72" width="84" height="98" rx="6" fill="var(--svg-panel)"/>
+              <rect x="208" y="82" width="64" height="44" rx="6" fill="var(--svg-panel-alt)" stroke="var(--svg-stroke-soft)"/>
+              <path d="M220 116l12-14 10 10 8-7 12 11" stroke="var(--svg-steel)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+              <rect x="208" y="134" width="56" height="4" rx="2" fill="var(--svg-bar)"/>
+              <rect x="208" y="144" width="42" height="3.5" rx="1.8" fill="var(--svg-bar-muted)"/>
+              <rect x="208" y="154" width="48" height="3.5" rx="1.8" fill="var(--svg-bar-muted)"/>
+            </svg>
+          </div>
+        </a>
+        <div class="card-body">
+          <div class="card-heading">
+            <span class="card-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="2.5" y="4" width="19" height="15" rx="2.5"/>
+                <path d="M2.5 8.5h19M8.5 8.5V19M15.5 8.5V19"/>
+              </svg>
+            </span>
+            <h2 class="card-title">桌面与多窗文件管理</h2>
+          </div>
+          <p class="card-desc">32px 精简顶栏、左上角控制中心、四角四分屏吸附与八向缩放，搭配多标签 Finder Pro 与多格式即时预览。</p>
+          <div class="card-footer">
+            <a class="card-launch" href="./desktop.html">立即试玩 →</a>
+            <button type="button" class="card-preview-btn" data-preview="desktop">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M 15 3 h 6 v 6 M 9 21 H 3 v -6 M 21 3 l -7 7 M 3 21 l 7 -7"/>
+              </svg>
+              <span>快速预览</span>
+            </button>
+          </div>
+        </div>
+      </article>
+
+    </div>
+  </section>
+
+  <footer class="site-footer">
+    <div class="footer-left">
+      <span>匹诺曹桌面 · DSH Pinocchio v0.7.3</span>
+      <span class="footer-sep" aria-hidden="true">/</span>
+      <span>仅支持 Windows 10/11 · 基于 DSH 0.2.2 开发</span>
+    </div>
+    <div class="footer-right">
+      <span class="kbd-hint">
+        <span class="kbd">1</span>–<span class="kbd">6</span>
+        <span>预览模块</span>
+      </span>
+      <span class="kbd-hint">
+        <span class="kbd">T</span>
+        <span>明暗切换</span>
+      </span>
+      <a class="footer-link" href="https://github.com/1shero/dsh-pinocchio" target="_blank" rel="noopener noreferrer">github.com/1shero/dsh-pinocchio</a>
+    </div>
+  </footer>
+</main>
+
+<!-- Quick Switcher Preview Overlay -->
+<div class="preview-overlay" id="previewOverlay" role="dialog" aria-modal="true" aria-labelledby="previewDialogTitle" aria-hidden="true">
+  <div class="preview-dialog">
+    <div class="preview-bar">
+      <h2 class="sr-only" id="previewDialogTitle">模块快速预览</h2>
+      <nav class="preview-tabs" id="previewTabs" aria-label="切换试玩模块"></nav>
+      <div class="preview-actions">
+        <a class="nav-btn" id="previewFullLink" href="./workspace-manager.html">
+          <span>独立页打开</span>
+          <span aria-hidden="true">→</span>
+        </a>
+        <button type="button" class="nav-btn" id="previewClose" aria-label="关闭快速预览">
+          <span>关闭</span>
+          <span class="kbd">Esc</span>
+        </button>
+      </div>
+    </div>
+    <div class="preview-stage" id="previewStage">
+      <div class="preview-loading" id="previewLoading">正在载入交互式演示…</div>
+      <iframe class="preview-iframe" id="previewFrame" title="匹诺曹桌面模块交互式演示"></iframe>
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  "use strict";
+
+  var MODULES = [
+    { id: "workspace-manager", key: "1", label: "工作区总管", href: "./workspace-manager.html" },
+    { id: "ai-panel",          key: "2", label: "AI 面板增强", href: "./ai-panel.html" },
+    { id: "toaster",           key: "3", label: "面包机停放区", href: "./toaster.html" },
+    { id: "prism",             key: "4", label: "文件夹棱镜", href: "./prism.html" },
+    { id: "upstream",          key: "5", label: "溯流证据墙", href: "./upstream.html" },
+    { id: "desktop",           key: "6", label: "桌面文件管理", href: "./desktop.html" }
+  ];
+
+  var STORAGE_KEY = "pinocchio-playground-theme";
+  var htmlEl = document.documentElement;
+  var themeToggleBtn = document.getElementById("themeToggle");
+  var themeIconDark = document.getElementById("themeIconDark");
+  var themeIconLight = document.getElementById("themeIconLight");
+  var themeLabel = document.getElementById("themeLabel");
+
+  function readSavedTheme() {
+    try {
+      var params = new URLSearchParams(window.location.search);
+      var qTheme = params.get("theme");
+      if (qTheme === "light" || qTheme === "dark") return qTheme;
+      var saved = window.localStorage.getItem(STORAGE_KEY);
+      if (saved === "light" || saved === "dark") return saved;
+    } catch (_) {
+      /* Ignore storage access errors in restricted contexts */
+    }
+    return "dark";
+  }
+
+  function applyTheme(theme, persist) {
+    var normalized = theme === "light" ? "light" : "dark";
+    htmlEl.setAttribute("data-theme", normalized);
+    var isLight = normalized === "light";
+    themeToggleBtn.setAttribute("aria-pressed", isLight ? "true" : "false");
+    themeIconDark.style.display = isLight ? "none" : "block";
+    themeIconLight.style.display = isLight ? "block" : "none";
+    themeLabel.textContent = isLight ? "深色" : "浅色";
+    if (persist) {
+      try {
+        window.localStorage.setItem(STORAGE_KEY, normalized);
+      } catch (_) {
+        /* Ignore */
+      }
+    }
+  }
+
+  applyTheme(readSavedTheme(), false);
+
+  themeToggleBtn.addEventListener("click", function () {
+    var current = htmlEl.getAttribute("data-theme");
+    applyTheme(current === "dark" ? "light" : "dark", true);
+  });
+
+  /* ─── Quick Preview Overlay ─── */
+  var overlay = document.getElementById("previewOverlay");
+  var tabsHost = document.getElementById("previewTabs");
+  var fullLink = document.getElementById("previewFullLink");
+  var closeBtn = document.getElementById("previewClose");
+  var stageEl = document.getElementById("previewStage");
+  var frameEl = document.getElementById("previewFrame");
+  var openSwitcherBtn = document.getElementById("openQuickSwitcher");
+
+  var activeModuleId = MODULES[0].id;
+  var lastTriggerEl = null;
+
+  function renderTabs() {
+    tabsHost.innerHTML = "";
+    for (var i = 0; i < MODULES.length; i++) {
+      var mod = MODULES[i];
+      var btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "preview-tab" + (mod.id === activeModuleId ? " is-active" : "");
+      btn.setAttribute("data-module-id", mod.id);
+      btn.setAttribute("aria-current", mod.id === activeModuleId ? "page" : "false");
+      btn.innerHTML = '<span class="preview-tab-key">' + mod.key + '</span><span>' + mod.label + '</span>';
+      btn.addEventListener("click", (function (id) {
+        return function () { selectModule(id); };
+      })(mod.id));
+      tabsHost.appendChild(btn);
+    }
+  }
+
+  function findModule(id) {
+    for (var i = 0; i < MODULES.length; i++) {
+      if (MODULES[i].id === id) return MODULES[i];
+    }
+    return MODULES[0];
+  }
+
+  function selectModule(id) {
+    var mod = findModule(id);
+    activeModuleId = mod.id;
+    fullLink.setAttribute("href", mod.href);
+    stageEl.classList.remove("is-loaded");
+    if (frameEl.getAttribute("src") !== mod.href) {
+      frameEl.setAttribute("src", mod.href);
+    } else {
+      stageEl.classList.add("is-loaded");
+    }
+    renderTabs();
+  }
+
+  function openPreview(moduleId, triggerEl) {
+    lastTriggerEl = triggerEl || document.activeElement;
+    overlay.classList.add("is-open");
+    overlay.setAttribute("aria-hidden", "false");
+    document.body.style.overflow = "hidden";
+    selectModule(moduleId || activeModuleId);
+    closeBtn.focus();
+  }
+
+  function closePreview() {
+    if (!overlay.classList.contains("is-open")) return;
+    overlay.classList.remove("is-open");
+    overlay.setAttribute("aria-hidden", "true");
+    document.body.style.overflow = "";
+    frameEl.removeAttribute("src");
+    if (lastTriggerEl && typeof lastTriggerEl.focus === "function") {
+      lastTriggerEl.focus();
+    }
+  }
+
+  frameEl.addEventListener("load", function () {
+    if (frameEl.getAttribute("src")) {
+      stageEl.classList.add("is-loaded");
+    }
+  });
+
+  openSwitcherBtn.addEventListener("click", function () {
+    openPreview(MODULES[0].id, openSwitcherBtn);
+  });
+
+  var previewBtns = document.querySelectorAll("[data-preview]");
+  for (var j = 0; j < previewBtns.length; j++) {
+    previewBtns[j].addEventListener("click", function (ev) {
+      var id = ev.currentTarget.getAttribute("data-preview");
+      openPreview(id, ev.currentTarget);
+    });
+  }
+
+  closeBtn.addEventListener("click", closePreview);
+  overlay.addEventListener("click", function (ev) {
+    if (ev.target === overlay) closePreview();
+  });
+
+  document.addEventListener("keydown", function (ev) {
+    if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
+    var tag = ev.target && ev.target.tagName ? ev.target.tagName.toLowerCase() : "";
+    if (tag === "input" || tag === "textarea" || tag === "select") return;
+
+    if (ev.key === "Escape") {
+      closePreview();
+      return;
+    }
+
+    if (ev.key === "t" || ev.key === "T") {
+      if (!overlay.classList.contains("is-open")) {
+        var current = htmlEl.getAttribute("data-theme");
+        applyTheme(current === "dark" ? "light" : "dark", true);
+      }
+      return;
+    }
+
+    if (ev.key >= "1" && ev.key <= "6") {
+      var idx = parseInt(ev.key, 10) - 1;
+      var targetMod = MODULES[idx];
+      if (!targetMod) return;
+      if (overlay.classList.contains("is-open")) {
+        selectModule(targetMod.id);
+      } else {
+        openPreview(targetMod.id, document.activeElement);
+      }
+    }
+  });
+
+  renderTabs();
+})();
+</script>
+</body>
+</html>

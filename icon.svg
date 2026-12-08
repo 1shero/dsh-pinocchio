@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="Pinocchio Desktop">
+  <defs>
+    <linearGradient id="fmBg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#2b4b7c"/>
+      <stop offset="1" stop-color="#0d1524"/>
+    </linearGradient>
+    <linearGradient id="fmFolder" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffd479"/>
+      <stop offset="1" stop-color="#eea233"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="14" fill="url(#fmBg)"/>
+  <path d="M13 23a4 4 0 0 1 4-4h9l4 5h17a4 4 0 0 1 4 4v17a4 4 0 0 1-4 4H17a4 4 0 0 1-4-4z" fill="url(#fmFolder)"/>
+  <path d="M13 30h38v15a4 4 0 0 1-4 4H17a4 4 0 0 1-4-4z" fill="#ffffff" opacity="0.16"/>
+  <path d="M45.5 13l1.9 4.6 4.6 1.9-4.6 1.9-1.9 4.6-1.9-4.6-4.6-1.9 4.6-1.9z" fill="#8fd3ff"/>
+  <circle cx="45.5" cy="19.5" r="1.5" fill="#eef8ff"/>
+</svg>

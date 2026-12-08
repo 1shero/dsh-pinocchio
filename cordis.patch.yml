@@ -1,0 +1,47 @@
+- insert:
+    - id: pinocchio
+      name: 'dsh-pinocchio'
+      config: {}
+    - id: pinocchio-selftest
+      name: 'dsh-pinocchio/selftest'
+      config: {}
+    # Image thumbnails only (no shell icons yet). Memory probe stays on while we
+    # watch for growth; disable this entry to fall back to glyphs.
+    - id: pinocchio-thumbs
+      name: 'dsh-pinocchio/thumbs'
+      config: {}
+    # File preview column (text / Markdown / code / images). Disable this entry to
+    # remove the ▤ button and the pane entirely.
+    - id: pinocchio-preview
+      name: 'dsh-pinocchio/preview'
+      config: {}
+    # Embedded AI panel. Disable this entry to remove the AI button, session
+    # tabs, composer, and AI context-menu item; the window remains a file manager.
+    - id: pinocchio-ai
+      name: 'dsh-pinocchio/ai'
+      config: {}
+    # Pluggable workspace manager (desktop entry right of the trash). Disable this
+    # entry to remove the entry and manager shell; files/AI/preview stay as-is.
+    - id: pinocchio-workspace-manager
+      name: 'dsh-pinocchio/workspace-manager'
+      config: {}
+    # Balance query & accounting capsule in the desktop top bar. Disable this
+    # entry to hide the top-bar balance widget and stop background polling/accounting.
+    - id: pinocchio-balance
+      name: 'dsh-pinocchio/balance'
+      config: {}
+    # M9.7 Toaster (batch AI file processor) & File Dock right rail inside the
+    # files panel. Disable this entry to hide the right rail and dock menu items.
+    - id: pinocchio-toaster
+      name: 'dsh-pinocchio/toaster'
+      config: {}
+    # M9.8 Prism (multi-spectrum folder briefing view). Disable this entry to
+    # hide the toolbar prism toggle and disable Prism Host RPCs/SQLite store.
+    - id: pinocchio-prism
+      name: 'dsh-pinocchio/prism'
+      config: {}
+    # Mainline B1 Upstream Evidence Board (read-only trace graph floating window).
+    # Disable this entry to hide all upstream entry points and disable Upstream RPCs/store.
+    - id: pinocchio-upstream
+      name: 'dsh-pinocchio/upstream'
+      config: {}

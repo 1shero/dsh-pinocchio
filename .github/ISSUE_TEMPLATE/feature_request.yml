@@ -1,0 +1,43 @@
+name: 功能建议 / Feature Request
+description: 提出新功能想法、交互体验改进或文档完善建议 / Propose a new feature or enhancement
+title: '[Feat]: '
+labels:
+  - enhancement
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: 需求背景与使用场景 / Problem & Use Case
+      description: 这个改进解决什么痛点？你在什么工作流下会用到它？
+      placeholder: 例如：希望在工作区总管的最近文件列表中支持按扩展名快速筛选...
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 期望方案 / Proposed Solution
+      description: 描述你理想中的交互方式、界面入口或配置行为。
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: 所属模块 / Target Area
+      options:
+        - 桌面外壳与多窗口（Desktop & Windows）
+        - 文件浏览与批处理（Finder & File Ops）
+        - 文件预览（Preview / PDF / Office）
+        - 窗口内嵌 AI 面板（Embedded AI Panel）
+        - 工作区总管与 AI 总管（Workspace Manager & Supervisor）
+        - 余额记账 / 面包机 / 棱镜 / 溯流（Optional Components）
+        - 文档与安装体验（Docs & Packaging）
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: 备选思路或参考案例 / Alternatives & Additional Context（可选）
+      description: 如有其他插件或桌面系统（如 macOS Finder）的设计参考，欢迎在此补充。

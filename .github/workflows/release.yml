@@ -1,0 +1,107 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Configure git line endings (LF)
+        run: git config --global core.autocrlf false
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify tag matches package.json version
+        id: meta
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          $tagVersion = $tag -replace '^v', ''
+          $pkgVersion = (Get-Content -Raw package.json | ConvertFrom-Json).version
+          if ($tagVersion -ne $pkgVersion) {
+            Write-Error "Tag version ($tagVersion) does not match package.json version ($pkgVersion)."
+            exit 1
+          }
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "version=$pkgVersion"
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "tag=$tag"
+          Write-Host "Verified release tag $tag matches package.json $pkgVersion"
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Check formatting
+        run: npm run format:check
+
+      - name: Run full test suite and structural guards
+        run: npm run test:full
+
+      - name: Verify committed client bundle freshness
+        run: |
+          npm run build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node -e "const fs = require('node:fs'); const bundles = ['client', 'client-shiki', 'client-katex', 'client-prism', 'client-toaster', 'client-workspace-manager', 'client-theme-light', 'client-ui-overlays']; const stale = []; for (const name of bundles) { if (!fs.readFileSync(name + '.js').equals(fs.readFileSync(name + '.next.js'))) stale.push(name + '.js'); } if (stale.length > 0) { console.error('Stale client bundles detected: ' + stale.join(', ')); console.error('Run npm run build:promote locally and commit the updated client*.js files before tagging.'); process.exit(1); } console.log('Committed client bundles are fresh (' + bundles.length + ' files verified byte-for-byte).');"
+
+      - name: Build canonical release package
+        run: npm run release
+
+      - name: Verify release package contents and manifests
+        run: |
+          $dir = "release/dsh-pinocchio-${{ steps.meta.outputs.version }}"
+          if (-not (Test-Path "$dir/README.md")) { throw "Missing README.md in $dir" }
+          if (-not (Test-Path "$dir/LICENSE")) { throw "Missing LICENSE in $dir" }
+          if (-not (Test-Path "$dir/THIRD_PARTY_NOTICES.md")) { throw "Missing THIRD_PARTY_NOTICES.md in $dir" }
+          if (-not (Test-Path "$dir/locale/zh.json")) { throw "Missing locale/zh.json in $dir" }
+          if (-not (Test-Path "$dir/locale/en.json")) { throw "Missing locale/en.json in $dir" }
+          if (-not (Test-Path "$dir/vendor/@hyzyla/pdfium/dist/pdfium.wasm")) { throw "Missing vendor/@hyzyla/pdfium in $dir" }
+          if (-not (Test-Path "$dir/vendor/@hyzyla/pdfium/LICENSE.md")) { throw "Missing vendor/@hyzyla/pdfium/LICENSE.md in $dir" }
+          if (-not (Test-Path "$dir/vendor/sql.js/dist/sql-wasm.wasm")) { throw "Missing vendor/sql.js in $dir" }
+          if (-not (Test-Path "$dir/vendor/sql.js/LICENSE")) { throw "Missing vendor/sql.js/LICENSE in $dir" }
+          if (Test-Path "$dir/node_modules") { throw "Unexpected node_modules/ directory in $dir" }
+          if (Test-Path "$dir/skills") { throw "Unexpected skills/ directory in $dir" }
+          npm run check:manifests
+
+      - name: Package release archive
+        run: |
+          $ver = "${{ steps.meta.outputs.version }}"
+          $src = "release/dsh-pinocchio-$ver"
+          $zip = "release/dsh-pinocchio-v$ver.zip"
+          if (Test-Path $zip) { Remove-Item -Force $zip }
+          Compress-Archive -Path $src -DestinationPath $zip -Force
+          Write-Host "Created $zip"
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: DSH Pinocchio ${{ steps.meta.outputs.tag }}
+          generate_release_notes: true
+          files: release/dsh-pinocchio-v${{ steps.meta.outputs.version }}.zip
+          body: |
+            ## 匹诺曹桌面（DSH Pinocchio）${{ steps.meta.outputs.tag }}
+
+            ### 安装方式（二选一）
+
+            #### 方式一：在线直装（推荐）
+            ```bash
+            dsh plugin --profile web add github:1shero/dsh-pinocchio
+            ```
+            或直接让 DSH 桌面端 AI 助手通过 `plugin_manager` 安装 `github:1shero/dsh-pinocchio`，完成后**完整退出并重启应用**。
+
+            #### 方式二：离线压缩包安装（免编译）
+            1. 下载本页附件 `dsh-pinocchio-v${{ steps.meta.outputs.version }}.zip`，将其解压到本地父目录（例如 `D:\Plugins\`）——压缩包内置顶层目录 `dsh-pinocchio-${{ steps.meta.outputs.version }}`，解压后即得到直接包含 `package.json` 的目录 `D:\Plugins\dsh-pinocchio-${{ steps.meta.outputs.version }}\`（请勿提前新建同名子目录再解压以免双层嵌套）。
+            2. 若此前已安装旧版本，请先在插件管理器中**禁用旧版本**，再让 AI 助手调用 `plugin_manager` 的 `install_bundle` 指向**直接包含 `package.json` 的目录**（例如 `D:\Plugins\dsh-pinocchio-${{ steps.meta.outputs.version }}`；或按包内 `INSTALL.md` 手动配置）。
+            3. **完整退出并重启 DeepSeek Harness**，随后通过左侧栏图标或 `Ctrl+Alt+E` 打开桌面。

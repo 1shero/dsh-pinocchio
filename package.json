@@ -1,0 +1,109 @@
+{
+  "name": "dsh-pinocchio",
+  "version": "0.7.3",
+  "private": false,
+  "type": "module",
+  "description": "Pinocchio Desktop (匹诺曹桌面) — A native desktop file manager & AI workbench inside DeepSeek Harness",
+  "license": "MIT",
+  "author": "1shero",
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "pinocchio",
+    "file-manager",
+    "desktop",
+    "workspace"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/1shero/dsh-pinocchio.git"
+  },
+  "bugs": {
+    "url": "https://github.com/1shero/dsh-pinocchio/issues"
+  },
+  "homepage": "https://github.com/1shero/dsh-pinocchio#readme",
+  "engines": {
+    "node": ">=22"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json",
+    "./selftest": "./lib/selftest-component.js",
+    "./thumbs": "./lib/thumbs-component.js",
+    "./preview": "./lib/preview-component.js",
+    "./ai": "./lib/ai-component.js",
+    "./workspace-manager": "./lib/workspace-manager-component.js",
+    "./balance": "./lib/balance-component.js",
+    "./toaster": "./lib/toaster-component.js",
+    "./prism": "./lib/prism-component.js",
+    "./upstream": "./lib/upstream-component.js"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "client-*.js",
+    "!client-*.next.js",
+    "lib/**/*.js",
+    "lib/**/*.ps1",
+    "src/**/*.js",
+    "build.mjs",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "LICENSE",
+    "README.md",
+    "THIRD_PARTY_NOTICES.md",
+    "CHANGELOG.md"
+  ],
+  "scripts": {
+    "build": "node build.mjs",
+    "build:promote": "node build.mjs --promote",
+    "test": "node test/run.mjs fast",
+    "check:imports": "node scripts/check-imports.mjs",
+    "check:state": "node scripts/check-module-state.mjs",
+    "check:size": "node scripts/report-size.mjs",
+    "check:manifests": "node scripts/check-manifests.mjs",
+    "check:profile": "node scripts/check-manifests.mjs --profile",
+    "fix:bom": "node scripts/check-manifests.mjs --profile --fix",
+    "release": "node scripts/build-release.mjs",
+    "release:coexist": "node scripts/build-release.mjs --coexist",
+    "test:fast": "node test/run.mjs fast",
+    "test:ai": "node test/run.mjs ai",
+    "test:legacy": "node test/run.mjs legacy",
+    "test:full": "node test/run.mjs full",
+    "test:integration": "node test/run.mjs integration",
+    "format": "prettier --write .",
+    "format:check": "prettier --check ."
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "external": [
+        "@deepseek-ai/dsh-client-ui-primitives"
+      ]
+    }
+  },
+  "devDependencies": {
+    "@shikijs/engine-javascript": "^4.6.0",
+    "@shikijs/engine-oniguruma": "^4.6.0",
+    "esbuild": "^0.25.5",
+    "katex": "^0.19.1",
+    "mdast-util-from-markdown": "^2.1.0",
+    "mdast-util-gfm": "^3.1.0",
+    "micromark": "^4.0.3",
+    "micromark-extension-gfm": "^3.0.0",
+    "prettier": "3.10.1",
+    "shiki": "^4.6.0"
+  },
+  "dependencies": {
+    "@hyzyla/pdfium": "^3.0.0",
+    "sql.js": "^1.17.0"
+  }
+}

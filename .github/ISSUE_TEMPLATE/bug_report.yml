@@ -1,0 +1,87 @@
+name: Bug 反馈 / Bug Report
+description: 报告运行报错、界面异常、预览失败或交互问题 / Report an issue or unexpected behavior
+title: '[Bug]: '
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈！提交前请先确认已在修改插件后**完整重启过 DeepSeek Harness**，并尽量附上脱敏后的诊断日志。
+
+  - type: textarea
+    id: summary
+    attributes:
+      label: 问题描述 / Summary
+      description: 简明说明遇到了什么问题，问题出现的频率（必现 / 偶现）。
+      placeholder: 例如：在文件预览面板打开大型含中文 Markdown 文件并开启自动换行时，行末出现截断。
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤 / Steps to Reproduce
+      description: 请尽量给出可稳定复现的操作顺序。
+      placeholder: |
+        1. 按 Ctrl+Alt+E 打开匹诺曹桌面
+        2. 打开任意目录窗口并启用预览列
+        3. 点击 ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected_actual
+    attributes:
+      label: 预期表现 vs 实际表现 / Expected vs Actual
+      placeholder: 预期应当...；实际表现为...
+    validations:
+      required: true
+
+  - type: textarea
+    id: environment
+    attributes:
+      label: 运行环境 / Environment
+      description: 请填写插件版本、安装方式、DeepSeek Harness 版本与操作系统。
+      value: |
+        - 插件版本（dsh-pinocchio）：v0.7.3
+        - 安装方式：github:1shero/dsh-pinocchio / Release .zip / 本地开发链接
+        - 操作系统：Windows 11
+        - DSH 模式：Desktop / Web
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: components
+    attributes:
+      label: 涉及组件（可多选）/ Affected Components
+      options:
+        - label: pinocchio（桌面 / 窗口 / 文件浏览 / 通知中心）
+        - label: pinocchio-selftest（UI 自动化自检）
+        - label: pinocchio-thumbs（缩略图与系统/EXE 图标）
+        - label: pinocchio-preview（文件预览 / PDF / Office）
+        - label: pinocchio-ai（窗口 AI 面板 / 阶段章节 / 顺便问）
+        - label: pinocchio-workspace-manager（工作区总管 / AI 总管）
+        - label: pinocchio-balance（余额胶囊与记账）
+        - label: pinocchio-toaster（面包机与停放区）
+        - label: pinocchio-prism（文件夹棱镜 / 专属报道）
+        - label: pinocchio-upstream（溯流证据墙）
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: 脱敏日志与补充信息 / Redacted Logs & Context（可选）
+      description: |
+        日志默认位于 `%LOCALAPPDATA%\dsh-pinocchio\log.jsonl`（非 Windows 为 `~/.local/share/dsh-pinocchio/log.jsonl`）。
+        粘贴前请务必移除本机用户名、私有路径、工作区内容、API Key 与内网 IP！
+      render: text
+
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: 提交前确认 / Pre-submit Checklist
+      options:
+        - label: 我已确认日志、截图中不包含个人路径、API Key、Cookie 或敏感文件内容
+          required: true
+        - label: 若近期升级过插件，我已尝试完整退出并重启 DeepSeek Harness 再次复现
+          required: true

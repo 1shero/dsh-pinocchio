@@ -1,0 +1,478 @@
+// Unit tests for Wave 1.5 SQLite session_phases & session_phase_rejections in lib/ai-turn-summary-store.js.
+import assert from 'node:assert/strict'
+import fsp from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+import { createAiTurnSummaryStore } from '../lib/ai-turn-summary-store.js'
+
+let passed = 0
+const failures = []
+
+async function run(name, fn) {
+  try {
+    await fn()
+    passed += 1
+  } catch (error) {
+    failures.push(`${name}: ${error && error.stack ? error.stack : String(error)}`)
+  }
+}
+
+const root = await fsp.mkdtemp(path.join(os.tmpdir(), 'fm-phase-store-'))
+
+try {
+  await run('idempotent DDL, whitelist clamping, and reopen persistence', async () => {
+    const dir = path.join(root, 'basic')
+    const store1 = createAiTurnSummaryStore({ getSummaryDir: async () => dir })
+    try {
+      await store1.replacePhasesInRange({
+        sessionId: 's1',
+        fromSeq: 10,
+        toSeq: 100,
+        phases: [
+          {
+            phaseId: 'ph-1',
+            ordinal: 1,
+            startTurn: 1,
+            endTurn: 5,
+            startSeq: 10,
+            endSeq: 50,
+            startAnswerHash: 'ha1',
+            endAnswerHash: 'ha5',
+            phaseType: 'research',
+            title18: '调研视口竞态与表结构',
+            status: 'done',
+            oneLine36: '确定移除视口懒压并扩表',
+            recap200: '完整调研结论。',
+            titleManual: true,
+            boundaryLocked: true,
+            frozen: true,
+            fileCount: 2,
+            addedLines: 40,
+            deletedLines: 10,
+          },
+          {
+            phaseId: 'ph-2',
+            ordinal: 2,
+            startTurn: 6,
+            endTurn: 10,
+            startSeq: 60,
+            endSeq: 100,
+            startAnswerHash: 'ha6',
+            endAnswerHash: 'ha10',
+            phaseType: 'unknown-type',
+            title18: '实现阶段引擎',
+            status: 'invalid-status',
+            oneLine36: '完成主逻辑',
+            recap200: '主逻辑概括。',
+            titleManual: false,
+            boundaryLocked: false,
+            frozen: true,
+          },
+        ],
+      })
+    } finally {
+      await store1.close()
+    }
+
+    const store2 = createAiTurnSummaryStore({ getSummaryDir: async () => dir })
+    try {
+      const res = await store2.getSessionPhases({ sessionId: 's1' })
+      assert.equal(res.inherited, false)
+      assert.equal(res.phases.length, 2)
+      assert.equal(res.phases[0].phaseId, 'ph-1')
+      assert.equal(res.phases[0].phaseType, 'research')
+      assert.equal(res.phases[0].titleManual, true)
+      assert.equal(res.phases[0].boundaryLocked, true)
+      assert.equal(res.phases[0].frozen, true)
+      assert.equal(res.phases[0].fileCount, 2)
+      assert.equal(res.phases[1].phaseType, 'implement')
+      assert.equal(res.phases[1].status, 'done')
+      assert.equal(res.phases[1].loaded, true)
+    } finally {
+      await store2.close()
+    }
+  })
+
+  await run('partial load (hasMore=true): preserves unloaded chapters & validates straddling end hash', async () => {
+    const dir = path.join(root, 'partial')
+    const store = createAiTurnSummaryStore({ getSummaryDir: async () => dir })
+    try {
+      await store.replacePhasesInRange({
+        sessionId: 's-long',
+        fromSeq: 10,
+        toSeq: 160,
+        phases: [
+          {
+            phaseId: 'ph-1',
+            startTurn: 1,
+            endTurn: 5,
+            startSeq: 10,
+            endSeq: 50,
+            startAnswerHash: 'h1',
+            endAnswerHash: 'h5',
+            phaseType: 'research',
+            title18: '第一章',
+            frozen: true,
+          },
+          {
+            phaseId: 'ph-2',
+            startTurn: 6,
+            endTurn: 10,
+            startSeq: 60,
+            endSeq: 100,
+            startAnswerHash: 'h6',
+            endAnswerHash: 'h10',
+            phaseType: 'design',
+            title18: '跨界第二章',
+            frozen: true,
+          },
+          {
+            phaseId: 'ph-3',
+            startTurn: 11,
+            endTurn: 16,
+            startSeq: 110,
+            endSeq: 160,
+            startAnswerHash: 'h11',
+            endAnswerHash: 'h16',
+            phaseType: 'implement',
+            title18: '已加载第三章',
+            frozen: true,
+          },
+        ],
+      })
+
+      // Loaded window starts at seq 80 (covers end of ph-2 and all of ph-3, NOT ph-1)
+      const loadedTurnAnchors = [
+        { seq: 80, turn: 8, answerHash: 'h8' },
+        { seq: 100, turn: 10, answerHash: 'h10' },
+        { seq: 110, turn: 11, answerHash: 'h11' },
+        { seq: 160, turn: 16, answerHash: 'h16' },
+      ]
+      const res = await store.getSessionPhases({ sessionId: 's-long', loadedTurnAnchors })
+      assert.equal(res.phases.length, 3)
+      assert.equal(res.phases[0].phaseId, 'ph-1')
+      assert.equal(res.phases[0].loaded, false)
+      assert.equal(res.phases[1].phaseId, 'ph-2')
+      assert.equal(res.phases[1].loaded, true)
+      assert.equal(res.phases[2].phaseId, 'ph-3')
+      assert.equal(res.phases[2].loaded, true)
+
+      // Replacing only loaded range [110..160] MUST preserve unloaded ph-1 and earlier ph-2!
+      await store.replacePhasesInRange({
+        sessionId: 's-long',
+        fromSeq: 110,
+        toSeq: 160,
+        phases: [
+          {
+            phaseId: 'ph-3-new',
+            startTurn: 11,
+            endTurn: 14,
+            startSeq: 110,
+            endSeq: 140,
+            startAnswerHash: 'h11',
+            endAnswerHash: 'h14',
+            phaseType: 'debug',
+            title18: '重划第三章',
+            frozen: true,
+          },
+        ],
+      })
+      const afterRange = await store.getSessionPhases({ sessionId: 's-long' })
+      assert.deepEqual(
+        afterRange.phases.map((p) => p.phaseId),
+        ['ph-1', 'ph-2', 'ph-3-new'],
+      )
+      assert.deepEqual(
+        afterRange.phases.map((p) => p.ordinal),
+        [1, 2, 3],
+      )
+
+      // saveManualPhases with preserveUnloadedBeforeSeq=110 preserves ph-1 & ph-2 even if phases=[] (releasing last loaded!)
+      await store.saveManualPhases({
+        sessionId: 's-long',
+        preserveUnloadedBeforeSeq: 110,
+        phases: [],
+      })
+      const afterRelease = await store.getSessionPhases({ sessionId: 's-long' })
+      assert.deepEqual(
+        afterRelease.phases.map((p) => p.phaseId),
+        ['ph-1', 'ph-2'],
+      )
+    } finally {
+      await store.close()
+    }
+  })
+
+  await run('fork lineage zero-cost inheritance respects effectiveForkAtSeq', async () => {
+    const dir = path.join(root, 'fork')
+    const store = createAiTurnSummaryStore({ getSummaryDir: async () => dir })
+    try {
+      await store.replacePhasesInRange({
+        sessionId: 'parent',
+        fromSeq: 10,
+        toSeq: 160,
+        phases: [
+          { phaseId: 'p1', startTurn: 1, endTurn: 5, startSeq: 10, endSeq: 50, title18: '父一', frozen: true },
+          { phaseId: 'p2', startTurn: 6, endTurn: 10, startSeq: 60, endSeq: 100, title18: '父二', frozen: true },
+          { phaseId: 'p3', startTurn: 11, endTurn: 16, startSeq: 110, endSeq: 160, title18: '父三', frozen: true },
+        ],
+      })
+      await store.recordFork({ childSessionId: 'child', parentSessionId: 'parent', forkAtSeq: 100 })
+
+      const inheritedOnly = await store.getSessionPhases({ sessionId: 'child' })
+      assert.equal(inheritedOnly.inherited, true)
+      assert.deepEqual(
+        inheritedOnly.phases.map((p) => [p.phaseId, p.inherited]),
+        [
+          ['p1', true],
+          ['p2', true],
+        ],
+      )
+
+      // Child adds its own closed phase after fork point
+      await store.replacePhasesInRange({
+        sessionId: 'child',
+        fromSeq: 110,
+        toSeq: 150,
+        phases: [
+          { phaseId: 'c3', startTurn: 11, endTurn: 15, startSeq: 110, endSeq: 150, title18: '子三', frozen: true },
+        ],
+      })
+      const combined = await store.getSessionPhases({ sessionId: 'child' })
+      assert.deepEqual(
+        combined.phases.map((p) => [p.phaseId, p.inherited]),
+        [
+          ['p1', true],
+          ['p2', true],
+          ['c3', false],
+        ],
+      )
+    } finally {
+      await store.close()
+    }
+  })
+
+  await run('rejections idempotency + migrateSessionsData & purgeSessionsData integrity', async () => {
+    const dir = path.join(root, 'migrate')
+    const store = createAiTurnSummaryStore({ getSummaryDir: async () => dir })
+    try {
+      await store.replacePhasesInRange({
+        sessionId: 's-old',
+        fromSeq: 10,
+        toSeq: 50,
+        phases: [
+          { phaseId: 'ph-m1', startTurn: 1, endTurn: 5, startSeq: 10, endSeq: 50, title18: '迁移章', frozen: true },
+        ],
+      })
+      await store.recordRejectedCut({ sessionId: 's-old', cutAfterSeq: 40 })
+      await store.recordRejectedCut({ sessionId: 's-old', cutAfterSeq: 40 }) // idempotent
+      await store.recordRejectedCut({ sessionId: 's-old', cutAfterSeq: 50 })
+
+      const rejBefore = await store.listRejectedCuts('s-old')
+      assert.deepEqual(rejBefore, [40, 50])
+
+      // Migrate session ID across workspaces
+      await store.migrateSessionsData({ sessionMap: { 's-old': 's-new' } })
+      const migrated = await store.getSessionPhases({ sessionId: 's-new' })
+      assert.equal(migrated.phases.length, 1)
+      assert.equal(migrated.phases[0].phaseId, 'ph-m1')
+      assert.deepEqual(migrated.rejections, [40, 50])
+
+      // Purge permanently clears both session_phases and session_phase_rejections
+      await store.purgeSessionsData(['s-new'])
+      const afterPurge = await store.getSessionPhases({ sessionId: 's-new' })
+      assert.equal(afterPurge.phases.length, 0)
+      assert.deepEqual(afterPurge.rejections, [])
+    } finally {
+      await store.close()
+    }
+  })
+
+  await run('rationale persistence, fork inheritance, migration, and legacy DB ALTER TABLE migration', async () => {
+    const dir = path.join(root, 'rationale')
+    const store1 = createAiTurnSummaryStore({ getSummaryDir: async () => dir })
+    const sampleRationale = {
+      source: 'agent',
+      cutSummary: '第 #5 轮提交 commit 后，第 #6 轮切入新需求修复 UI 碰撞',
+      confidence: 'high',
+      clues: [
+        { turn: 5, kind: 'git_commit', detail: '提交 030c4d2 完成阶段交付' },
+        { turn: 6, kind: 'topic_shift', detail: '用户提出修复按钮样式问题，与前序无关' },
+      ],
+      inspectedTurns: [4, 5],
+    }
+    try {
+      await store1.replacePhasesInRange({
+        sessionId: 'rat-parent',
+        fromSeq: 10,
+        toSeq: 50,
+        phases: [
+          {
+            phaseId: 'ph-r1',
+            startTurn: 1,
+            endTurn: 5,
+            startSeq: 10,
+            endSeq: 50,
+            title18: '完成核心实现',
+            frozen: true,
+            rationale: sampleRationale,
+          },
+        ],
+      })
+      await store1.recordFork({ childSessionId: 'rat-child', parentSessionId: 'rat-parent', forkAtSeq: 50 })
+    } finally {
+      await store1.close()
+    }
+
+    const store2 = createAiTurnSummaryStore({ getSummaryDir: async () => dir })
+    try {
+      const parentRes = await store2.getSessionPhases({ sessionId: 'rat-parent' })
+      assert.equal(parentRes.phases.length, 1)
+      assert.deepEqual(parentRes.phases[0].rationale, sampleRationale)
+
+      // Fork inherits rationale intact
+      const childRes = await store2.getSessionPhases({ sessionId: 'rat-child' })
+      assert.equal(childRes.phases.length, 1)
+      assert.deepEqual(childRes.phases[0].rationale, sampleRationale)
+
+      // Migration preserves rationale_json
+      await store2.migrateSessionsData({ sessionMap: { 'rat-parent': 'rat-moved' } })
+      const movedRes = await store2.getSessionPhases({ sessionId: 'rat-moved' })
+      assert.equal(movedRes.phases.length, 1)
+      assert.deepEqual(movedRes.phases[0].rationale, sampleRationale)
+    } finally {
+      await store2.close()
+    }
+
+    // Legacy DB without rationale_json column migrates seamlessly via ALTER TABLE
+    const legacyDir = path.join(root, 'legacy-no-rationale')
+    await fsp.mkdir(legacyDir, { recursive: true })
+    const mod = await import('sql.js')
+    const initSqlJs = typeof mod === 'function' ? mod : mod.default
+    const SQL = await initSqlJs()
+    const legacyDb = new SQL.Database()
+    legacyDb.run(`
+      CREATE TABLE session_phases (
+        session_id TEXT NOT NULL, phase_id TEXT NOT NULL, ordinal INTEGER NOT NULL,
+        start_turn INTEGER NOT NULL, end_turn INTEGER NOT NULL, start_seq INTEGER NOT NULL,
+        end_seq INTEGER NOT NULL, start_answer_hash TEXT NOT NULL DEFAULT '',
+        end_answer_hash TEXT NOT NULL DEFAULT '', phase_type TEXT NOT NULL DEFAULT 'implement',
+        title_18 TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'done',
+        one_line_36 TEXT NOT NULL DEFAULT '', recap_200 TEXT NOT NULL DEFAULT '',
+        title_manual INTEGER NOT NULL DEFAULT 0, boundary_locked INTEGER NOT NULL DEFAULT 0,
+        frozen INTEGER NOT NULL DEFAULT 0, file_count INTEGER NOT NULL DEFAULT 0,
+        added_lines INTEGER NOT NULL DEFAULT 0, deleted_lines INTEGER NOT NULL DEFAULT 0,
+        updated_at INTEGER NOT NULL, PRIMARY KEY (session_id, phase_id)
+      );
+      INSERT INTO session_phases VALUES ('leg-1','ph-leg',1,1,3,10,30,'','','implement','旧库章节','done','','',0,0,1,0,0,0,1000);
+    `)
+    await fsp.writeFile(path.join(legacyDir, 'turn-summaries.db'), Buffer.from(legacyDb.export()))
+    legacyDb.close()
+
+    const legacyStore = createAiTurnSummaryStore({ getSummaryDir: async () => legacyDir })
+    try {
+      // Legacy v1 rows migrated via ALTER TABLE get schema_version=1 and are auto-invalidated
+      const res = await legacyStore.getSessionPhases({ sessionId: 'leg-1' })
+      assert.equal(res.phases.length, 0)
+      assert.equal(res.staleLegacyCount, 1)
+      // Writing v2 phases via replacePhasesInRange purges legacy v1 rows and persists rationale + schema_version=2
+      await legacyStore.replacePhasesInRange({
+        sessionId: 'leg-1',
+        fromSeq: 10,
+        toSeq: 30,
+        phases: [
+          {
+            phaseId: 'ph-leg-v2',
+            startTurn: 1,
+            endTurn: 3,
+            startSeq: 10,
+            endSeq: 30,
+            title18: '新版章节',
+            rationale: sampleRationale,
+            frozen: true,
+          },
+        ],
+      })
+      const updated = await legacyStore.getSessionPhases({ sessionId: 'leg-1' })
+      assert.equal(updated.phases.length, 1)
+      assert.equal(updated.staleLegacyCount, 0)
+      assert.equal(updated.phases[0].schemaVersion, 2)
+      assert.deepEqual(updated.phases[0].rationale, sampleRationale)
+    } finally {
+      await legacyStore.close()
+    }
+  })
+
+  await run(
+    'replacePhaseSpans updates non-contiguous chapters without deleting untouched middle chapters',
+    async () => {
+      const dir = path.join(root, 'non-contiguous')
+      const store = createAiTurnSummaryStore({ getSummaryDir: async () => dir })
+      try {
+        await store.replacePhasesInRange({
+          sessionId: 's-nc',
+          fromSeq: 10,
+          toSeq: 160,
+          phases: [
+            { phaseId: 'ph-1', startTurn: 1, endTurn: 2, startSeq: 10, endSeq: 50, title18: '第一章', frozen: true },
+            {
+              phaseId: 'ph-2',
+              startTurn: 3,
+              endTurn: 4,
+              startSeq: 60,
+              endSeq: 100,
+              title18: '中间未改动章',
+              frozen: true,
+            },
+            { phaseId: 'ph-3', startTurn: 5, endTurn: 6, startSeq: 110, endSeq: 160, title18: '第三章', frozen: true },
+          ],
+        })
+
+        const after = await store.replacePhaseSpans({
+          sessionId: 's-nc',
+          spans: [
+            {
+              phaseId: 'ph-1-ed',
+              startTurn: 1,
+              endTurn: 2,
+              startSeq: 10,
+              endSeq: 50,
+              title18: '改后第一章',
+              frozen: true,
+            },
+            {
+              phaseId: 'ph-3-ed',
+              startTurn: 5,
+              endTurn: 6,
+              startSeq: 110,
+              endSeq: 160,
+              title18: '改后第三章',
+              frozen: true,
+            },
+          ],
+        })
+        assert.deepEqual(
+          after.phases.map((p) => p.phaseId),
+          ['ph-1-ed', 'ph-2', 'ph-3-ed'],
+          'untouched middle chapter ph-2 must survive non-contiguous span replacement',
+        )
+        assert.deepEqual(
+          after.phases.map((p) => p.ordinal),
+          [1, 2, 3],
+        )
+        assert.equal(after.phases[1].title18, '中间未改动章')
+      } finally {
+        await store.close()
+      }
+    },
+  )
+} finally {
+  await fsp.rm(root, { recursive: true, force: true }).catch(() => {})
+}
+
+if (failures.length > 0) {
+  console.error(`ai-phase-store.unit.mjs FAILED (${passed} passed, ${failures.length} failed):`)
+  for (const f of failures) console.error(' -', f)
+  process.exit(1)
+}
+console.log(`ai-phase-store.unit.mjs PASS (${passed} cases)`)
