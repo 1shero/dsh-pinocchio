@@ -89,6 +89,14 @@ export function getOpenTailRange(phases, loadedFromTurn, totalTurns) {
   }
 }
 
+function uniquePhaseId(existingPhases, baseId) {
+  const used = new Set((Array.isArray(existingPhases) ? existingPhases : []).map((p) => p && p.phaseId).filter(Boolean))
+  if (!used.has(baseId)) return baseId
+  let n = 2
+  while (used.has(`${baseId}-${n}`)) n += 1
+  return `${baseId}-${n}`
+}
+
 function clonePhaseList(phases) {
   return (Array.isArray(phases) ? phases : []).map((p) => Object.assign({}, p))
 }
@@ -124,7 +132,7 @@ export function splitDraftAfter(draft, afterTurn) {
     affected: true,
   })
   const lower = Object.assign({}, src, {
-    phaseId: `ph-split-${cut}-${src.endTurn}`,
+    phaseId: uniquePhaseId(next, `ph-split-${cut}-${src.endTurn}`),
     startTurn: cut + 1,
     endTurn: src.endTurn,
     startSeq: (cut + 1) * 10,
@@ -154,7 +162,7 @@ export function splitDraftOpenTail(draft, afterTurn, loadedFromTurn, totalTurns)
   if (cut < openTail.startTurn || cut > openTail.endTurn) return null
   const next = clonePhaseList(draft.phases)
   next.push({
-    phaseId: `ph-tail-${openTail.startTurn}-${cut}`,
+    phaseId: uniquePhaseId(next, `ph-tail-${openTail.startTurn}-${cut}`),
     ordinal: next.length + 1,
     startTurn: openTail.startTurn,
     endTurn: cut,

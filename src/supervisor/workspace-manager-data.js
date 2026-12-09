@@ -243,6 +243,12 @@ export function createWorkspaceDatasetSource(deps) {
     notify()
   }
 
+  const sessionsReqSeq = new Map()
+  let refreshSeq = 0
+  let refreshPending = false
+  let cardsSeq = 0
+  let cardsPending = false
+
   /**
    * Lazily load one workspace's session rows (List expand). Cached per
    * workspace + archive scope; repeated expands do not re-request. A fixture
@@ -252,16 +258,19 @@ export function createWorkspaceDatasetSource(deps) {
     const id = workspaceId === undefined || workspaceId === null ? '' : String(workspaceId)
     if (!id) return null
     const force = Boolean(options && options.force === true)
+    const requestedInclude = includeArchived
     const cached = state.sessions[id] || null
     if (!force && cached) {
-      if (cached.status === 'loading') return cached
-      if ((cached.status === 'ready' || cached.status === 'error') && cached.includeArchived === includeArchived)
+      if (cached.status === 'loading' && cached.includeArchived === requestedInclude) return cached
+      if ((cached.status === 'ready' || cached.status === 'error') && cached.includeArchived === requestedInclude)
         return cached
     }
-    record('workspaceSessions', { workspaceId: id, includeArchived })
+    record('workspaceSessions', { workspaceId: id, includeArchived: requestedInclude })
+    const reqSeq = (sessionsReqSeq.get(id) || 0) + 1
+    sessionsReqSeq.set(id, reqSeq)
     if (fixture) {
       const raw = fixture.sessions && typeof fixture.sessions === 'object' ? fixture.sessions[id] : null
-      const entry = sessionsEntry(raw, includeArchived, [])
+      const entry = sessionsEntry(raw, requestedInclude, [])
       setSessionsEntry(id, entry)
       return entry
     }
@@ -270,42 +279,48 @@ export function createWorkspaceDatasetSource(deps) {
         status: 'error',
         sessions: [],
         revision: 0,
-        includeArchived,
+        includeArchived: requestedInclude,
         error: '当前 Host 不支持会话统计',
       }
       setSessionsEntry(id, entry)
       return entry
     }
     const silentRefresh = Boolean(
-      force && cached && cached.status === 'ready' && cached.includeArchived === includeArchived,
+      force && cached && cached.status === 'ready' && cached.includeArchived === requestedInclude,
     )
     if (!silentRefresh) {
       setSessionsEntry(id, {
         status: 'loading',
         sessions: cached ? cached.sessions : [],
         revision: cached ? cached.revision : 0,
-        includeArchived,
+        includeArchived: requestedInclude,
         error: null,
       })
     }
     try {
       const response = await rpc('workspaceSessions', {
         workspaceId: id,
-        includeArchived,
+        includeArchived: requestedInclude,
         budgetMs: WM_METRICS_BUDGET_MS,
       })
-      if (fixture) return state.sessions[id] || null
-      const entry = sessionsEntry(response, includeArchived, [])
+      if (disposed || fixture) return state.sessions[id] || null
+      if (sessionsReqSeq.get(id) !== reqSeq || includeArchived !== requestedInclude) {
+        return state.sessions[id] || null
+      }
+      const entry = sessionsEntry(response, requestedInclude, [])
       setSessionsEntry(id, entry)
       return entry
     } catch (error) {
-      if (fixture) return state.sessions[id] || null
+      if (disposed || fixture) return state.sessions[id] || null
+      if (sessionsReqSeq.get(id) !== reqSeq || includeArchived !== requestedInclude) {
+        return state.sessions[id] || null
+      }
       if (silentRefresh && cached) return cached
       const entry = {
         status: 'error',
         sessions: [],
         revision: 0,
-        includeArchived,
+        includeArchived: requestedInclude,
         error: errorText(error),
       }
       setSessionsEntry(id, entry)
@@ -313,28 +328,40 @@ export function createWorkspaceDatasetSource(deps) {
     }
   }
 
+  let cardsIncludeArchived = includeArchived
+
   /** One `workspaceCards` batch for the rendered ids. */
   async function loadCards() {
-    if (fixture || !rpc || !available || cardsInflight) return
+    if (disposed || fixture || !rpc || !available || !wantsCards) return
+    if (cardsInflight) {
+      cardsPending = true
+      return
+    }
     const ids = scopeIds.slice(0, WM_CARDS_SCOPE_LIMIT)
     if (ids.length === 0) return
     cardsInflight = true
+    const reqSeq = (cardsSeq += 1)
     const requestedInclude = includeArchived
+    const cardsMap = state.cards instanceof Map ? state.cards : null
+    const missingRequestedCard = !cardsMap || ids.some((id) => !cardsMap.has(id))
+    const sinceRevision = missingRequestedCard || requestedInclude !== cardsIncludeArchived ? 0 : state.cardsRevision
     record('workspaceCards', {
       ids,
       includeArchived: requestedInclude,
       limitFiles: WM_CARD_FILE_LIMIT,
-      sinceRevision: state.cardsRevision,
+      sinceRevision,
     })
     try {
       const response = await rpc('workspaceCards', {
         ids,
         includeArchived: requestedInclude,
         limitFiles: WM_CARD_FILE_LIMIT,
-        sinceRevision: state.cardsRevision,
+        sinceRevision,
       })
       const payload = response && typeof response === 'object' ? response : {}
-      if (fixture) return
+      if (disposed || fixture) return
+      if (reqSeq !== cardsSeq || includeArchived !== requestedInclude || !wantsCards) return
+      cardsIncludeArchived = requestedInclude
       publish({
         cards: mergeCardMap(state.cards, payload, MAX_CARDS),
         cardsRevision: finiteInt(payload.revision, state.cardsRevision),
@@ -342,12 +369,17 @@ export function createWorkspaceDatasetSource(deps) {
         cardsError: null,
       })
     } catch (error) {
-      if (fixture) return
+      if (disposed || fixture) return
+      if (reqSeq !== cardsSeq || includeArchived !== requestedInclude) return
       // Keep the previous cards: a failed file scan is "pending", not "empty".
       state = Object.assign({}, state, { cardsError: errorText(error) })
       notify()
     } finally {
       cardsInflight = false
+      if (cardsPending && !disposed && wantsCards && available && !fixture) {
+        cardsPending = false
+        loadCards().catch(() => {})
+      }
     }
   }
 
@@ -382,9 +414,14 @@ export function createWorkspaceDatasetSource(deps) {
       }
       return state
     }
-    if (inflight) return inflight
+    if (inflight) {
+      refreshPending = true
+      return inflight
+    }
+    const reqSeq = (refreshSeq += 1)
     const requestedInclude = includeArchived
     record('workspaceMetrics', { includeArchived: requestedInclude, sinceRevision: state.revision })
+    let shouldLoadCards = false
     inflight = (async () => {
       try {
         const response = await rpc('workspaceMetrics', {
@@ -394,7 +431,8 @@ export function createWorkspaceDatasetSource(deps) {
         })
         const payload = response && typeof response === 'object' ? response : {}
         // A fixture injected while the request was in flight wins.
-        if (fixture) return
+        if (disposed || fixture) return state
+        if (reqSeq !== refreshSeq || includeArchived !== requestedInclude) return state
         const metrics = payload.unchanged === true ? state.metrics : mergeMetricList(state.metrics, payload)
         publish({
           status: 'ready',
@@ -408,20 +446,27 @@ export function createWorkspaceDatasetSource(deps) {
           pending: metricPending(metrics),
           updatedAt: now(),
         })
+        shouldLoadCards = !refreshPending
       } catch (error) {
-        if (fixture) return
+        if (disposed || fixture) return state
+        if (reqSeq !== refreshSeq || includeArchived !== requestedInclude) return state
         // Keep the last known numbers; the banner explains the failure.
         state = Object.assign({}, state, { status: 'error', error: errorText(error) })
         notify()
       }
+      return state
     })().finally(() => {
       inflight = null
     })
     await inflight
     // A fixture injected while the request was in flight wins; do not issue a
     // live cards request on top of it.
-    if (fixture) return state
-    if (!disposed && wantsCards) await loadCards()
+    if (disposed || fixture) return state
+    if (refreshPending && !isPaused()) {
+      refreshPending = false
+      return refresh()
+    }
+    if (shouldLoadCards && wantsCards) await loadCards()
     return state
   }
 
@@ -530,6 +575,8 @@ export function createWorkspaceDatasetSource(deps) {
     let changed = false
     if (typeof options.available === 'boolean' && options.available !== available) {
       available = options.available
+      refreshSeq += 1
+      cardsSeq += 1
       changed = true
     }
     let activeChanged = false
@@ -539,11 +586,14 @@ export function createWorkspaceDatasetSource(deps) {
     }
     if (typeof options.includeArchived === 'boolean' && options.includeArchived !== includeArchived) {
       includeArchived = options.includeArchived
+      refreshSeq += 1
+      cardsSeq += 1
+      if (!fixture) state = Object.assign({}, state, { revision: 0, cardsRevision: 0 })
       changed = true
     }
     if (typeof options.wantsCards === 'boolean' && options.wantsCards !== wantsCards) {
       wantsCards = options.wantsCards
-      if (!wantsCards) cardsInflight = false
+      if (!wantsCards) cardsPending = false
     }
     if (activeChanged) {
       if (isPaused()) {

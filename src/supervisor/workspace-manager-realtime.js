@@ -207,24 +207,75 @@ export function createWorkspaceLiveLines(deps) {
 
   async function drainPoll(entry) {
     if (!rpc || disposed || streams.get(entry.workspaceId) !== entry || entry.transport !== 'poll') return
+    if (entry.pollInFlight) return
+    entry.pollInFlight = true
+    let finished = false
+    let failedOut = false
+    let nextDelay = LIVE_POLL_MS
     try {
       const batch = await rpc('sessionDrain', {
         sessionId: entry.sessionId,
         cursor: entry.cursor,
       })
-      if (streams.get(entry.workspaceId) !== entry || entry.transport !== 'poll') return
-      if (batch && batch.reset) entry.cursor = 0
-      const frames = batch && Array.isArray(batch.frames) ? batch.frames : []
-      if (batch && batch.cursor !== undefined && batch.cursor !== null) entry.cursor = batch.cursor
-      if (frames.length > 0) onFrames(entry, frames)
-    } catch (error) {}
-    schedulePoll(entry, LIVE_POLL_MS)
+      if (disposed || streams.get(entry.workspaceId) !== entry || entry.transport !== 'poll') return
+      entry.errorStreak = 0
+      if (batch && batch.missing === true) {
+        entry.missingStreak = (entry.missingStreak || 0) + 1
+        if (entry.missingStreak <= 2) {
+          await rpc('sessionFollow', { sessionId: entry.sessionId, activate: false })
+          if (disposed || streams.get(entry.workspaceId) !== entry || entry.transport !== 'poll') return
+          entry.pumpStarted = true
+          entry.cursor = 0
+        } else {
+          failedAt.set(entry.workspaceId, { at: now(), sessionId: entry.sessionId })
+          notify(entry.workspaceId, 'fallback', null, entry.sessionId)
+          close(entry.workspaceId, false)
+          scheduleRetry(retryMs)
+          failedOut = true
+        }
+      } else {
+        entry.missingStreak = 0
+        if (batch && batch.reset === true) {
+          entry.cursor = 0
+          entry.live = emptyAttempt()
+          entry.text = ''
+          entry.process = []
+          entry.lastChunkKind = null
+        }
+        const frames = batch && Array.isArray(batch.frames) ? batch.frames : []
+        if (frames.length > 0) onFrames(entry, frames)
+        const nextCursor = batch && batch.cursor !== undefined && batch.cursor !== null ? Number(batch.cursor) : NaN
+        if (Number.isFinite(nextCursor)) {
+          entry.cursor = batch && batch.reset ? nextCursor : Math.max(entry.cursor, nextCursor)
+        }
+        if (batch && batch.finished === true) {
+          finished = true
+          close(entry.workspaceId, false)
+        }
+      }
+    } catch (error) {
+      if (disposed || streams.get(entry.workspaceId) !== entry || entry.transport !== 'poll') return
+      entry.errorStreak = (entry.errorStreak || 0) + 1
+      if (entry.errorStreak >= 6) {
+        failedAt.set(entry.workspaceId, { at: now(), sessionId: entry.sessionId })
+        notify(entry.workspaceId, 'fallback', null, entry.sessionId)
+        close(entry.workspaceId, false)
+        scheduleRetry(retryMs)
+        failedOut = true
+      } else {
+        nextDelay = Math.min(10000, LIVE_POLL_MS * Math.pow(2, Math.min(entry.errorStreak, 6)))
+      }
+    } finally {
+      entry.pollInFlight = false
+    }
+    if (!finished && !failedOut) {
+      schedulePoll(entry, nextDelay)
+    }
   }
 
   function startPolling(entry, error) {
     if (entry.transport === 'poll') return
     entry.transport = 'poll'
-    entry.pollCursor = entry.cursor || 0
     if (entry.handle) {
       try {
         entry.handle.close()
@@ -235,6 +286,13 @@ export function createWorkspaceLiveLines(deps) {
     }
     notify(entry.workspaceId, 'polling', entry.text, entry.sessionId, { process: entry.process })
     drainPoll(entry).catch(() => {})
+  }
+
+  function hasOtherStreamOnSession(sessionId, exceptWorkspaceId) {
+    for (const [wid, other] of streams.entries()) {
+      if (wid !== exceptWorkspaceId && other && other.sessionId === sessionId) return true
+    }
+    return false
   }
 
   function close(workspaceId, clearLine) {
@@ -250,6 +308,10 @@ export function createWorkspaceLiveLines(deps) {
       if (entry.handle && typeof entry.handle.close === 'function') entry.handle.close()
     } catch (error) {
       /* already closed */
+    }
+    if (entry.pumpStarted && rpc && !hasOtherStreamOnSession(entry.sessionId, workspaceId)) {
+      entry.pumpStarted = false
+      Promise.resolve(rpc('sessionStop', { sessionId: entry.sessionId })).catch(() => {})
     }
     // Process rows are live-only; closing the stream does not keep any card
     // state. The next snapshot/turn rebuilds it from Host data.
@@ -452,32 +514,41 @@ export function createWorkspaceLiveLines(deps) {
       simulated,
       timer: 0,
       pollTimer: 0,
+      pollInFlight: false,
+      pumpStarted: false,
+      missingStreak: 0,
+      errorStreak: 0,
       cursor: 0,
       lastEmit: 0,
       handle: null,
     }
     streams.set(entry.workspaceId, entry)
     notify(entry.workspaceId, 'connecting', null, entry.sessionId)
-    // A working transport means the old failure is history: clear it so a stale
-    // timestamp can never block this workspace again.
-    if (entry.simulated) {
-      failedAt.delete(entry.workspaceId)
-      return
-    }
+    // Clear any prior failure cooldown before attempting to open so a
+    // synchronous fallback during openFollow() records a fresh failure instead
+    // of being erased afterward.
+    failedAt.delete(entry.workspaceId)
+    if (entry.simulated) return
     if (!openFollow) {
-      if (rpc) {
-        failedAt.delete(entry.workspaceId)
-        startPolling(entry, new Error('direct transport unavailable'))
-      }
+      if (rpc) startPolling(entry, new Error('direct transport unavailable'))
       return
     }
     try {
-      entry.handle = openFollow({
+      const handle = openFollow({
         sessionId: entry.sessionId,
+        activate: false,
         onFrames: (frames) => onFrames(entry, frames),
         onStatus: (status) => onStatus(entry, status),
       })
-      failedAt.delete(entry.workspaceId)
+      if (!disposed && streams.get(entry.workspaceId) === entry && entry.transport === 'direct') {
+        entry.handle = handle
+      } else {
+        try {
+          if (handle && typeof handle.close === 'function') handle.close()
+        } catch (ignored) {
+          /* already closed */
+        }
+      }
     } catch (error) {
       failedAt.set(entry.workspaceId, { at: now(), sessionId: entry.sessionId })
       notify(entry.workspaceId, 'fallback', null, entry.sessionId)

@@ -130,6 +130,7 @@ export function buildSubagentTree(sessions, filterRootSessionId = null) {
 
   const childrenByParent = new Map()
   for (const session of list) {
+    if (!isSubagentSession(session)) continue
     const id = String(session.id)
     const parentId = session.parentSessionId ? String(session.parentSessionId) : ''
     if (!parentId || parentId === id || !byId.has(parentId)) continue

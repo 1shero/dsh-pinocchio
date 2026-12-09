@@ -57,6 +57,7 @@ import {
 } from './workspace-manager-columns.js'
 import {
   WORKSPACE_FILTERS,
+  activeSessionId,
   cardModel,
   clipMarqueeBox,
   contentPoint,
@@ -176,6 +177,8 @@ export function createWorkspaceSupervisorView(deps) {
   const onOpenUsageLedger = typeof deps.onOpenUsageLedger === 'function' ? deps.onOpenUsageLedger : null
   const contextMenu = deps.contextMenu || null
   const useLayoutEffect = typeof React.useLayoutEffect === 'function' ? React.useLayoutEffect : React.useEffect
+  let escapeHook = null
+  let blockingModalHook = null
 
   function SupervisorView(props) {
     const snapshot = props.snapshot && typeof props.snapshot === 'object' ? props.snapshot : {}
@@ -196,13 +199,15 @@ export function createWorkspaceSupervisorView(deps) {
     const orphanScanTokenRef = React.useRef(0)
     const orphanPatrolOpen = Boolean(orphanPatrol && orphanPatrol.open)
     const orphanPatrolSubmitting = Boolean(orphanPatrol && orphanPatrol.submitting)
+    const orphanPatrolStateRef = React.useRef({ open: false, submitting: false })
+    orphanPatrolStateRef.current = { open: orphanPatrolOpen, submitting: orphanPatrolSubmitting }
     React.useEffect(() => {
       if (!orphanPatrolOpen || typeof window === 'undefined') return undefined
       const onKeyDown = (event) => {
         if (!event || event.key !== 'Escape') return
-        if (orphanPatrolSubmitting) return
         event.preventDefault()
         event.stopPropagation()
+        if (orphanPatrolSubmitting) return
         orphanScanTokenRef.current += 1
         setOrphanPatrol(null)
       }
@@ -574,10 +579,25 @@ export function createWorkspaceSupervisorView(deps) {
               detail: String(row.detail || ''),
               state: String(row.state || 'running'),
             }))
+          const nextState = String((update && update.state) || 'idle')
+          const nextSessionId = update && update.sessionId ? String(update.sessionId) : null
           const processSignature = process
             .map((row) => row.kind + '\u0000' + row.label + '\u0000' + row.detail + '\u0000' + row.state)
             .join('\u0001')
-          if (process.length > 0) processCacheRef.current.set(workspaceId, process)
+          if (nextState === 'done' || nextState === 'idle' || nextState === 'fallback') {
+            processCacheRef.current.delete(workspaceId)
+          } else if (process.length > 0) {
+            processCacheRef.current.set(workspaceId, { sessionId: nextSessionId, process })
+          } else {
+            const prevCached = processCacheRef.current.get(workspaceId)
+            if (
+              prevCached &&
+              ((prevCached.sessionId && nextSessionId && prevCached.sessionId !== nextSessionId) ||
+                nextState === 'waiting')
+            ) {
+              processCacheRef.current.delete(workspaceId)
+            }
+          }
           // `cardLiveContent` arbitrates a settled local turn against the Host
           // row by emission time, so the stored entry keeps the clock. A live
           // source without one reads as 0 and the model keeps local content.
@@ -657,7 +677,11 @@ export function createWorkspaceSupervisorView(deps) {
         setFilterMenuOpen(false)
       }
       const onKey = (event) => {
-        if (event && event.key === 'Escape') setFilterMenuOpen(false)
+        if (event && event.key === 'Escape') {
+          event.preventDefault()
+          event.stopPropagation()
+          setFilterMenuOpen(false)
+        }
       }
       document.addEventListener('pointerdown', close, true)
       document.addEventListener('keydown', onKey, true)
@@ -681,7 +705,11 @@ export function createWorkspaceSupervisorView(deps) {
         setSortMenuOpen(false)
       }
       const onKey = (event) => {
-        if (event && event.key === 'Escape') setSortMenuOpen(false)
+        if (event && event.key === 'Escape') {
+          event.preventDefault()
+          event.stopPropagation()
+          setSortMenuOpen(false)
+        }
       }
       document.addEventListener('pointerdown', close, true)
       document.addEventListener('keydown', onKey, true)
@@ -707,7 +735,11 @@ export function createWorkspaceSupervisorView(deps) {
         setSummaryMenuOpen(null)
       }
       const onKey = (event) => {
-        if (event && event.key === 'Escape') setSummaryMenuOpen(null)
+        if (event && event.key === 'Escape') {
+          event.preventDefault()
+          event.stopPropagation()
+          setSummaryMenuOpen(null)
+        }
       }
       document.addEventListener('pointerdown', close, true)
       document.addEventListener('keydown', onKey, true)
@@ -1527,6 +1559,58 @@ export function createWorkspaceSupervisorView(deps) {
     const [columnDrag, setColumnDrag] = React.useState(null)
     const resizingRef = React.useRef(false)
     const [columnMenu, setColumnMenu] = React.useState(null)
+    const overlayStateRef = React.useRef({})
+    overlayStateRef.current = {
+      summaryMenuOpen,
+      filterMenuOpen,
+      sortMenuOpen,
+      columnMenu,
+      summarySettingsOpen,
+      sizeBarOpen,
+    }
+    React.useEffect(() => {
+      blockingModalHook = () => Boolean(orphanPatrolStateRef.current && orphanPatrolStateRef.current.open)
+      escapeHook = () => {
+        const patrol = orphanPatrolStateRef.current
+        if (patrol && patrol.open) {
+          if (!patrol.submitting) {
+            orphanScanTokenRef.current += 1
+            setOrphanPatrol(null)
+          }
+          return true
+        }
+        const ov = overlayStateRef.current || {}
+        if (ov.summaryMenuOpen) {
+          setSummaryMenuOpen(null)
+          return true
+        }
+        if (ov.filterMenuOpen) {
+          setFilterMenuOpen(false)
+          return true
+        }
+        if (ov.sortMenuOpen) {
+          setSortMenuOpen(false)
+          return true
+        }
+        if (ov.columnMenu) {
+          setColumnMenu(null)
+          return true
+        }
+        if (ov.summarySettingsOpen) {
+          setSummarySettingsOpen(false)
+          return true
+        }
+        if (ov.sizeBarOpen) {
+          setSizeBarOpen(false)
+          return true
+        }
+        return false
+      }
+      return () => {
+        escapeHook = null
+        blockingModalHook = null
+      }
+    }, [])
 
     function startColumnDrag(event, key) {
       if (resizingRef.current) {
@@ -1606,7 +1690,7 @@ export function createWorkspaceSupervisorView(deps) {
     }
 
     React.useEffect(() => {
-      if (!columnMenu) return undefined
+      if (!columnMenu || typeof document === 'undefined') return undefined
       const close = (event) => {
         const target = event && event.target
         if (target && typeof target.closest === 'function') {
@@ -1615,8 +1699,19 @@ export function createWorkspaceSupervisorView(deps) {
         }
         setColumnMenu(null)
       }
+      const onKey = (event) => {
+        if (event && event.key === 'Escape') {
+          event.preventDefault()
+          event.stopPropagation()
+          setColumnMenu(null)
+        }
+      }
       document.addEventListener('pointerdown', close, true)
-      return () => document.removeEventListener('pointerdown', close, true)
+      document.addEventListener('keydown', onKey, true)
+      return () => {
+        document.removeEventListener('pointerdown', close, true)
+        document.removeEventListener('keydown', onKey, true)
+      }
     }, [columnMenu])
 
     /* ------------------------------------------------------------- */
@@ -2058,14 +2153,31 @@ export function createWorkspaceSupervisorView(deps) {
     function renderCard(row, index) {
       const kind = statusPoint(row, isUnread(row))
       const live = liveMap[row.id]
+      const busy = isBusy(row)
+      const cachedProcEntry = processCacheRef.current.get(row.id)
+      let cachedProcess
+      if (!busy) {
+        if (cachedProcEntry) processCacheRef.current.delete(row.id)
+      } else if (cachedProcEntry) {
+        if (Array.isArray(cachedProcEntry)) {
+          cachedProcess = cachedProcEntry
+        } else {
+          const activeSid = activeSessionId(row)
+          if (!cachedProcEntry.sessionId || !activeSid || cachedProcEntry.sessionId === String(activeSid)) {
+            cachedProcess = cachedProcEntry.process
+          } else {
+            processCacheRef.current.delete(row.id)
+          }
+        }
+      }
       // Hand the raw live sources to the model: `cardLiveContent` owns the
       // local-vs-Host arbitration, this view only renders its result.
       const model = cardModel(row, {
         localLive: live,
-        cachedProcess: processCacheRef.current.get(row.id),
+        cachedProcess,
         fixtureText:
           fixture && fixture.liveLines && typeof fixture.liveLines === 'object' ? fixture.liveLines[row.id] : undefined,
-        busy: isBusy(row),
+        busy,
       })
       const isSelected = selectedSet.has(row.id)
       const card = row.card && typeof row.card === 'object' ? row.card : null
@@ -3716,5 +3828,9 @@ export function createWorkspaceSupervisorView(deps) {
     )
   }
 
-  return { SupervisorView }
+  return {
+    SupervisorView,
+    consumeEscape: () => (escapeHook ? escapeHook() === true : false),
+    hasBlockingModal: () => (blockingModalHook ? blockingModalHook() === true : false),
+  }
 }

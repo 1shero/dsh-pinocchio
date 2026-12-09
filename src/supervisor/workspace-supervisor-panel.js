@@ -254,6 +254,7 @@ export function createSupervisorPanel(deps = {}) {
       status: 'empty',
       error: null,
       focusedSessionId: null,
+      includeArchived: false,
       briefing: {
         status: 'empty',
         text: null,
@@ -268,10 +269,15 @@ export function createSupervisorPanel(deps = {}) {
     const [hostPendingItems, setHostPendingItems] = React.useState([])
     const [hostPendingError, setHostPendingError] = React.useState(null)
 
+    const mountedRef = React.useRef(true)
     const activeWorkspaceRef = React.useRef(workspaceId)
     activeWorkspaceRef.current = workspaceId
     const activeFocusedRef = React.useRef(focusedSessionId)
     activeFocusedRef.current = focusedSessionId
+    const activeIncludeArchivedRef = React.useRef(includeArchived)
+    activeIncludeArchivedRef.current = includeArchived
+    const activeTabRef = React.useRef(ui.activeTab)
+    activeTabRef.current = ui.activeTab
     const autoRequestedRef = React.useRef(new Map())
     const wrappedCarriersRef = React.useRef(new Map())
     const queuedFollowTimerRef = React.useRef(0)
@@ -281,11 +287,15 @@ export function createSupervisorPanel(deps = {}) {
     }, [ui])
 
     React.useEffect(() => {
-      autoRequestedRef.current.clear()
-    }, [workspaceId, focusedSessionId])
+      if (queuedFollowTimerRef.current) {
+        clearTimeout(queuedFollowTimerRef.current)
+        queuedFollowTimerRef.current = 0
+      }
+    }, [workspaceId, focusedSessionId, includeArchived, ui.activeTab])
 
     React.useEffect(
       () => () => {
+        mountedRef.current = false
         if (queuedFollowTimerRef.current) {
           clearTimeout(queuedFollowTimerRef.current)
           queuedFollowTimerRef.current = 0
@@ -301,6 +311,7 @@ export function createSupervisorPanel(deps = {}) {
           status: 'empty',
           error: null,
           focusedSessionId: null,
+          includeArchived: false,
           briefing: {
             status: 'empty',
             text: null,
@@ -321,6 +332,7 @@ export function createSupervisorPanel(deps = {}) {
             status: 'ready',
             error: fx.error || null,
             focusedSessionId: fx.focusedSessionId || focusedSessionId || null,
+            includeArchived,
             briefing: fx.briefing || {
               status: 'empty',
               text: null,
@@ -334,12 +346,20 @@ export function createSupervisorPanel(deps = {}) {
           }
         }
       }
-      if (briefingState && briefingState.workspaceId === workspaceId) return briefingState
+      if (
+        briefingState &&
+        briefingState.workspaceId === workspaceId &&
+        (briefingState.focusedSessionId || null) === (focusedSessionId || null) &&
+        Boolean(briefingState.includeArchived) === includeArchived
+      ) {
+        return briefingState
+      }
       return {
         workspaceId,
         status: rpc ? 'loading' : 'empty',
         error: null,
         focusedSessionId,
+        includeArchived,
         briefing: {
           status: 'idle',
           text: null,
@@ -351,7 +371,7 @@ export function createSupervisorPanel(deps = {}) {
         },
         subagents: [],
       }
-    }, [workspaceId, focusedSessionId, fixture, briefingState])
+    }, [workspaceId, focusedSessionId, includeArchived, fixture, briefingState])
 
     const effectiveHostPending = React.useMemo(() => {
       if (fixture && Array.isArray(fixture.pendingInbox)) return fixture.pendingInbox
@@ -373,24 +393,35 @@ export function createSupervisorPanel(deps = {}) {
 
     const loadBriefingNow = React.useCallback(async () => {
       if (!workspaceId || fixture || !rpc) return null
+      const reqWs = workspaceId
+      const reqFocus = focusedSessionId || null
+      const reqArch = includeArchived
       onDataRequest({
         action: 'workspaceBriefingState',
-        payload: { workspaceId, sessionId: focusedSessionId, includeArchived },
+        payload: { workspaceId: reqWs, sessionId: reqFocus, includeArchived: reqArch },
         at: now(),
       })
       try {
         const res = await rpc('workspaceBriefingState', {
-          workspaceId,
-          sessionId: focusedSessionId || undefined,
-          includeArchived,
+          workspaceId: reqWs,
+          sessionId: reqFocus || undefined,
+          includeArchived: reqArch,
         })
-        if (activeWorkspaceRef.current !== workspaceId || activeFocusedRef.current !== focusedSessionId) return null
+        if (
+          !mountedRef.current ||
+          activeWorkspaceRef.current !== reqWs ||
+          (activeFocusedRef.current || null) !== reqFocus ||
+          activeIncludeArchivedRef.current !== reqArch
+        ) {
+          return null
+        }
         if (!res || typeof res !== 'object') return null
         const nextState = {
-          workspaceId,
+          workspaceId: reqWs,
           status: 'ready',
           error: null,
-          focusedSessionId: res.focusedSessionId || null,
+          focusedSessionId: res.focusedSessionId !== undefined ? res.focusedSessionId || null : reqFocus,
+          includeArchived: reqArch,
           briefing: res.briefing || {
             status: 'empty',
             text: null,
@@ -405,23 +436,40 @@ export function createSupervisorPanel(deps = {}) {
         setBriefingState(nextState)
         return nextState
       } catch (error) {
-        if (activeWorkspaceRef.current !== workspaceId) return null
-        setBriefingState((prev) => ({
-          workspaceId,
-          status: prev.workspaceId === workspaceId && prev.status === 'ready' ? 'ready' : 'error',
-          error: String((error && error.message) || error || '简报加载失败').slice(0, 200),
-          focusedSessionId: prev.focusedSessionId || focusedSessionId,
-          briefing: prev.briefing || {
-            status: 'idle',
-            text: null,
-            error: null,
-            turnCount: 0,
-            updatedAt: null,
-            cooldownRemainingMs: 0,
-            stale: false,
-          },
-          subagents: Array.isArray(prev.subagents) ? prev.subagents : [],
-        }))
+        if (
+          !mountedRef.current ||
+          activeWorkspaceRef.current !== reqWs ||
+          (activeFocusedRef.current || null) !== reqFocus ||
+          activeIncludeArchivedRef.current !== reqArch
+        ) {
+          return null
+        }
+        setBriefingState((prev) => {
+          const sameScope =
+            prev.workspaceId === reqWs &&
+            (prev.focusedSessionId || null) === reqFocus &&
+            Boolean(prev.includeArchived) === reqArch
+          return {
+            workspaceId: reqWs,
+            status: sameScope && prev.status === 'ready' ? 'ready' : 'error',
+            error: String((error && error.message) || error || '简报加载失败').slice(0, 200),
+            focusedSessionId: reqFocus,
+            includeArchived: reqArch,
+            briefing:
+              sameScope && prev.briefing
+                ? prev.briefing
+                : {
+                    status: 'idle',
+                    text: null,
+                    error: null,
+                    turnCount: 0,
+                    updatedAt: null,
+                    cooldownRemainingMs: 0,
+                    stale: false,
+                  },
+            subagents: sameScope && Array.isArray(prev.subagents) ? prev.subagents : [],
+          }
+        })
         return null
       }
     }, [workspaceId, focusedSessionId, includeArchived, fixture])
@@ -429,23 +477,46 @@ export function createSupervisorPanel(deps = {}) {
     const triggerBriefingRequest = React.useCallback(
       async ({ kind, subagentId = null, mode = 'auto', force = false } = {}) => {
         if (!workspaceId || fixture || !rpc) return null
+        const reqWs = workspaceId
+        const reqFocus = focusedSessionId || null
+        const reqArch = includeArchived
         const payload = {
           kind: kind === 'subagent' ? 'subagent' : 'workspace',
-          workspaceId,
-          sessionId: focusedSessionId || undefined,
+          workspaceId: reqWs,
+          sessionId: reqFocus || undefined,
           ...(subagentId ? { subagentId } : {}),
-          includeArchived,
+          includeArchived: reqArch,
           mode: mode === 'manual' ? 'manual' : 'auto',
           force: force === true,
         }
         onDataRequest({ action: 'workspaceBriefingRequest', payload, at: now() })
         try {
           const res = await rpc('workspaceBriefingRequest', payload)
-          if (res && res.status === 'queued' && typeof document !== 'undefined') {
+          if (
+            !mountedRef.current ||
+            activeWorkspaceRef.current !== reqWs ||
+            (activeFocusedRef.current || null) !== reqFocus ||
+            activeIncludeArchivedRef.current !== reqArch
+          ) {
+            return res
+          }
+          if (
+            res &&
+            res.status === 'queued' &&
+            typeof document !== 'undefined' &&
+            activeTabRef.current === 'briefing'
+          ) {
             if (queuedFollowTimerRef.current) clearTimeout(queuedFollowTimerRef.current)
             queuedFollowTimerRef.current = setTimeout(() => {
               queuedFollowTimerRef.current = 0
-              loadBriefingNow()
+              if (
+                mountedRef.current &&
+                activeWorkspaceRef.current === reqWs &&
+                (activeFocusedRef.current || null) === reqFocus &&
+                activeIncludeArchivedRef.current === reqArch
+              ) {
+                loadBriefingNow()
+              }
             }, QUEUED_FOLLOW_MS)
           }
           if (mode === 'manual') {
@@ -464,11 +535,13 @@ export function createSupervisorPanel(deps = {}) {
       onDataRequest({ action: 'pendingInbox', payload: {}, at: now() })
       try {
         const res = await rpc('pendingInbox', {})
+        if (!mountedRef.current) return null
         if (!res || typeof res !== 'object') return null
         setHostPendingItems(Array.isArray(res.items) ? res.items : [])
         setHostPendingError(res.error || null)
         return res
       } catch (error) {
+        if (!mountedRef.current) return null
         setHostPendingError(String((error && error.message) || error || '待处理加载失败').slice(0, 200))
         return null
       }
@@ -515,7 +588,7 @@ export function createSupervisorPanel(deps = {}) {
       if (ui.activeTab !== 'briefing' || !workspaceId || fixture || !rpc) return
       if (effectiveBriefing.status !== 'ready') return
       const at = now()
-      const wsKey = `ws|${workspaceId}|${focusedSessionId || 'all'}`
+      const wsKey = `ws|${workspaceId}|${focusedSessionId || 'all'}|${includeArchived ? '1' : '0'}`
       if (shouldAutoRequestBriefing(effectiveBriefing.briefing, { now: at, cooldownMs: BRIEFING_AUTO_COOLDOWN_MS })) {
         const lastAt = autoRequestedRef.current.get(wsKey) || 0
         if (at - lastAt >= BRIEFING_AUTO_COOLDOWN_MS) {

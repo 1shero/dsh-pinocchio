@@ -280,6 +280,28 @@ export function createComposer(deps) {
     describeError,
     attachmentInfo: deps.attachmentInfo,
   })
+  const inFlightAttachmentIds = new Set()
+  const sessionCreateInflight = new Map()
+  const submitLocks = new Set()
+
+  function liveUnitOf(unitId, winId) {
+    if (unitId) {
+      if (runtime && typeof runtime.unitOf === 'function') {
+        const found = runtime.unitOf(unitId)
+        if (found && found.unit) return found.unit
+      }
+      const byUnit = windowById(unitId)
+      if (byUnit) return byUnit
+    }
+    return winId ? windowById(winId) : null
+  }
+
+  function unitMatchesSession(unitId, expectedSid) {
+    const live = liveUnitOf(unitId)
+    if (!live || !aiOfWindow(live)) return false
+    const curSid = String(aiOfWindow(live).sessionId || live.sessionId || '')
+    return Boolean(expectedSid) && curSid === String(expectedSid)
+  }
 
   /* ------------------------------------------------------------------- */
   /* `@` path mentions                                                     */
@@ -1312,6 +1334,9 @@ export function createComposer(deps) {
     const key = (context && context.queueKey) || queueKeyOf(winId, context && context.sessionId)
     const wsKey = workspaceKeyOf(winId)
     const finish = () => {
+      if (context && Array.isArray(context.sentAttachmentIds)) {
+        for (const aid of context.sentAttachmentIds) inFlightAttachmentIds.delete(aid)
+      }
       if (context.finished) return
       context.finished = true
       if (typeof context.done === 'function') context.done()
@@ -1330,7 +1355,16 @@ export function createComposer(deps) {
     const requestId = context.requestId
     try {
       if (!sessionId) {
-        // No session known for this workspace yet: create a workspace-backed one.
+        const preLive = liveUnitOf(unit.id, winId)
+        const preBoundSid =
+          preLive && aiOfWindow(preLive) && aiOfWindow(preLive).sessionId ? String(aiOfWindow(preLive).sessionId) : ''
+        if (preBoundSid) {
+          sessionId = preBoundSid
+          if (!directFollowUp && entryId) queues.setSession(key, entryId, sessionId)
+        }
+      }
+      if (!sessionId) {
+        // No session known for this workspace yet: serialize blank creation per unit.
         const current = windowById(winId)
         if (!current) {
           if (!directFollowUp && entryId) queues.complete(key, entryId)
@@ -1343,57 +1377,86 @@ export function createComposer(deps) {
           throw new Error('暂不支持在盘符根目录直接开始会话或创建工作区，请先进入具体文件夹')
         }
         patchWindowAi(unit.id, { active: true, busy: true, error: null, folderPath: targetFolder })
-        const workspaceId = await ensureWorkspaceFor(current)
-        const stateSnap = typeof getState === 'function' ? getState() : null
-        const workspacesList = stateSnap && Array.isArray(stateSnap.workspaces) ? stateSnap.workspaces : []
-        const matchedWs = workspaceId ? workspacesList.find((ws) => ws && ws.id === workspaceId) : null
-        const targetRootWs = workspacesList.find((ws) => ws && samePath(ws.path, targetFolder))
-        // Keep new subfolder sessions bound to the mounted parent workspace unless
-        // `ensureWorkspaceFor` returned an explicit distinct workspace id.
-        const sessionFolder =
-          matchedWs && matchedWs.path
-            ? matchedWs.path
-            : targetRootWs && workspaceId && workspaceId !== targetRootWs.id
-              ? current.path
-              : targetFolder
-        const created = workspaceId
-          ? await rpc('sessionCreate', { workspaceId })
-          : await rpc('sessionCreate', { cwd: sessionFolder })
-        sessionId = String(created.sessionId || '')
-        if (!sessionId) throw new Error('会话创建失败')
-        const liveUnit = windowById(unit.id) || unit
-        const liveAi = (liveUnit && liveUnit.ai) || unit.ai || {}
-        runtime.setUnitSessionView(
-          unit.id,
-          sessionId,
-          Object.assign({}, liveAi, {
-            sessionId,
-            workspaceId: workspaceId || null,
-            folderPath: sessionFolder,
-            following: true,
-            cursor: 0,
-            conv: createConversation(sessionId),
-            busy: true,
-            loading: false,
-            error: null,
-            direct: false,
-            directState: 'poll',
-            directError: '',
-          }),
-        )
-        if (typeof runtime.setWindowActiveSession === 'function') runtime.setWindowActiveSession(winId, sessionId)
-        else runtime.setActiveSession(wsKey || key, sessionId)
-        if (!directFollowUp && entryId) queues.setSession(key, entryId, sessionId)
-        updatePending(unit.id, requestId, { sessionId })
-        await rpc('sessionFollow', { sessionId, activate: true })
-        polling.startDirect(unit.id, sessionId)
-        polling.start()
-        loadSessions().catch(() => {})
-        loadWorkspaces().catch(() => {})
-        if (aiOptions && typeof aiOptions.applyPendingAiOptions === 'function') {
-          await aiOptions.applyPendingAiOptions(unit.id, sessionId)
+        const createKey = String(unit.id || winId)
+        let createdPromise = sessionCreateInflight.get(createKey)
+        let isCreator = false
+        if (!createdPromise) {
+          isCreator = true
+          createdPromise = (async () => {
+            const workspaceId = await ensureWorkspaceFor(current)
+            const stateSnap = typeof getState === 'function' ? getState() : null
+            const workspacesList = stateSnap && Array.isArray(stateSnap.workspaces) ? stateSnap.workspaces : []
+            const matchedWs = workspaceId ? workspacesList.find((ws) => ws && ws.id === workspaceId) : null
+            const targetRootWs = workspacesList.find((ws) => ws && samePath(ws.path, targetFolder))
+            // Keep new subfolder sessions bound to the mounted parent workspace unless
+            // `ensureWorkspaceFor` returned an explicit distinct workspace id.
+            const sessionFolder =
+              matchedWs && matchedWs.path
+                ? matchedWs.path
+                : targetRootWs && workspaceId && workspaceId !== targetRootWs.id
+                  ? current.path
+                  : targetFolder
+            const created = workspaceId
+              ? await rpc('sessionCreate', { workspaceId })
+              : await rpc('sessionCreate', { cwd: sessionFolder })
+            const sid = String((created && created.sessionId) || '')
+            if (!sid) throw new Error('会话创建失败')
+            return { sessionId: sid, workspaceId: workspaceId || null, sessionFolder }
+          })().finally(() => {
+            if (sessionCreateInflight.get(createKey) === createdPromise) {
+              sessionCreateInflight.delete(createKey)
+            }
+          })
+          sessionCreateInflight.set(createKey, createdPromise)
         }
-        debugLog('ai-session-created', { path: sessionFolder, workspaceId: workspaceId || null })
+        const createdInfo = await createdPromise
+        sessionId = createdInfo.sessionId
+        const { workspaceId, sessionFolder } = createdInfo
+        if (!directFollowUp && entryId) queues.setSession(key, entryId, sessionId)
+        const liveUnit = liveUnitOf(unit.id)
+        const liveAi = (liveUnit && aiOfWindow(liveUnit)) || {}
+        const liveSid = String(liveAi.sessionId || (liveUnit && liveUnit.sessionId) || '')
+        const stillUnboundOrSame = Boolean(liveUnit && (!liveSid || liveSid === sessionId))
+        if (isCreator && stillUnboundOrSame) {
+          if (!liveSid) {
+            runtime.setUnitSessionView(
+              unit.id,
+              sessionId,
+              Object.assign({}, liveAi, {
+                sessionId,
+                workspaceId,
+                folderPath: sessionFolder,
+                following: true,
+                cursor: 0,
+                conv: createConversation(sessionId),
+                busy: true,
+                loading: false,
+                error: null,
+                direct: false,
+                directState: 'poll',
+                directError: '',
+              }),
+            )
+            if (typeof runtime.setWindowActiveSession === 'function') runtime.setWindowActiveSession(winId, sessionId)
+            else runtime.setActiveSession(wsKey || key, sessionId)
+          }
+          updatePending(unit.id, requestId, { sessionId })
+          await rpc('sessionFollow', { sessionId, activate: true })
+          if (unitMatchesSession(unit.id, sessionId)) {
+            polling.startDirect(unit.id, sessionId)
+            polling.start()
+          }
+          loadSessions().catch(() => {})
+          loadWorkspaces().catch(() => {})
+          if (
+            aiOptions &&
+            typeof aiOptions.applyPendingAiOptions === 'function' &&
+            unitMatchesSession(unit.id, sessionId)
+          ) {
+            await aiOptions.applyPendingAiOptions(unit.id, sessionId)
+          }
+          debugLog('ai-session-created', { path: sessionFolder, workspaceId })
+        }
       } else {
         const current = windowById(winId)
         if (!current) {
@@ -1403,35 +1466,46 @@ export function createComposer(deps) {
         }
         const mw = runtime && typeof runtime.stateWindow === 'function' ? runtime.stateWindow(winId) : null
         const targetFolder = mw && mw.workspacePath ? String(mw.workspacePath) : current.path
-        const view = unit.ai || {}
+        const liveBefore = liveUnitOf(unit.id) || unit
+        const view = aiOfWindow(liveBefore) || {}
         if (view.following !== true || String(view.sessionId || '') !== sessionId) {
-          const cached = view.conv && view.conv.sessionId === sessionId ? view.conv : createConversation(sessionId)
-          patchWindowAi(unit.id, {
-            sessionId,
-            folderPath: targetFolder,
-            following: true,
-            loading: !(cached.rows && cached.rows.length > 0),
-            cursor: 0,
-            conv: cached,
-            busy: true,
-            error: null,
-          })
-          await rpc('sessionFollow', { sessionId, activate: true })
-          polling.startDirect(unit.id, sessionId)
-          polling.start()
-          const drainTimer = setTimeout(() => {
-            polling.drain(unit.id).catch(() => {})
-          }, 300)
-          if (drainTimer && typeof drainTimer.unref === 'function') drainTimer.unref()
-          debugLog('ai-session-resumed', { sessionId })
+          if (!view.sessionId || String(view.sessionId) === sessionId) {
+            const cached = view.conv && view.conv.sessionId === sessionId ? view.conv : createConversation(sessionId)
+            patchWindowAi(unit.id, {
+              sessionId,
+              folderPath: targetFolder,
+              following: true,
+              loading: !(cached.rows && cached.rows.length > 0),
+              cursor: 0,
+              conv: cached,
+              busy: true,
+              error: null,
+            })
+            await rpc('sessionFollow', { sessionId, activate: true })
+            if (unitMatchesSession(unit.id, sessionId)) {
+              polling.startDirect(unit.id, sessionId)
+              polling.start()
+              const drainTimer = setTimeout(() => {
+                if (unitMatchesSession(unit.id, sessionId)) {
+                  polling.drain(unit.id).catch(() => {})
+                }
+              }, 300)
+              if (drainTimer && typeof drainTimer.unref === 'function') drainTimer.unref()
+              debugLog('ai-session-resumed', { sessionId })
+            }
+          }
         } else {
           patchWindowAi(unit.id, { busy: true, error: null })
         }
       }
-      updatePending(unit.id, requestId, { sessionId })
-      ensurePanel(winId)
-      patchWindowAi(unit.id, { sending: true })
-      const content = await composerAttachments.preparePromptContent(winId, sessionId, context.text)
+      if (unitMatchesSession(unit.id, sessionId)) {
+        updatePending(unit.id, requestId, { sessionId })
+        ensurePanel(winId)
+        patchWindowAi(unit.id, { sending: true })
+      }
+      const content = await composerAttachments.preparePromptContent(winId, sessionId, context.text, {
+        snapshotAttachments: context.snapshotAttachments,
+      })
       await rpc('sessionPrompt', {
         sessionId,
         requestId,
@@ -1439,22 +1513,25 @@ export function createComposer(deps) {
         content,
       })
       if (!directFollowUp && entryId) queues.markAccepted(key, entryId, sessionId)
-      updatePending(unit.id, requestId, { accepted: true })
+      if (unitMatchesSession(unit.id, sessionId)) updatePending(unit.id, requestId, { accepted: true })
       finish()
       composerAttachments.removeSentAttachments(winId, sessionId, context.sentAttachmentIds)
       settleSentDraft(winId, context.sentKey, context.sentDraft, sessionId)
       const shouldScroll = !context.wasBusy || context.mode === 'steer'
-      patchWindowAi(unit.id, {
-        busy: true,
-        sending: false,
-        error: null,
-        pendingUserScroll: shouldScroll,
-      })
+      const stillMatched = unitMatchesSession(unit.id, sessionId)
+      if (stillMatched) {
+        patchWindowAi(unit.id, {
+          busy: true,
+          sending: false,
+          error: null,
+          pendingUserScroll: shouldScroll,
+        })
+      }
       const isSidechatTarget = String(unit.id || '').startsWith('sidechat:')
       if (isSidechatTarget) {
         if (onSidechatPromptSent) onSidechatPromptSent(sessionId)
-      } else {
-        const postSendUnit = windowById(unit.id)
+      } else if (stillMatched) {
+        const postSendUnit = liveUnitOf(unit.id)
         if (
           typeof polling.startDirect === 'function' &&
           postSendUnit &&
@@ -1469,12 +1546,20 @@ export function createComposer(deps) {
       if (typeof polling.refreshQueue === 'function') {
         polling.refreshQueue(unit.id || winId, sessionId).catch(() => {})
       }
-      const scrollTimer = setTimeout(() => {
-        const now = windowById(unit.id)
-        if (now && aiOfWindow(now) && aiOfWindow(now).pendingUserScroll)
-          patchWindowAi(unit.id, { pendingUserScroll: false })
-      }, 4000)
-      if (scrollTimer && typeof scrollTimer.unref === 'function') scrollTimer.unref()
+      if (stillMatched) {
+        const scrollTimer = setTimeout(() => {
+          const now = liveUnitOf(unit.id)
+          if (
+            now &&
+            aiOfWindow(now) &&
+            String(aiOfWindow(now).sessionId || '') === sessionId &&
+            aiOfWindow(now).pendingUserScroll
+          ) {
+            patchWindowAi(unit.id, { pendingUserScroll: false })
+          }
+        }, 4000)
+        if (scrollTimer && typeof scrollTimer.unref === 'function') scrollTimer.unref()
+      }
     } catch (error) {
       removePending(unit.id, requestId)
       const message = describeAttachmentError(describeError(error))
@@ -1509,6 +1594,14 @@ export function createComposer(deps) {
         if (!String(winNow.input || '').trim() && context.typed) {
           patchWindow(winId, { input: context.typed })
         }
+        const rollbackAttachments = Array.isArray(error && error.attachments)
+          ? error.attachments
+          : Array.isArray(context.snapshotAttachments)
+            ? context.snapshotAttachments
+            : []
+        if (rollbackAttachments.length > 0 && typeof composerAttachments.restoreAttachments === 'function') {
+          composerAttachments.restoreAttachments(winId, sessionId, rollbackAttachments)
+        }
         const currentList = composerAttachments.attachmentListOf(windowById(winId) || {})
         const failedId = error && error.attachmentId ? String(error.attachmentId) : ''
         let nextList = currentList
@@ -1534,177 +1627,193 @@ export function createComposer(deps) {
    * the workspace queue reaches it.
    */
   async function submitWindowInput(id, submitOptions) {
-    const win = windowById(id)
-    if (!win || win.kind === 'trash') return
-    if (isSessionArchived(targetSessionOf(id))) {
-      setTip('已归档会话无法发消息')
-      return
-    }
-    const aiView = aiOfWindow(win)
-    const references = Array.isArray(aiView.references) ? aiView.references.slice() : []
-    const autoFolderRef = String(aiView.autoFolderRef || '')
-    const manualReferences = autoFolderRef
-      ? references.filter((item) => item && !samePath(item.path, autoFolderRef))
-      : references
-    const sentAttachmentMeta = composerAttachments
-      .attachmentListOf(win)
-      .map((entry) => ({
+    if (submitLocks.has(id)) return null
+    submitLocks.add(id)
+    let done = null
+    try {
+      const win = windowById(id)
+      if (!win || win.kind === 'trash') return null
+      if (isSessionArchived(targetSessionOf(id))) {
+        setTip('已归档会话无法发消息')
+        return null
+      }
+      const aiView = aiOfWindow(win)
+      const references = Array.isArray(aiView.references) ? aiView.references.slice() : []
+      const autoFolderRef = String(aiView.autoFolderRef || '')
+      const manualReferences = autoFolderRef
+        ? references.filter((item) => item && !samePath(item.path, autoFolderRef))
+        : references
+      const snapshotAttachments = composerAttachments
+        .attachmentListOf(win)
+        .filter((entry) => entry && entry.id && !inFlightAttachmentIds.has(entry.id))
+        .map((entry) => Object.assign({}, entry))
+      const sentAttachmentMeta = snapshotAttachments.map((entry) => ({
         id: String((entry && entry.id) || ''),
         name: String((entry && entry.name) || ''),
       }))
-      .filter((entry) => entry.id)
-    const sentAttachmentIds = sentAttachmentMeta.map((entry) => entry.id)
-    const typed = String(win.input || '').trim()
-    if (!typed && sentAttachmentMeta.length === 0 && manualReferences.length === 0) return
-    const text = [references.map(referenceMention).join(' '), typed].filter(Boolean).join('\n').trim()
-    if (!text && sentAttachmentMeta.length === 0) return
-    if (sentAttachmentMeta.length > 0 && !composerAttachments.attachmentCapability()) {
-      setTip('宿主没有可用的图片上传通道，图片不能发送')
-      return
-    }
-    const command = sentAttachmentMeta.length === 0 ? await slashCommandForSubmit(id, typed) : null
-    if (command) {
-      const current = windowById(id)
-      if (!current) return
-      const snapshot = String(current.input || '')
-      if (snapshot.trim() !== typed) return
-      const start = Math.max(0, snapshot.indexOf(typed))
-      const span = { start, end: Math.min(snapshot.length, start + typed.length) }
-      if (command.hint && command.bare) {
-        const claimed = consumeSlashSpan(snapshot, span)
-        const inserted = insertSlash(claimed.text, { start: claimed.caret, end: claimed.caret }, command.name)
-        patchWindow(id, { input: inserted.text })
-        patchWindowAi(id, { slashCaret: inserted.caret })
-        saveDraft(id, { text: inserted.text })
-        return
+      const sentAttachmentIds = sentAttachmentMeta.map((entry) => entry.id)
+      const typed = String(win.input || '').trim()
+      if (!typed && sentAttachmentMeta.length === 0 && manualReferences.length === 0) return null
+      const text = [references.map(referenceMention).join(' '), typed].filter(Boolean).join('\n').trim()
+      if (!text && sentAttachmentMeta.length === 0) return null
+      if (sentAttachmentMeta.length > 0 && !composerAttachments.attachmentCapability()) {
+        setTip('宿主没有可用的图片上传通道，图片不能发送')
+        return null
       }
-      if (command.hint || command.bare) {
-        await executeSlash(id, command.line, span, snapshot)
-        return
+      const command =
+        sentAttachmentMeta.length === 0 && typed && typed.charAt(0) === '/'
+          ? await slashCommandForSubmit(id, typed)
+          : null
+      if (command) {
+        const current = windowById(id)
+        if (!current) return null
+        const snapshot = String(current.input || '')
+        if (snapshot.trim() !== typed) return null
+        const start = Math.max(0, snapshot.indexOf(typed))
+        const span = { start, end: Math.min(snapshot.length, start + typed.length) }
+        if (command.hint && command.bare) {
+          const claimed = consumeSlashSpan(snapshot, span)
+          const inserted = insertSlash(claimed.text, { start: claimed.caret, end: claimed.caret }, command.name)
+          patchWindow(id, { input: inserted.text })
+          patchWindowAi(id, { slashCaret: inserted.caret })
+          saveDraft(id, { text: inserted.text })
+          return null
+        }
+        if (command.hint || command.bare) {
+          await executeSlash(id, command.line, span, snapshot)
+          return null
+        }
       }
-    }
-    const currentWindow = windowById(id)
-    if (!currentWindow) return
-    if (String(currentWindow.input || '').trim() !== typed) return
-    const targetSession = String(targetSessionOf(id) || '')
-    if (!targetSession) {
-      const mw = runtime && typeof runtime.stateWindow === 'function' ? runtime.stateWindow(id) : null
-      const targetFolder = mw && mw.workspacePath ? String(mw.workspacePath) : currentWindow.path
-      if (isRootPath(targetFolder)) {
-        setTip('暂不支持在盘符根目录直接开始会话或创建工作区，请先进入具体文件夹')
-        return
+      const currentWindow = windowById(id)
+      if (!currentWindow) return null
+      if (String(currentWindow.input || '').trim() !== typed) return null
+      const targetSession = String(targetSessionOf(id) || '')
+      if (!targetSession) {
+        const mw = runtime && typeof runtime.stateWindow === 'function' ? runtime.stateWindow(id) : null
+        const targetFolder = mw && mw.workspacePath ? String(mw.workspacePath) : currentWindow.path
+        if (isRootPath(targetFolder)) {
+          setTip('暂不支持在盘符根目录直接开始会话或创建工作区，请先进入具体文件夹')
+          return null
+        }
       }
-    }
-    ensurePanel(id)
-    const unit = targetUnit(id, targetSession)
-    const unitId = unit ? unit.id : ''
-    const qKey = queueKeyOf(id, targetSession)
-    const currentInFlight = typeof queues.inFlight === 'function' ? queues.inFlight(qKey) : null
-    const wasBusy = Boolean(
-      (aiOfWindow(currentWindow) && aiOfWindow(currentWindow).busy) ||
-      (unit && aiOfWindow(unit) && aiOfWindow(unit).busy),
-    )
-    const otherSessionInFlight = Boolean(
-      currentInFlight && currentInFlight.sessionId && currentInFlight.sessionId !== targetSession,
-    )
-    // Native DSH queue/steer semantics: when this SAME session already has an
-    // active turn, forward follow-up prompts straight to the Host's
-    // `session/prompt` (`agent.followup` / `agent.steer`) instead of stalling
-    // them in the cross-session client FIFO. That gives each queued item a real
-    // Host MessageId immediately (so Edit/Remove/Steer work live) and prevents
-    // `sessionCancel` + `turn/end` from auto-sending queued messages after Stop.
-    const sameSessionFollowUp = Boolean(
-      targetSession &&
-      !otherSessionInFlight &&
-      (wasBusy || (currentInFlight && currentInFlight.sessionId === targetSession)),
-    )
-    const explicitMode =
-      submitOptions &&
-      typeof submitOptions === 'object' &&
-      (submitOptions.mode === 'steer' || submitOptions.mode === 'queue')
-        ? submitOptions.mode
-        : sendModeOf(currentWindow)
-    const mode = resolvePromptMode({ busy: wasBusy, preferred: explicitMode })
-    const requestId = newRequestId()
-    const sentKey = draftKeyFor(id, currentWindow)
-    const sentDraft = draftSnapshot(currentWindow, { text: typed, references: manualReferences })
-    // Clear the persisted draft immediately on submit instead of storing the
-    // in-flight prompt in localStorage, so async attach/dir-watch can never
-    // resurrect sent text or file reference chips. Failure rollback uses the
-    // in-memory context snapshot below.
-    if (sentKey) drafts.clear(sentKey)
-    const liveAutoRef = String(aiOfWindow(currentWindow).autoFolderRef || '')
-    const keptAutoItems = liveAutoRef ? references.filter((item) => item && samePath(item.path, liveAutoRef)) : []
-    patchWindow(id, { input: '' })
-    patchWindowAi(id, {
-      references: keptAutoItems,
-      autoFolderRef: keptAutoItems.length > 0 ? liveAutoRef : '',
-      mentions: null,
-      slash: null,
-      slashCaret: -1,
-    })
-    if (unitId) {
-      const pending = pendingOf(unitId).concat([
-        createPendingEntry({
-          requestId,
-          sessionId: targetSession || null,
-          text: text || composerAttachments.attachmentPendingText(sentAttachmentMeta),
-          mode,
-          busy: wasBusy,
-          now: Date.now(),
-        }),
-      ])
-      setPending(unitId, requestId, pending)
-    }
-    let resolveDone = null
-    const done = new Promise((resolve) => {
-      resolveDone = resolve
-    })
-    const context = {
-      requestId,
-      queueKey: qKey,
-      sessionId: targetSession,
-      text,
-      unitId,
-      sentAttachmentIds,
-      sentKey,
-      sentDraft,
-      sentFolder: String(currentWindow.path || ''),
-      references,
-      manualReferences: manualReferences.slice(),
-      mode,
-      typed,
-      wasBusy,
-      directFollowUp: sameSessionFollowUp,
-      done: () => {
-        if (resolveDone) resolveDone()
-      },
-      finished: false,
-    }
-    ensurePanel(id)
-    if (sameSessionFollowUp) {
-      performSend(id, context, '').catch(() => {})
-    } else {
-      queues.enqueue(qKey, {
-        requestId,
-        sessionId: targetSession,
-        text: text || composerAttachments.attachmentPendingText(sentAttachmentMeta),
-        job: () => performSend(id, context, entryIdRef.value),
+      ensurePanel(id)
+      const unit = targetUnit(id, targetSession)
+      const unitId = unit ? unit.id : ''
+      const qKey = queueKeyOf(id, targetSession)
+      const currentInFlight = typeof queues.inFlight === 'function' ? queues.inFlight(qKey) : null
+      const wasBusy = Boolean(
+        (aiOfWindow(currentWindow) && aiOfWindow(currentWindow).busy) ||
+        (unit && aiOfWindow(unit) && aiOfWindow(unit).busy),
+      )
+      const otherSessionInFlight = Boolean(
+        currentInFlight && currentInFlight.sessionId && currentInFlight.sessionId !== targetSession,
+      )
+      // Native DSH queue/steer semantics: when this SAME session already has an
+      // active turn, forward follow-up prompts straight to the Host's
+      // `session/prompt` (`agent.followup` / `agent.steer`) instead of stalling
+      // them in the cross-session client FIFO. That gives each queued item a real
+      // Host MessageId immediately (so Edit/Remove/Steer work live) and prevents
+      // `sessionCancel` + `turn/end` from auto-sending queued messages after Stop.
+      const sameSessionFollowUp = Boolean(
+        targetSession &&
+        !otherSessionInFlight &&
+        (wasBusy || (currentInFlight && currentInFlight.sessionId === targetSession)),
+      )
+      const explicitMode =
+        submitOptions &&
+        typeof submitOptions === 'object' &&
+        (submitOptions.mode === 'steer' || submitOptions.mode === 'queue')
+          ? submitOptions.mode
+          : sendModeOf(currentWindow)
+      const mode = resolvePromptMode({ busy: wasBusy, preferred: explicitMode })
+      const requestId = newRequestId()
+      const sentKey = draftKeyFor(id, currentWindow)
+      const sentDraft = draftSnapshot(currentWindow, { text: typed, references: manualReferences })
+      // Clear the persisted draft immediately on submit instead of storing the
+      // in-flight prompt in localStorage, so async attach/dir-watch can never
+      // resurrect sent text or file reference chips. Failure rollback uses the
+      // in-memory context snapshot below.
+      if (sentKey) drafts.clear(sentKey)
+      const liveAutoRef = String(aiOfWindow(currentWindow).autoFolderRef || '')
+      const keptAutoItems = liveAutoRef ? references.filter((item) => item && samePath(item.path, liveAutoRef)) : []
+      patchWindow(id, { input: '' })
+      patchWindowAi(id, {
+        references: keptAutoItems,
+        autoFolderRef: keptAutoItems.length > 0 ? liveAutoRef : '',
+        mentions: null,
+        slash: null,
+        slashCaret: -1,
       })
+      for (const aid of sentAttachmentIds) inFlightAttachmentIds.add(aid)
+      if (unitId) {
+        const pending = pendingOf(unitId).concat([
+          createPendingEntry({
+            requestId,
+            sessionId: targetSession || null,
+            text: text || composerAttachments.attachmentPendingText(sentAttachmentMeta),
+            mode,
+            busy: wasBusy,
+            now: Date.now(),
+          }),
+        ])
+        setPending(unitId, requestId, pending)
+      }
+      let resolveDone = null
+      done = new Promise((resolve) => {
+        resolveDone = resolve
+      })
+      const context = {
+        requestId,
+        queueKey: qKey,
+        sessionId: targetSession,
+        text,
+        unitId,
+        sentAttachmentIds,
+        snapshotAttachments,
+        sentKey,
+        sentDraft,
+        sentFolder: String(currentWindow.path || ''),
+        references,
+        manualReferences: manualReferences.slice(),
+        mode,
+        typed,
+        wasBusy,
+        directFollowUp: sameSessionFollowUp,
+        done: () => {
+          if (resolveDone) resolveDone()
+        },
+        finished: false,
+      }
+      ensurePanel(id)
+      if (sameSessionFollowUp) {
+        performSend(id, context, '').catch(() => {})
+      } else {
+        queues.enqueue(qKey, {
+          requestId,
+          sessionId: targetSession,
+          text: text || composerAttachments.attachmentPendingText(sentAttachmentMeta),
+          job: (assignedEntryId) => performSend(id, context, assignedEntryId),
+        })
+      }
+      // Release the submit lock BEFORE awaiting `done` so concurrent multi-prompt queueing stays intact.
+      submitLocks.delete(id)
+      // Resolves when this entry is really sent (or fails); queued entries simply
+      // wait their turn. The UI does not await this; tests do.
+      await done
+      return context
+    } finally {
+      submitLocks.delete(id)
     }
-    // Resolves when this entry is really sent (or fails); queued entries simply
-    // wait their turn. The UI does not await this; tests do.
-    await done
-    return context
   }
 
-  // The queue assigns the entry id after enqueue() returns; the job closure
-  // reads it at execution time.
-  const entryIdRef = { value: '' }
-  function runQueuedSend(key, entry) {
+  async function runQueuedSend(key, entry) {
     if (!entry) return null
-    entryIdRef.value = entry.id
-    return typeof entry.job === 'function' ? entry.job() : null
+    try {
+      return typeof entry.job === 'function' ? await entry.job(entry.id) : null
+    } catch (error) {
+      queues.complete(key, entry.id)
+      throw error
+    }
   }
 
   function runQueueAction(id, kind, itemId, extra) {
@@ -1869,7 +1978,14 @@ export function createComposer(deps) {
     submitWindowInput: (...args) => guardAsync('ai.composer.submit', () => submitWindowInput(...args), null),
     stopWindow: (...args) => guardAsync('ai.composer.stop', () => stopWindow(...args), null),
     // Workspace FIFO runner: the queue calls this with the internal entry.
-    runQueuedSend: (...args) => guardAsync('ai.composer.queue-run', () => runQueuedSend(...args), null),
+    runQueuedSend: (key, entry) =>
+      guardAsync('ai.composer.queue-run', () => runQueuedSend(key, entry), null).then((res) => {
+        if (res === null && entry && entry.id && typeof queues.inFlight === 'function') {
+          const cur = queues.inFlight(key)
+          if (cur && cur.id === entry.id) queues.complete(key, entry.id)
+        }
+        return res
+      }),
     setSendMode: (...args) => guard('ai.composer.mode', () => setSendMode(...args), undefined),
     // Image attachments: the factory owns local state and the Host upload; the
     // upload stays deferred to send so an image picked before the first prompt

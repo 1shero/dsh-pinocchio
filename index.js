@@ -517,24 +517,43 @@ function pumpSummary(pump) {
   }
 }
 
-async function startPump(sessionId, activate) {
+async function startPump(sessionId, activate, owner = 'client') {
   sweepPumps()
+  const ownerKey = String(owner || 'client').trim() || 'client'
   const existing = pumps.get(sessionId)
   // A finished follow cannot deliver more frames (the Host can end the
   // iterator on error while the Session keeps running). Keep the old pump only
   // while it is alive; replace it otherwise so callers can restart the stream.
-  if (existing && existing.finished !== true) return pumpSummary(existing)
-  if (existing) stopPump(sessionId)
+  // Upgrade passive -> active if a client subsequently follows with activate=true.
+  let seededOwners = null
+  if (existing && existing.finished !== true) {
+    if (!(existing.owners instanceof Set)) existing.owners = new Set()
+    existing.owners.add(ownerKey)
+    existing.lastDrainedAt = Date.now()
+    if (activate === true && !existing.activated) {
+      seededOwners = new Set(existing.owners)
+      stopPump(sessionId, { force: true })
+    } else {
+      return pumpSummary(existing)
+    }
+  } else if (existing) {
+    stopPump(sessionId, { force: true })
+  }
 
   const api = requireSession()
   const controller = new AbortController()
+  const nowTs = Date.now()
+  const owners = seededOwners instanceof Set ? seededOwners : new Set([ownerKey])
   const pump = {
     sessionId,
     controller,
     frames: [],
     dropped: 0,
-    startedAt: Date.now(),
-    lastAt: Date.now(),
+    startedAt: nowTs,
+    lastAt: nowTs,
+    lastDrainedAt: nowTs,
+    activated: activate === true,
+    owners,
     finished: false,
     error: null,
   }
@@ -586,9 +605,17 @@ async function startPump(sessionId, activate) {
   return pumpSummary(pump)
 }
 
-function stopPump(sessionId) {
+function stopPump(sessionId, options = {}) {
   const pump = pumps.get(sessionId)
   if (!pump) return { stopped: false }
+  const owner = options && typeof options.owner === 'string' ? options.owner.trim() : ''
+  const force = !options || options.force === true || !owner
+  if (!force && owner && pump.owners instanceof Set) {
+    pump.owners.delete(owner)
+    if (pump.owners.size > 0) {
+      return { stopped: false, retained: true }
+    }
+  }
   try {
     pump.controller.abort()
   } catch {
@@ -601,6 +628,7 @@ function stopPump(sessionId) {
 function drainPump(sessionId, cursor) {
   const pump = pumps.get(sessionId)
   if (!pump) return { missing: true, frames: [], cursor: 0, finished: true }
+  pump.lastDrainedAt = Date.now()
   const absolute = Number(cursor) > 0 ? Number(cursor) : 0
   const end = pump.dropped + pump.frames.length
   const start = absolute - pump.dropped
@@ -626,14 +654,25 @@ function drainPump(sessionId, cursor) {
 }
 
 const MAX_FINISHED_PUMPS = 100
+const PUMP_LIVE_IDLE_MS = 10 * 60 * 1000
+const MAX_LIVE_PUMPS = 64
 
 function sweepPumps() {
   const now = Date.now()
   const finished = []
+  const live = []
   for (const [sessionId, pump] of Array.from(pumps.entries())) {
-    if (!pump.finished) continue
+    if (!pump.finished) {
+      const idleAnchor = pump.lastDrainedAt || pump.startedAt || 0
+      if (now - idleAnchor > PUMP_LIVE_IDLE_MS) {
+        stopPump(sessionId, { force: true })
+      } else {
+        live.push([sessionId, idleAnchor])
+      }
+      continue
+    }
     if (now - pump.lastAt > PUMP_IDLE_MS) {
-      stopPump(sessionId)
+      stopPump(sessionId, { force: true })
     } else {
       finished.push([sessionId, pump.lastAt || 0])
     }
@@ -642,7 +681,14 @@ function sweepPumps() {
     finished.sort((a, b) => a[1] - b[1])
     const excess = finished.length - MAX_FINISHED_PUMPS
     for (let i = 0; i < excess; i += 1) {
-      stopPump(finished[i][0])
+      stopPump(finished[i][0], { force: true })
+    }
+  }
+  if (live.length > MAX_LIVE_PUMPS) {
+    live.sort((a, b) => a[1] - b[1])
+    const excess = live.length - MAX_LIVE_PUMPS
+    for (let i = 0; i < excess; i += 1) {
+      stopPump(live[i][0], { force: true })
     }
   }
 }
@@ -1216,9 +1262,22 @@ async function applyStep(step, forward, options = {}) {
   }
   if (step.kind === 'move') {
     const source = forward ? step.from : step.to
-    const destination = forward ? dirname(step.to) : dirname(step.from)
-    const result = await copyTree(source, destination, { mode: 'move', conflict: 'rename', signal, onProgress })
-    return result.destination
+    const target = forward ? step.to : step.from
+    const writeDirs = Array.from(new Set([dirname(source), dirname(target)].filter(Boolean)))
+    await ensureDirectory(dirname(target))
+    if (writeDirs.length > 0) beginToasterInAppWrite(writeDirs)
+    try {
+      const result = await copyTree(source, target, {
+        mode: 'move',
+        conflict: 'rename',
+        exactTarget: true,
+        signal,
+        onProgress,
+      })
+      return result.destination
+    } finally {
+      if (writeDirs.length > 0) endToasterInAppWrite(writeDirs)
+    }
   }
   if (step.kind === 'copy') {
     if (forward) {
@@ -1526,8 +1585,13 @@ const sessionTrash = createSessionTrash({
       if (!ent) continue
       const entPath = typeof ent.workspacePath === 'string' ? ent.workspacePath.trim() : ''
       if (ent.sessionId && entPath) workspacePathById.set(ent.sessionId, entPath)
-      if (Array.isArray(ent.sidechatIds) && entPath) {
-        for (const scId of ent.sidechatIds) {
+      const sidechatIds = Array.isArray(ent.sidechatSessionIds)
+        ? ent.sidechatSessionIds
+        : Array.isArray(ent.sidechatIds)
+          ? ent.sidechatIds
+          : []
+      if (sidechatIds.length > 0 && entPath) {
+        for (const scId of sidechatIds) {
           if (scId && !workspacePathById.has(scId)) workspacePathById.set(scId, entPath)
         }
       }
@@ -1615,6 +1679,7 @@ const internalWorkspaces = createInternalWorkspaceManager({
   markPurged: (ids) => sessionTrash.markPurged(ids),
   isPurged: (sid) => sessionTrash.isPurged(sid),
   isTrashed: (sid) => sessionTrash.isHidden(sid) && !sessionTrash.isPurged(sid),
+  isProtectedSession: (sid) => aiSidechatStore.isHidden(sid),
   discoverDescendants: async (sid) =>
     sessionTransferService && typeof sessionTransferService.discoverDescendantIds === 'function'
       ? sessionTransferService.discoverDescendantIds(sid)
@@ -1672,11 +1737,28 @@ sessionTransferService = createSessionTransferService({
     )
     const fallbackRemaps = remapsList.filter((r) => r && (!r.cloned || r.oldSessionId === r.newSessionId))
 
+    let effectiveRemaps = []
+    if (clonedRemaps.length > 0) {
+      let migRes = null
+      try {
+        migRes = await aiSidechatStore.replaceMigrated(clonedRemaps)
+      } catch (error) {
+        appendLog({ event: 'sidechat-replace-migrated-error', message: errorText(error) })
+        return
+      }
+      const migratedOldIds = new Set(
+        (migRes && Array.isArray(migRes.migrated) ? migRes.migrated : [])
+          .map((item) => String((item && item.oldSessionId) || '').trim())
+          .filter(Boolean),
+      )
+      effectiveRemaps = clonedRemaps.filter((r) => migratedOldIds.has(String((r && r.oldSessionId) || '').trim()))
+    }
+
     // Build complete old->new session map BEFORE remapping fallback Sidechats so any nested
     // fallback Sidechat whose parent was a cloned Sidechat (or its subagent) re-anchors accurately.
     const fullSessionMap = new Map(rootSessionMap)
     const forkRemaps = []
-    for (const r of clonedRemaps) {
+    for (const r of effectiveRemaps) {
       fullSessionMap.set(r.oldSessionId, r.newSessionId)
       const srcKids = Array.isArray(r.sourceChildSessionIds) ? r.sourceChildSessionIds : []
       const dstKids = Array.isArray(r.childSessionIds) ? r.childSessionIds : []
@@ -1695,10 +1777,7 @@ sessionTransferService = createSessionTransferService({
       })
     }
 
-    if (clonedRemaps.length > 0) {
-      await aiSidechatStore.replaceMigrated(clonedRemaps).catch(() => {})
-    }
-    if (fallbackRemaps.length > 0 || (clonedRemaps.length === 0 && fullSessionMap.size > 0)) {
+    if (fallbackRemaps.length > 0 || (effectiveRemaps.length === 0 && fullSessionMap.size > 0)) {
       await aiSidechatStore
         .remapParents({ sessionMap: fullSessionMap, toWorkspacePath: targetWorkspacePath || '' })
         .catch(() => {})
@@ -1714,7 +1793,7 @@ sessionTransferService = createSessionTransferService({
 
     // Retire old cloned sidechat copies from the source workspace cleanly.
     const retiredIds = []
-    for (const r of clonedRemaps) {
+    for (const r of effectiveRemaps) {
       const res = await internalWorkspaces
         .disposeDisposableSession(r.oldSessionId, {
           reason: 'sidechat-move-retired',
@@ -1806,7 +1885,12 @@ const workspaceRelocateService = createWorkspaceRelocateService({
       }
       for (const restored of Array.isArray(detail.restoredWorkspaces) ? detail.restoredWorkspaces : []) {
         if (!restored || !restored.workspaceId) continue
-        if (!workspaceSnapshot.items.some((item) => item && item.workspaceId === restored.workspaceId)) {
+        const existingIdx = workspaceSnapshot.items.findIndex(
+          (item) => item && item.workspaceId === restored.workspaceId,
+        )
+        if (existingIdx >= 0) {
+          workspaceSnapshot.items = workspaceSnapshot.items.map((item, i) => (i === existingIdx ? restored : item))
+        } else {
           workspaceSnapshot.items = workspaceSnapshot.items.concat([restored])
         }
       }
@@ -1843,20 +1927,49 @@ const workspaceRelocateService = createWorkspaceRelocateService({
       workspaceMetricsService.invalidateAll()
     }
     const srcPath = detail && (detail.oldPath || detail.fromPath) ? detail.oldPath || detail.fromPath : ''
+    if (detail && detail.rollback) {
+      const rolledBackList =
+        Array.isArray(detail.rolledBackRecords) && detail.rolledBackRecords.length > 0
+          ? detail.rolledBackRecords
+          : srcPath && detail.toPath
+            ? [{ fromPath: srcPath, toPath: detail.toPath, restoredSessionMap: detail.restoredSessionMap }]
+            : []
+      for (const rec of rolledBackList) {
+        if (!rec || !rec.fromPath || !rec.toPath) continue
+        if (prismService && typeof prismService.relocatePaths === 'function') {
+          prismService.relocatePaths([{ from: rec.toPath, to: rec.fromPath }]).catch(() => {})
+        }
+        const restoredMap =
+          rec.restoredSessionMap && typeof rec.restoredSessionMap === 'object' ? rec.restoredSessionMap : null
+        aiSidechatStore
+          .remapParents({
+            ...(restoredMap ? { sessionMap: restoredMap } : {}),
+            fromWorkspacePath: rec.toPath,
+            toWorkspacePath: rec.fromPath,
+          })
+          .catch(() => {})
+        if (
+          restoredMap &&
+          Object.keys(restoredMap).length > 0 &&
+          aiTurnSummaryStore &&
+          typeof aiTurnSummaryStore.migrateSessionsData === 'function'
+        ) {
+          aiTurnSummaryStore.migrateSessionsData({ sessionMap: restoredMap }).catch(() => {})
+        }
+      }
+      return
+    }
     if (prismService && typeof prismService.relocatePaths === 'function' && srcPath && detail && detail.toPath) {
-      const move = detail.rollback ? { from: detail.toPath, to: srcPath } : { from: srcPath, to: detail.toPath }
-      prismService.relocatePaths([move]).catch(() => {})
+      prismService.relocatePaths([{ from: srcPath, to: detail.toPath }]).catch(() => {})
     }
     if (srcPath && detail && detail.toPath) {
-      const fromPath = detail.rollback ? detail.toPath : srcPath
-      const toPath = detail.rollback ? srcPath : detail.toPath
       const restoredMap =
         detail.restoredSessionMap && typeof detail.restoredSessionMap === 'object' ? detail.restoredSessionMap : null
       aiSidechatStore
         .remapParents({
           ...(restoredMap ? { sessionMap: restoredMap } : {}),
-          fromWorkspacePath: fromPath,
-          toWorkspacePath: toPath,
+          fromWorkspacePath: srcPath,
+          toWorkspacePath: detail.toPath,
         })
         .catch(() => {})
       if (restoredMap && aiTurnSummaryStore && typeof aiTurnSummaryStore.migrateSessionsData === 'function') {
@@ -2723,11 +2836,11 @@ async function dispatch(action, payload) {
       )
     }
     case 'sessionFollow':
-      return startPump(body.sessionId, body.activate === true)
+      return startPump(body.sessionId, body.activate === true, 'client')
     case 'sessionDrain':
       return drainPump(body.sessionId, body.cursor)
     case 'sessionStop':
-      return stopPump(body.sessionId)
+      return stopPump(body.sessionId, { owner: 'client' })
     case 'sessionRename': {
       const api = requireSession()
       const value = await api.rename({ sessionId: body.sessionId, title: String(body.title || '') })
@@ -4215,17 +4328,12 @@ export function apply(ctx) {
     // pump still receives `assistant-stream` frames; only the background
     // promotion of a prepared observation is gated by `activate`.
     liveFollow: {
-      // `created` lets the metrics service distinguish a pump it owns (safe to
-      // stop) from a pre-existing one owned by a client `sessionFollow` (drain
-      // only, never stop).
       start: async (sessionId) => {
-        const existing = pumps.get(sessionId)
-        const created = !existing || existing.finished === true
-        const summary = await startPump(sessionId, false)
-        return { summary, created }
+        const summary = await startPump(sessionId, false, 'metrics')
+        return { summary, created: true }
       },
       drain: (sessionId, cursor) => drainPump(sessionId, cursor),
-      stop: (sessionId) => stopPump(sessionId),
+      stop: (sessionId) => stopPump(sessionId, { owner: 'metrics' }),
     },
   })
   try {
@@ -4367,6 +4475,7 @@ export function apply(ctx) {
     llm: () => hostGet('llm'),
     sessionController: sessionService,
     readSettings: () => readSettings(DATA_DIR),
+    requireReadonlySandbox: true,
     onUsage: recordAiUsage,
     onLog: (event) => appendLog(event),
   })
@@ -4382,6 +4491,7 @@ export function apply(ctx) {
     permissionPresets: () => hostGet('permissionPresets'),
     sessions: () => hostGet('sessions'),
     readSettings: () => readSettings(DATA_DIR),
+    requireReadonlySandbox: true,
     onUsage: recordAiUsage,
     onLog: (event) => appendLog(event),
   })
@@ -4473,6 +4583,8 @@ export function apply(ctx) {
   const turnSummaryStoreForActivation = aiTurnSummaryStore
   const sidechatServiceForActivation = aiSidechatService
   const orphanPatrolForActivation = orphanSessionPatrol
+  const replySummaryForActivation = replySummaryService
+  const notificationStoreForActivation = notificationStore
   appendLog({ event: 'host-apply', pid: process.pid, node: process.version, platform: process.platform })
   try {
     activate(
@@ -4489,6 +4601,10 @@ export function apply(ctx) {
       turnSummaryStoreForActivation,
       sidechatServiceForActivation,
       orphanPatrolForActivation,
+      phaseServiceForActivation,
+      unsubscribeToasterActive,
+      replySummaryForActivation,
+      notificationStoreForActivation,
     )
   } catch (error) {
     appendLog({ event: 'host-apply-error', message: String((error && error.message) || error) })
@@ -4529,6 +4645,10 @@ function activate(
   turnSummaryStoreForActivation,
   sidechatServiceForActivation,
   orphanPatrolForActivation,
+  phaseServiceForActivation,
+  unsubscribeToasterActive,
+  replySummaryForActivation,
+  notificationStoreForActivation,
 ) {
   // Development hook: writing the authenticated GUI URL to DATA_DIR lets an
   // external browser (Playwright MCP) reach the page without a manual login.
@@ -4564,14 +4684,17 @@ function activate(
   startWorkspacePump()
   reportModelSelectionShape()
   reportProtocolStatus()
+  const pumpSweepTimer = setInterval(() => sweepPumps(), 60_000)
+  if (typeof pumpSweepTimer.unref === 'function') pumpSweepTimer.unref()
 
   ctx.effect(() => () => {
+    clearInterval(pumpSweepTimer)
     fileOps.dispose()
     folderStats.dispose()
     workspaceRelocateService.dispose()
     sessionTransferService.dispose()
     stopShellIconWorker()
-    for (const sessionId of Array.from(pumps.keys())) stopPump(sessionId)
+    for (const sessionId of Array.from(pumps.keys())) stopPump(sessionId, { force: true })
     if (workspacePump) {
       try {
         workspacePump.abort()
@@ -4677,6 +4800,22 @@ function activate(
         /* Best effort. */
       }
       if (aiTurnSummaryStore === turnSummaryStoreForActivation) aiTurnSummaryStore = null
+    }
+    if (replySummaryForActivation) {
+      try {
+        replySummaryForActivation.dispose()
+      } catch {
+        /* Best effort. */
+      }
+      if (replySummaryService === replySummaryForActivation) replySummaryService = null
+    }
+    if (notificationStoreForActivation) {
+      try {
+        notificationStoreForActivation.dispose()
+      } catch {
+        /* Best effort. */
+      }
+      if (notificationStore === notificationStoreForActivation) notificationStore = null
     }
     try {
       dirWatchService.dispose()

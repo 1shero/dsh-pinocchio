@@ -118,6 +118,12 @@ export function createWindowViewState() {
       info.pinned = true
       info.userInput = false
       info.unpinUntil = 0
+      const prefix = 'ai|' + id + '|'
+      for (const [k, saved] of scrollMemory.entries()) {
+        if (k.startsWith(prefix) && saved && typeof saved === 'object' && saved.pinned === false) {
+          scrollMemory.set(k, { top: Number(node.scrollHeight) || 0, pinned: true })
+        }
+      }
     }
     if (!info.pinned) return
     if (info.raf && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(info.raf)

@@ -437,6 +437,7 @@ export function createWorkspaceManager(deps) {
     selectionStateRef.current = { ids: selectedIds, anchor: anchorId }
     React.useEffect(() => {
       escapeHandler = () => {
+        if (typeof supervisor.consumeEscape === 'function' && supervisor.consumeEscape()) return true
         if (!touchedRef.current) return false
         const state = selectionStateRef.current
         if (!state.ids || state.ids.length === 0) return false
@@ -479,17 +480,19 @@ export function createWorkspaceManager(deps) {
       return () => window.removeEventListener('resize', measure)
     }, [measure])
 
+    function clearSplitDrag() {
+      const active = dragRef.current
+      dragRef.current = null
+      if (active && typeof active.cleanup === 'function') {
+        active.cleanup()
+      }
+      return Boolean(active)
+    }
+
     React.useEffect(
       () => () => {
         // Unmount mid-drag (Esc/component disabled): drop the window listeners.
-        const active = dragRef.current
-        dragRef.current = null
-        if (!active) return
-        saveShares(storage, sharesRef.current)
-        if (typeof window === 'undefined') return
-        window.removeEventListener('pointermove', active.onMove, true)
-        window.removeEventListener('pointerup', active.onUp, true)
-        window.removeEventListener('pointercancel', active.onUp, true)
+        if (clearSplitDrag()) saveShares(storage, sharesRef.current)
       },
       [],
     )
@@ -498,6 +501,7 @@ export function createWorkspaceManager(deps) {
       if (!event || event.button !== 0 || typeof window === 'undefined') return
       event.preventDefault()
       event.stopPropagation()
+      clearSplitDrag()
       const startWidths = widths.slice()
       const startX = Number(event.clientX) || 0
       const onMove = (moveEvent) => {
@@ -505,19 +509,23 @@ export function createWorkspaceManager(deps) {
         sharesRef.current = sharesFromWidths(next)
         setWidths(next)
       }
-      const onUp = () => {
-        const active = dragRef.current
-        if (!active) return
-        dragRef.current = null
+      const cleanup = () => {
+        if (dragRef.current === active) dragRef.current = null
         window.removeEventListener('pointermove', onMove, true)
         window.removeEventListener('pointerup', onUp, true)
         window.removeEventListener('pointercancel', onUp, true)
+        window.removeEventListener('blur', onUp, false)
+      }
+      const onUp = () => {
+        cleanup()
         saveShares(storage, sharesRef.current)
       }
-      dragRef.current = { onMove, onUp }
+      const active = { onMove, onUp, cleanup }
+      dragRef.current = active
       window.addEventListener('pointermove', onMove, true)
       window.addEventListener('pointerup', onUp, true)
       window.addEventListener('pointercancel', onUp, true)
+      window.addEventListener('blur', onUp, false)
     }
 
     function resetWidths() {
@@ -661,18 +669,32 @@ export function createWorkspaceManager(deps) {
     /** Human labels for the confirmation dialog; ids are the fallback. */
     function sessionRefsFor(ids) {
       const all = Array.isArray(snapshot.sessions) ? snapshot.sessions : []
+      const wsList = Array.isArray(snapshot.workspaces) ? snapshot.workspaces : []
+      const memberIds = new Set()
+      for (const ws of wsList) {
+        for (const sid of Array.isArray(ws && ws.sessionIds) ? ws.sessionIds : []) {
+          if (sid) memberIds.add(String(sid))
+        }
+      }
       const byId = new Map()
       for (const session of all) {
         const id = session && (session.sessionId || session.id)
         if (id) byId.set(String(id), session)
       }
       return ids.map((sessionId) => {
-        const found = byId.get(String(sessionId))
-        return {
-          sessionId: String(sessionId),
-          title: (found && (found.title || found.sessionTitle)) || String(sessionId),
+        const sid = String(sessionId)
+        const found = byId.get(sid)
+        const ref = {
+          sessionId: sid,
+          title: (found && (found.title || found.sessionTitle)) || sid,
           workspaceId: found && found.workspaceId ? String(found.workspaceId) : null,
         }
+        if (found && found.parentSessionId) ref.parentSessionId = String(found.parentSessionId)
+        if (found && found.origin === 'subagent') ref.origin = 'subagent'
+        if ((found && found.workspaceMember === true) || (ref.parentSessionId && memberIds.has(sid))) {
+          ref.workspaceMember = true
+        }
+        return ref
       })
     }
 
@@ -702,6 +724,7 @@ export function createWorkspaceManager(deps) {
     }
 
     function deleteCurrentSelection() {
+      if (typeof supervisor.hasBlockingModal === 'function' && supervisor.hasBlockingModal()) return false
       const ids = selectionStateRef.current.ids || []
       if (ids.length === 0) return false
       return deleteSelectionKeys(ids)

@@ -316,8 +316,15 @@ export function stripInjectedSupervisorContext(text) {
 }
 
 /** Match a user conversation row against stored turn checkpoints (by seq or text). */
-export function matchTurnForUserRow(row, turns, userIndex = 0) {
-  const list = Array.isArray(turns) ? turns.filter((t) => t && !t.rolledBackAt) : []
+export function matchTurnForUserRow(row, turns, userIndex = 0, sessionId = '') {
+  const cleanSid = typeof sessionId === 'string' ? sessionId.trim() : ''
+  const list = Array.isArray(turns)
+    ? turns.filter((t) => {
+        if (!t || t.rolledBackAt) return false
+        if (cleanSid && t.sessionId && String(t.sessionId).trim() !== cleanSid) return false
+        return true
+      })
+    : []
   if (!row || list.length === 0) return null
   const seq = Number(row.seq)
   if (Number.isFinite(seq) && seq > 0) {

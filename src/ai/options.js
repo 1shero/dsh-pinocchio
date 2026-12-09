@@ -22,6 +22,7 @@ export function createAiOptions(deps) {
   // `request/header` values before the next snapshot arrives.
   const MAX_SESSION_OPTIONS_CACHE = 200
   const sessionOptionsCache = new Map()
+  const optionReqSeq = new Map()
 
   function rememberSessionOptions(sessionId, partial) {
     const sid = String(sessionId || '').trim()
@@ -417,20 +418,82 @@ export function createAiOptions(deps) {
     return rpc('sessionSelectModel', request)
   }
 
+  function captureProjectionField(conv, field) {
+    if (!conv || typeof conv !== 'object') return null
+    const hasProj = Object.hasOwn(conv, 'projections')
+    const prevProj = conv.projections && typeof conv.projections === 'object' ? conv.projections : null
+    const hasValues = Boolean(prevProj && Object.hasOwn(prevProj, 'values'))
+    const prevValues = prevProj && prevProj.values && typeof prevProj.values === 'object' ? prevProj.values : null
+    const hasField = Boolean(prevValues && Object.hasOwn(prevValues, field))
+    return { hasProj, hasValues, hasField, prevField: hasField ? prevValues[field] : undefined }
+  }
+
+  function restoreProjectionField(conv, field, snap) {
+    if (!conv || typeof conv !== 'object' || !snap) return
+    const prevProj = conv.projections && typeof conv.projections === 'object' ? conv.projections : null
+    if (!prevProj) return
+    const nextValues = Object.assign({}, prevProj.values && typeof prevProj.values === 'object' ? prevProj.values : {})
+    if (snap.hasField) nextValues[field] = snap.prevField
+    else delete nextValues[field]
+    const nextProj = Object.assign({}, prevProj)
+    if (Object.keys(nextValues).length > 0 || snap.hasValues) nextProj.values = nextValues
+    else delete nextProj.values
+    if (!snap.hasProj && Object.keys(nextProj).length === 0) delete conv.projections
+    else conv.projections = nextProj
+  }
+
+  function rollbackSessionOptionsCache(sessionId, channel, prevCached) {
+    if (!sessionId) return
+    const cur = sessionOptionsCache.get(sessionId) || null
+    if (!prevCached) {
+      if (!cur) return
+      const next = Object.assign({}, cur)
+      if (channel === 'model') {
+        next.model = ''
+        next.effort = ''
+        next.modelSynced = false
+      } else {
+        next.permission = ''
+        next.permissionSynced = false
+      }
+      if (!next.model && !next.effort && !next.permission && !next.modelSynced && !next.permissionSynced) {
+        sessionOptionsCache.delete(sessionId)
+      } else {
+        sessionOptionsCache.set(sessionId, next)
+      }
+      return
+    }
+    const base = Object.assign({}, cur || prevCached)
+    if (channel === 'model') {
+      base.model = prevCached.model || ''
+      base.effort = prevCached.effort || ''
+      base.modelSynced = Boolean(prevCached.modelSynced)
+    } else {
+      base.permission = prevCached.permission || ''
+      base.permissionSynced = Boolean(prevCached.permissionSynced)
+    }
+    sessionOptionsCache.set(sessionId, base)
+  }
+
   async function applyAiOption(id, key, value) {
     const win = windowById(id)
     const prevAi = win && aiOfWindow(win)
     if (!win || !prevAi) return
-    let nextModel = prevAi.model || ''
-    let nextEffort = prevAi.effort || ''
-    let nextPerm = prevAi.permission || ''
+    const prevModel = prevAi.model || ''
+    const prevEffort = prevAi.effort || ''
+    const prevOptionsSynced = prevAi.optionsSynced
+    const prevPermission = prevAi.permission || ''
+    const prevPermissionSynced = prevAi.permissionSynced
+    let nextModel = prevModel
+    let nextEffort = prevEffort
+    let nextPerm = prevPermission
     if (key === 'model') {
       const found = modelByValue(value)
       nextModel = value
       nextEffort = found ? found.defaultEffort || '' : ''
       patchWindowAi(id, { model: nextModel, effort: nextEffort, optionsSynced: true })
     } else if (key === 'effort') {
-      nextModel = prevAi.model || getState().defaultModelValue || ''
+      nextModel = prevModel || getState().defaultModelValue || ''
       nextEffort = value
       patchWindowAi(id, { ...(nextModel ? { model: nextModel } : {}), effort: nextEffort, optionsSynced: true })
     } else {
@@ -442,6 +505,21 @@ export function createAiOptions(deps) {
     const sessionId = currentAi && currentAi.sessionId ? String(currentAi.sessionId) : ''
     if (!current || !currentAi || !sessionId) return
 
+    const channel = key === 'permission' ? 'permission' : 'model'
+    const projField = channel === 'permission' ? 'permissions' : 'modelSelection'
+    const seqKey = sessionId + '|' + channel
+    const seq = (optionReqSeq.get(seqKey) || 0) + 1
+    optionReqSeq.set(seqKey, seq)
+
+    const prevCachedRaw = sessionOptionsCache.get(sessionId) || null
+    const prevCached = prevCachedRaw ? Object.assign({}, prevCachedRaw) : null
+    const cache = getConvCache()
+    const cachedConv = cache && typeof cache.get === 'function' ? cache.get(sessionId) : null
+    const liveConvRef = currentAi.conv || null
+    const prevLiveProj = captureProjectionField(liveConvRef, projField)
+    const prevCachedProj =
+      cachedConv && cachedConv !== liveConvRef ? captureProjectionField(cachedConv, projField) : null
+
     if (key === 'model' || key === 'effort') {
       rememberSessionOptions(sessionId, {
         ...(nextModel ? { model: nextModel } : {}),
@@ -450,26 +528,21 @@ export function createAiOptions(deps) {
         modelSynced: true,
       })
       const parts = String(nextModel || '').split('::')
-      const cache = getConvCache()
       if (parts[0] && parts[1]) {
         const sel = { provider: parts[0], model: parts[1], ...(nextEffort ? { reasoningEffort: nextEffort } : {}) }
-        updateConvProjectionModel(currentAi.conv, sel)
-        if (cache && typeof cache.get === 'function') {
-          updateConvProjectionModel(cache.get(sessionId), sel)
-        }
+        updateConvProjectionModel(liveConvRef, sel)
+        if (cachedConv && cachedConv !== liveConvRef) updateConvProjectionModel(cachedConv, sel)
       }
     } else if (key === 'permission' && nextPerm) {
       rememberSessionOptions(sessionId, { permission: nextPerm, permissionSynced: true })
-      updateConvProjectionPermission(currentAi.conv, nextPerm)
-      const cache = getConvCache()
-      if (cache && typeof cache.get === 'function') {
-        updateConvProjectionPermission(cache.get(sessionId), nextPerm)
-      }
+      updateConvProjectionPermission(liveConvRef, nextPerm)
+      if (cachedConv && cachedConv !== liveConvRef) updateConvProjectionPermission(cachedConv, nextPerm)
     }
 
     try {
       if (key === 'model' || key === 'effort') {
         const res = await sendModelSelection(sessionId, currentAi)
+        if (optionReqSeq.get(seqKey) !== seq) return
         const selected = res && res.selected && typeof res.selected === 'object' ? res.selected : null
         if (selected && selected.provider && selected.model) {
           const confirmedModel = selected.provider + '::' + selected.model
@@ -486,14 +559,15 @@ export function createAiOptions(deps) {
             patchWindowAi(id, { model: confirmedModel, effort: confirmedEffort, optionsSynced: true })
             updateConvProjectionModel(liveAi.conv, selected)
           }
-          const cache = getConvCache()
-          if (cache && typeof cache.get === 'function') {
-            updateConvProjectionModel(cache.get(sessionId), selected)
+          const liveCache = getConvCache()
+          if (liveCache && typeof liveCache.get === 'function') {
+            updateConvProjectionModel(liveCache.get(sessionId), selected)
           }
         }
         setTip('已切换模型')
       } else if (key === 'permission' && value) {
         const result = await rpc('permissionSet', { sessionId, name: value })
+        if (optionReqSeq.get(seqKey) !== seq) return
         const sandbox = result && result.current
         if (sandbox) {
           rememberSessionOptions(sessionId, { permission: sandbox, permissionSynced: true })
@@ -503,14 +577,29 @@ export function createAiOptions(deps) {
             patchWindowAi(id, { permission: sandbox, permissionSynced: true })
             updateConvProjectionPermission(liveAi.conv, sandbox)
           }
-          const cache = getConvCache()
-          if (cache && typeof cache.get === 'function') {
-            updateConvProjectionPermission(cache.get(sessionId), sandbox)
+          const liveCache = getConvCache()
+          if (liveCache && typeof liveCache.get === 'function') {
+            updateConvProjectionPermission(liveCache.get(sessionId), sandbox)
           }
         }
         setTip('权限已更新' + (sandbox ? '：' + sandbox : ''))
       }
     } catch (error) {
+      if (optionReqSeq.get(seqKey) !== seq) return
+      rollbackSessionOptionsCache(sessionId, channel, prevCached)
+      const live = windowById(id)
+      const liveAi = live && aiOfWindow(live)
+      if (live && liveAi && liveAi.sessionId === sessionId) {
+        if (channel === 'model') {
+          patchWindowAi(id, { model: prevModel, effort: prevEffort, optionsSynced: prevOptionsSynced })
+        } else {
+          patchWindowAi(id, { permission: prevPermission, permissionSynced: prevPermissionSynced })
+        }
+      }
+      if (liveConvRef && prevLiveProj) restoreProjectionField(liveConvRef, projField, prevLiveProj)
+      if (cachedConv && cachedConv !== liveConvRef && prevCachedProj) {
+        restoreProjectionField(cachedConv, projField, prevCachedProj)
+      }
       setTip(describeError(error))
     }
   }

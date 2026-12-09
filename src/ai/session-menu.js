@@ -140,6 +140,32 @@ export function createSessionMenu(deps) {
     }
   }
 
+  function detachArchivedFromWindows(sessionIds) {
+    const archivedSet = new Set(Array.isArray(sessionIds) ? sessionIds.filter(Boolean) : [])
+    if (archivedSet.size === 0) return
+    for (const win of getState().windows) {
+      const units = runtime ? runtime.unitsOfWindow(win.id) : []
+      const matching = units.filter((unit) => unit && archivedSet.has(unit.sessionId))
+      if (matching.length === 0) continue
+      const surviving = units.filter((unit) => unit && !archivedSet.has(unit.sessionId))
+      if (surviving.length > 0 && runtime && typeof runtime.removeAiUnit === 'function') {
+        for (const unit of matching) {
+          runtime.removeAiUnit(unit.id)
+          if (unit.ai && unit.ai.following && unit.sessionId && rpc) {
+            const allUnits = typeof runtime.allAiUnits === 'function' ? runtime.allAiUnits() || [] : []
+            const stillFollowing = allUnits.some(
+              (other) =>
+                other && other.id !== unit.id && other.sessionId === unit.sessionId && other.ai && other.ai.following,
+            )
+            if (!stillFollowing) rpc('sessionStop', { sessionId: unit.sessionId }).catch(() => {})
+          }
+        }
+      } else {
+        resetWindowAi(win.id)
+      }
+    }
+  }
+
   async function archiveSessionItem(item) {
     if (!item) return
     if (sessionMeta.isArchived(item.sessionId)) {
@@ -152,10 +178,7 @@ export function createSessionMenu(deps) {
       await loadSessions()
       notifyMutated()
       setTip('会话已归档')
-      for (const win of getState().windows) {
-        const units = runtime ? runtime.unitsOfWindow(win.id) : []
-        if (units.some((unit) => unit.sessionId === item.sessionId)) resetWindowAi(win.id)
-      }
+      detachArchivedFromWindows([item.sessionId])
     } catch (error) {
       setTip(describeError(error))
     }
@@ -188,17 +211,13 @@ export function createSessionMenu(deps) {
     let okCount = 0
     let failCount = 0
     let latestArchivedIds = null
+    const archivedIds = []
     for (const item of list) {
       try {
         const value = await rpc(archive ? 'sessionArchive' : 'sessionUnarchive', { sessionId: item.sessionId })
         if (value && Array.isArray(value.archivedSessionIds)) latestArchivedIds = value.archivedSessionIds
         okCount += 1
-        if (archive) {
-          for (const win of getState().windows) {
-            const units = runtime ? runtime.unitsOfWindow(win.id) : []
-            if (units.some((unit) => unit.sessionId === item.sessionId)) resetWindowAi(win.id)
-          }
-        }
+        if (archive) archivedIds.push(item.sessionId)
       } catch (error) {
         failCount += 1
       }
@@ -206,6 +225,7 @@ export function createSessionMenu(deps) {
     if (latestArchivedIds) patch({ archivedIds: latestArchivedIds })
     await loadSessions().catch(() => {})
     notifyMutated()
+    if (archive && archivedIds.length > 0) detachArchivedFromWindows(archivedIds)
     const actionLabel = archive ? '已归档' : '已取消归档'
     setTip(actionLabel + ' ' + okCount + ' 个会话' + (failCount > 0 ? ' · 失败 ' + failCount : ''))
   }

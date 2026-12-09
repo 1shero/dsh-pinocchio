@@ -377,9 +377,28 @@ export function createSessionTransferClient(deps) {
       const activeSid =
         runtime && typeof runtime.activeSessionOf === 'function' ? cleanId(runtime.activeSessionOf(win.id)) : ''
       const units = runtime && typeof runtime.unitsOfWindow === 'function' ? runtime.unitsOfWindow(win.id) : []
-      const showingRemoved =
-        (activeSid && removedSet.has(activeSid)) || units.some((u) => u && removedSet.has(cleanId(u.sessionId)))
+      const matchingUnits = units.filter((u) => u && removedSet.has(cleanId(u.sessionId)))
+      const survivingUnits = units.filter((u) => u && !removedSet.has(cleanId(u.sessionId)))
+      const showingRemoved = (activeSid && removedSet.has(activeSid)) || matchingUnits.length > 0
       if (!showingRemoved) continue
+      if (
+        survivingUnits.length > 0 &&
+        matchingUnits.length > 0 &&
+        runtime &&
+        typeof runtime.removeAiUnit === 'function'
+      ) {
+        for (const unit of matchingUnits) {
+          if (unit && unit.id) runtime.removeAiUnit(unit.id)
+        }
+        if (activeSid && removedSet.has(activeSid)) {
+          const afterSid = typeof runtime.activeSessionOf === 'function' ? cleanId(runtime.activeSessionOf(win.id)) : ''
+          if (!afterSid || removedSet.has(afterSid)) {
+            const fallbackSid = cleanId(survivingUnits[0] && survivingUnits[0].sessionId)
+            if (fallbackSid) switchWindowSession(win.id, fallbackSid).catch(() => {})
+          }
+        }
+        continue
+      }
       const remaining = (folderSessions(win.path) || []).filter(
         (s) => s && s.sessionId && !removedSet.has(cleanId(s.sessionId)),
       )

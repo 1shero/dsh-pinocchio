@@ -493,18 +493,20 @@ export function createWorkspacePreview(deps) {
       return () => window.removeEventListener('resize', measureHeight)
     }, [measureHeight])
 
+    function clearSplitDrag() {
+      const active = splitDragRef.current
+      splitDragRef.current = null
+      if (active && typeof active.cleanup === 'function') {
+        active.cleanup()
+      }
+    }
+
     // Cleanup drag and hover timers on unmount.
     React.useEffect(
       () => () => {
         if (hoverOpenTimerRef.current) clearTimeout(hoverOpenTimerRef.current)
         if (hoverCloseTimerRef.current) clearTimeout(hoverCloseTimerRef.current)
-        const active = splitDragRef.current
-        splitDragRef.current = null
-        if (active && typeof window !== 'undefined') {
-          window.removeEventListener('pointermove', active.onMove, true)
-          window.removeEventListener('pointerup', active.onUp, true)
-          window.removeEventListener('pointercancel', active.onUp, true)
-        }
+        clearSplitDrag()
       },
       [],
     )
@@ -513,7 +515,7 @@ export function createWorkspacePreview(deps) {
     const loadPreviewNow = React.useCallback(
       async (options) => {
         if (!workspaceId) {
-          return { hydrationPending: false, filesReady: false }
+          return { ok: false, hydrationPending: false, filesReady: true, fastPoll: false }
         }
         const targetKey = previewCacheKey(workspaceId, includeArchived)
         const cached = targetKey ? previewCacheRef.current.get(targetKey) : null
@@ -558,20 +560,22 @@ export function createWorkspacePreview(deps) {
             previewRevisionRef.current = next.revision || 1
             writePreviewCache(targetKey, Object.assign({ workspaceId, hydrationPending: false }, next))
           }
-          return { hydrationPending: false, filesReady: true }
+          return { ok: true, hydrationPending: false, filesReady: true, fastPoll: false }
         }
         if (!rpc || !previewAvailable) {
-          writePreviewCache(targetKey, {
-            workspaceId,
-            status: 'unavailable',
-            error: null,
-            filesReady: false,
-            files: [],
-            sessions: [],
-            revision: 0,
-            hydrationPending: false,
-          })
-          return { hydrationPending: false, filesReady: false }
+          if (!cached || cached.workspaceId !== workspaceId || cached.status !== 'unavailable') {
+            writePreviewCache(targetKey, {
+              workspaceId,
+              status: 'unavailable',
+              error: null,
+              filesReady: false,
+              files: [],
+              sessions: [],
+              revision: 0,
+              hydrationPending: false,
+            })
+          }
+          return { ok: false, hydrationPending: false, filesReady: true, fastPoll: false }
         }
         const reqSeq = (loadSeqRef.current += 1)
         try {
@@ -586,10 +590,16 @@ export function createWorkspacePreview(deps) {
             ...(priorityList.length > 0 ? { prioritySessionIds: priorityList } : {}),
           })
           // Drop stale responses if the user switched workspaces or a newer fetch already applied.
-          if (activeWorkspaceIdRef.current !== workspaceId) return { hydrationPending: false, filesReady: false }
-          if (reqSeq < latestAppliedSeqRef.current) return { hydrationPending: false, filesReady: false }
+          if (activeWorkspaceIdRef.current !== workspaceId) {
+            return { ok: false, hydrationPending: false, filesReady: true, fastPoll: false }
+          }
+          if (reqSeq < latestAppliedSeqRef.current) {
+            return { ok: false, hydrationPending: false, filesReady: true, fastPoll: false }
+          }
           latestAppliedSeqRef.current = reqSeq
-          if (!response || typeof response !== 'object') return { hydrationPending: false, filesReady: false }
+          if (!response || typeof response !== 'object') {
+            return { ok: false, hydrationPending: false, filesReady: true, fastPoll: false }
+          }
           if (response.unchanged === true) {
             const nextPending = Boolean(response.hydrationPending)
             const nextFilesReady = response.filesReady !== false
@@ -599,7 +609,12 @@ export function createWorkspacePreview(deps) {
                 Object.assign({}, cached, { hydrationPending: nextPending, filesReady: nextFilesReady }),
               )
             }
-            return { hydrationPending: nextPending, filesReady: nextFilesReady }
+            return {
+              ok: true,
+              hydrationPending: nextPending,
+              filesReady: nextFilesReady,
+              fastPoll: nextPending === true || nextFilesReady === false,
+            }
           }
           const revision = Number(response.revision) || 0
           previewRevisionRef.current = revision
@@ -614,15 +629,27 @@ export function createWorkspacePreview(deps) {
             hydrationPending: Boolean(response.hydrationPending),
           }
           writePreviewCache(targetKey, entry)
-          return { hydrationPending: entry.hydrationPending, filesReady: entry.filesReady }
+          return {
+            ok: true,
+            hydrationPending: entry.hydrationPending,
+            filesReady: entry.filesReady,
+            fastPoll: entry.hydrationPending === true || entry.filesReady === false,
+          }
         } catch (error) {
-          if (activeWorkspaceIdRef.current !== workspaceId) return { hydrationPending: false, filesReady: false }
+          if (activeWorkspaceIdRef.current !== workspaceId) {
+            return { ok: false, hydrationPending: false, filesReady: true, fastPoll: false }
+          }
+          const msg = String((error && error.message) || error || '加载失败').slice(0, 200)
           const prev = previewCacheRef.current.get(targetKey)
-          if (!prev || prev.workspaceId !== workspaceId || prev.status !== 'ready') {
+          if (
+            !prev ||
+            prev.workspaceId !== workspaceId ||
+            (prev.status !== 'ready' && (prev.status !== 'error' || prev.error !== msg))
+          ) {
             writePreviewCache(targetKey, {
               workspaceId,
               status: 'error',
-              error: String((error && error.message) || error || '加载失败').slice(0, 200),
+              error: msg,
               filesReady: false,
               files: [],
               sessions: [],
@@ -630,16 +657,19 @@ export function createWorkspacePreview(deps) {
               hydrationPending: false,
             })
           }
-          return { hydrationPending: false, filesReady: false }
+          return { ok: false, error: true, hydrationPending: false, filesReady: true, fastPoll: false }
         }
       },
       [workspaceId, workspacePath, includeArchived, fixture, rpc, previewAvailable, writePreviewCache],
     )
 
     React.useEffect(() => {
-      if (!workspaceId || fixture || typeof document === 'undefined') return undefined
+      if (!workspaceId || fixture || !rpc || !previewAvailable || typeof document === 'undefined') return undefined
       let alive = true
       let timer = 0
+      let inFlight = false
+      let fastPollStreak = 0
+      let errorStreak = 0
       const targetKey = previewCacheKey(workspaceId, includeArchived)
       const cached = targetKey ? previewCacheRef.current.get(targetKey) : null
       const hasCachedReady = Boolean(cached && cached.workspaceId === workspaceId && cached.status === 'ready')
@@ -648,7 +678,16 @@ export function createWorkspacePreview(deps) {
 
       const nextDelay = (res) => {
         if (typeof document !== 'undefined' && document.hidden === true) return PREVIEW_POLL_HIDDEN_MS
-        if (res && (res.hydrationPending === true || res.filesReady === false)) return PREVIEW_HYDRATE_POLL_MS
+        if (res && res.error) {
+          errorStreak += 1
+          return Math.min(15000, PREVIEW_POLL_VISIBLE_MS * Math.pow(2, Math.min(errorStreak, 3)))
+        }
+        errorStreak = 0
+        if (res && res.ok === true && res.fastPoll === true && fastPollStreak < 8) {
+          fastPollStreak += 1
+          return PREVIEW_HYDRATE_POLL_MS
+        }
+        fastPollStreak = 0
         return PREVIEW_POLL_VISIBLE_MS
       }
       const schedule = (delayMs) => {
@@ -657,8 +696,16 @@ export function createWorkspacePreview(deps) {
         timer = setTimeout(
           async () => {
             timer = 0
-            if (!alive) return
-            const res = await loadPreviewNow({ force: false, stage: 'full' })
+            if (!alive || inFlight) return
+            inFlight = true
+            let res = null
+            try {
+              res = await loadPreviewNow({ force: false, stage: 'full' })
+            } catch (ignored) {
+              res = { ok: false, error: true, hydrationPending: false, filesReady: true, fastPoll: false }
+            } finally {
+              inFlight = false
+            }
             if (!alive) return
             schedule(nextDelay(res))
           },
@@ -667,12 +714,16 @@ export function createWorkspacePreview(deps) {
       }
       const initialForce = refreshChanged || !hasCachedReady
       const initialStage = hasCachedReady && !refreshChanged ? 'full' : 'fast'
-      loadPreviewNow({ force: initialForce, stage: initialStage }).then((res) => {
-        if (!alive) return
-        schedule(nextDelay(res))
-      })
+      inFlight = true
+      loadPreviewNow({ force: initialForce, stage: initialStage })
+        .catch(() => ({ ok: false, error: true, hydrationPending: false, filesReady: true, fastPoll: false }))
+        .then((res) => {
+          inFlight = false
+          if (!alive) return
+          schedule(nextDelay(res))
+        })
       const onVisibility = () => {
-        if (alive && typeof document !== 'undefined' && !document.hidden) schedule(0)
+        if (alive && !inFlight && typeof document !== 'undefined' && !document.hidden) schedule(0)
       }
       document.addEventListener('visibilitychange', onVisibility)
       return () => {
@@ -680,7 +731,7 @@ export function createWorkspacePreview(deps) {
         if (timer) clearTimeout(timer)
         document.removeEventListener('visibilitychange', onVisibility)
       }
-    }, [workspaceId, includeArchived, refreshToken, fixture, loadPreviewNow])
+    }, [workspaceId, includeArchived, refreshToken, fixture, rpc, previewAvailable, loadPreviewNow])
 
     const onUnpinSession = typeof props.onUnpinSession === 'function' ? props.onUnpinSession : null
     const activePinnedIds = fixture
@@ -1068,6 +1119,7 @@ export function createWorkspacePreview(deps) {
       if (!event || event.button !== 0 || typeof window === 'undefined') return
       event.preventDefault()
       event.stopPropagation()
+      clearSplitDrag()
       const total = rootRef.current ? rootRef.current.clientHeight : containerHeight
       const heights = previewPaneHeights(total, splitState)
       const startUpper = heights.upper
@@ -1075,20 +1127,24 @@ export function createWorkspacePreview(deps) {
       const onMove = (moveEvent) => {
         const liveTotal = rootRef.current ? rootRef.current.clientHeight : total
         const nextRatio = dragPreviewSplit(startUpper, liveTotal, (Number(moveEvent.clientY) || 0) - startY)
-        setSplitState((prev) => Object.assign({}, prev, { ratio: nextRatio }))
+        setSplitState((prev) => (prev.ratio === nextRatio ? prev : Object.assign({}, prev, { ratio: nextRatio })))
       }
-      const onUp = () => {
-        const active = splitDragRef.current
-        if (!active) return
-        splitDragRef.current = null
+      const cleanup = () => {
+        if (splitDragRef.current === active) splitDragRef.current = null
         window.removeEventListener('pointermove', onMove, true)
         window.removeEventListener('pointerup', onUp, true)
         window.removeEventListener('pointercancel', onUp, true)
+        window.removeEventListener('blur', onUp, false)
       }
-      splitDragRef.current = { onMove, onUp }
+      const onUp = () => {
+        cleanup()
+      }
+      const active = { onMove, onUp, cleanup }
+      splitDragRef.current = active
       window.addEventListener('pointermove', onMove, true)
       window.addEventListener('pointerup', onUp, true)
       window.addEventListener('pointercancel', onUp, true)
+      window.addEventListener('blur', onUp, false)
     }
 
     function resetVerticalSplit() {

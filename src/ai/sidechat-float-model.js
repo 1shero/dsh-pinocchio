@@ -21,6 +21,33 @@ function finiteNum(value, fallback) {
   return Number.isFinite(n) ? n : fallback
 }
 
+export function clampFloatBounds(bounds, vwArg, vhArg) {
+  const b = bounds && typeof bounds === 'object' ? bounds : {}
+  const vw = finiteNum(vwArg, typeof window !== 'undefined' ? window.innerWidth : 1280)
+  const vh = finiteNum(vhArg, typeof window !== 'undefined' ? window.innerHeight : 760)
+  const maxW = Math.max(MIN_FLOAT_WIDTH, vw - 16)
+  const maxH = Math.max(MIN_FLOAT_HEIGHT, vh - 48)
+  const width = Math.max(MIN_FLOAT_WIDTH, Math.min(maxW, finiteNum(b.width, DEFAULT_FLOAT_WIDTH)))
+  const height = Math.max(MIN_FLOAT_HEIGHT, Math.min(maxH, finiteNum(b.height, DEFAULT_FLOAT_HEIGHT)))
+  const maxLeft = Math.max(8, vw - 120)
+  const maxTop = Math.max(36, vh - 60)
+  const left = Math.max(8, Math.min(maxLeft, finiteNum(b.left, 16)))
+  const top = Math.max(36, Math.min(maxTop, finiteNum(b.top, 72)))
+  if (b.left === left && b.top === top && b.width === width && b.height === height) return b
+  return { left, top, width, height }
+}
+
+function hasActiveSidechatWork(f) {
+  if (!f || typeof f !== 'object') return false
+  if (f.busy || f.hasPending || f.promoting) return true
+  const ai = f.ai && typeof f.ai === 'object' ? f.ai : null
+  if (!ai) return false
+  if (ai.busy || ai.sending) return true
+  if (Array.isArray(ai.pending) && ai.pending.length > 0) return true
+  if (ai.nativePending && (Array.isArray(ai.nativePending) ? ai.nativePending.length > 0 : true)) return true
+  return false
+}
+
 export function defaultFloatBounds(slotIndex = 0) {
   const vw = typeof window !== 'undefined' ? window.innerWidth : 1280
   const vh = typeof window !== 'undefined' ? window.innerHeight : 760
@@ -114,7 +141,7 @@ export function openOrFocusFloat(floats, nextFloat, options = {}) {
   let evicted
   if (remaining.length >= maxFloats) {
     const idleCandidates = remaining
-      .filter((f) => f && !f.busy && !f.hasPending)
+      .filter((f) => f && !hasActiveSidechatWork(f))
       .sort((a, b) => {
         const tDiff = finiteNum(a.lastInteractedAt, 0) - finiteNum(b.lastInteractedAt, 0)
         if (tDiff !== 0) return tDiff

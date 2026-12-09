@@ -61,22 +61,65 @@ function framesNeedQueueRefresh(frames) {
   return false
 }
 
-function framesIndicateActiveTurn(frames) {
+function resolveBatchBusy(frames, conv, prevBusy, { sending = false, hasPending = false } = {}) {
+  let sawTurnEnd = false
+  let tailState = null
+  let lastSnapshotFrame = null
   for (const frame of Array.isArray(frames) ? frames : []) {
     if (!frame || typeof frame !== 'object') continue
+    if (frame.type === 'snapshot') {
+      tailState = 'snapshot'
+      lastSnapshotFrame = frame
+      continue
+    }
     if (frame.type === 'assistant-stream') {
       const inner = frame.frame && typeof frame.frame === 'object' ? frame.frame : null
-      if (inner && (inner.type === 'start' || inner.type === 'chunk')) return true
+      if (inner && (inner.type === 'start' || inner.type === 'chunk')) {
+        tailState = 'active'
+      }
       continue
     }
     if (frame.type === 'event' && frame.event && typeof frame.event === 'object') {
       const type = frame.event.type
-      if (type === 'turn/start' || type === 'approval/decided' || type === 'tool/call' || type === 'tool/result') {
-        return true
+      if (type === 'turn/end') {
+        sawTurnEnd = true
+        tailState = 'ended'
+      } else if (
+        type === 'turn/start' ||
+        type === 'approval/decided' ||
+        type === 'tool/call' ||
+        type === 'tool/result'
+      ) {
+        tailState = 'active'
       }
     }
   }
-  return false
+  const activeInBatch = tailState === 'active'
+  const liveNow = Boolean(conv && conv.live)
+  let nextBusy = Boolean(prevBusy)
+  if (tailState === 'ended') {
+    nextBusy = liveNow
+  } else if (activeInBatch || liveNow) {
+    nextBusy = true
+  } else if (tailState === 'snapshot') {
+    if ((conv && conv.openTurn > 0) || liveNow) {
+      nextBusy = true
+    } else if (
+      lastSnapshotFrame &&
+      Array.isArray(lastSnapshotFrame.records) &&
+      lastSnapshotFrame.records.length > 0 &&
+      !sending &&
+      !hasPending
+    ) {
+      nextBusy = false
+    }
+  }
+  return {
+    sawTurnEnd,
+    activeInBatch,
+    endedAtTail: tailState === 'ended',
+    busy: nextBusy,
+  }
 }
 
 export function createPolling(deps) {
@@ -100,6 +143,7 @@ export function createPolling(deps) {
   const onTurnEnd = typeof deps.onTurnEnd === 'function' ? deps.onTurnEnd : () => undefined
 
   let pollTimer = 0
+  let pollInFlight = false
   let sessionsTimer = 0
   let syncStarted = false
   let syncInFlight = false
@@ -109,6 +153,9 @@ export function createPolling(deps) {
   let disposed = false
   const directStreams = new Map()
   const directFailed = new Set()
+  const drainInFlight = new Set()
+  const missingCounts = new Map()
+  const missingNextAt = new Map()
   const queueRefreshing = new Set()
   const queueRefreshPending = new Set()
   const pendingSnapshotTicks = new Map()
@@ -288,6 +335,7 @@ export function createPolling(deps) {
         direct: false,
         directState: 'poll',
         directError: message,
+        cursor: 0,
       })
     }
   }
@@ -311,28 +359,30 @@ export function createPolling(deps) {
         ? createConversation(sessionId)
         : aiOfWindow(current).conv
     const beforeCount = conv.rows.length
-    let finished = false
     for (const frame of frames) {
       applyFramePreservingHistory(conv, frame)
       if (frame.type === 'snapshot') entry.syncSeen = true
-      if (frame.type === 'event' && frame.event && frame.event.type === 'turn/end') finished = true
     }
-    if (finished) onTurnEnd(sessionId)
+    const primaryAi = aiOfWindow(current)
+    const pendingList = Array.isArray(primaryAi.pending) ? primaryAi.pending : []
+    const turnState = resolveBatchBusy(frames, conv, primaryAi.busy, {
+      sending: Boolean(primaryAi.sending),
+      hasPending: pendingList.length > 0,
+    })
+    if (turnState.sawTurnEnd) onTurnEnd(sessionId)
     convCache.set(sessionId, conv)
     const echoIds = collectUserEchoRequestIds(frames)
-    const activeInBatch = !finished && framesIndicateActiveTurn(frames)
     const baseLanded = {
       conv,
-      cursor: conv.cursor,
       direct: true,
       directState: 'mux',
       directError: '',
-      busy: finished ? false : Boolean(conv.live) || activeInBatch || aiOfWindow(current).busy,
+      busy: turnState.busy,
     }
     if (
-      (finished || activeInBatch) &&
-      Array.isArray(aiOfWindow(current).pendingInput) &&
-      aiOfWindow(current).pendingInput.length > 0
+      (turnState.endedAtTail || turnState.activeInBatch) &&
+      Array.isArray(primaryAi.pendingInput) &&
+      primaryAi.pendingInput.length > 0
     ) {
       baseLanded.pendingInput = []
     }
@@ -358,7 +408,7 @@ export function createPolling(deps) {
         syncSessionOptions(targetId, { source: hasSnapshotFrame ? 'snapshot' : 'drain' }).catch(() => {})
       }
     }
-    if (finished) scheduleSessionsRefresh()
+    if (turnState.sawTurnEnd) scheduleSessionsRefresh()
     maybeRefreshQueue(primaryId, frames)
   }
 
@@ -424,6 +474,8 @@ export function createPolling(deps) {
       timer: 0,
       syncSeen: false,
     }
+    missingCounts.delete(sessionId)
+    missingNextAt.delete(sessionId)
     entry.handle = openDirectFollow({
       sessionId,
       onFrames: (frames) => queueDirectFrames(sessionId, frames),
@@ -512,9 +564,13 @@ export function createPolling(deps) {
     const win = windowById(id)
     if (!win || !aiOfWindow(win) || !aiOfWindow(win).sessionId) return
     const sessionId = aiOfWindow(win).sessionId
+    if (drainInFlight.has(sessionId)) return
+    drainInFlight.add(sessionId)
     try {
       const batch = await rpc('sessionDrain', { sessionId, cursor: aiOfWindow(win).cursor })
       if (!batch || batch.missing) return
+      missingCounts.delete(sessionId)
+      missingNextAt.delete(sessionId)
       const frames = Array.isArray(batch.frames) ? batch.frames : []
       const current = windowById(id)
       if (!current || !aiOfWindow(current) || aiOfWindow(current).sessionId !== sessionId) return
@@ -522,26 +578,29 @@ export function createPolling(deps) {
       if (frames.length === 0 && !batch.reset) return
       const hasSnapshotFrame = frames.some((fr) => fr && fr.type === 'snapshot')
       const curConv = aiOfWindow(current).conv
-      const conv =
-        !curConv || curConv.sessionId !== sessionId || (batch.reset && !hasSnapshotFrame)
-          ? createConversation(sessionId)
-          : curConv
-      let finishedTurn = false
+      const conv = !curConv || curConv.sessionId !== sessionId ? createConversation(sessionId) : curConv
+      if (batch.reset && !hasSnapshotFrame && curConv && curConv.sessionId === sessionId) {
+        conv.live = null
+      }
       for (const frame of frames) {
         applyFramePreservingHistory(conv, frame)
-        if (frame.type === 'event' && frame.event && frame.event.type === 'turn/end') finishedTurn = true
       }
-      if (finishedTurn) onTurnEnd(sessionId)
+      const currentAi = aiOfWindow(current)
+      const pendingList = Array.isArray(currentAi.pending) ? currentAi.pending : []
+      const turnState = resolveBatchBusy(frames, conv, currentAi.busy, {
+        sending: Boolean(currentAi.sending),
+        hasPending: pendingList.length > 0,
+      })
+      if (turnState.sawTurnEnd) onTurnEnd(sessionId)
       convCache.set(sessionId, conv)
       const echoIds = collectUserEchoRequestIds(frames)
-      const activeInBatch = !finishedTurn && framesIndicateActiveTurn(frames)
-      const baseLanded = { conv, cursor: batch.cursor, idleRounds: 0 }
-      if (finishedTurn) baseLanded.busy = false
-      else if (Boolean(conv.live) || activeInBatch) baseLanded.busy = true
+      const prevCursor = Number(currentAi.cursor) || 0
+      const nextCursor = batch.reset ? Number(batch.cursor) || 0 : Math.max(prevCursor, Number(batch.cursor) || 0)
+      const baseLanded = { conv, cursor: nextCursor, idleRounds: 0, busy: turnState.busy }
       if (
-        (finishedTurn || activeInBatch) &&
-        Array.isArray(aiOfWindow(current).pendingInput) &&
-        aiOfWindow(current).pendingInput.length > 0
+        (turnState.endedAtTail || turnState.activeInBatch) &&
+        Array.isArray(currentAi.pendingInput) &&
+        currentAi.pendingInput.length > 0
       ) {
         baseLanded.pendingInput = []
       }
@@ -568,10 +627,15 @@ export function createPolling(deps) {
       }
       // Any batch can carry the request config (model / reasoning effort) or snapshot projections.
       syncSessionOptions(id, { source: hasSnapshotFrame ? 'snapshot' : 'drain' }).catch(() => {})
-      if (finishedTurn) scheduleSessionsRefresh()
+      if (turnState.sawTurnEnd) scheduleSessionsRefresh()
       maybeRefreshQueue(id, frames)
     } catch (error) {
-      patchWindowAi(id, { error: describeError(error) })
+      const latest = windowById(id)
+      if (latest && aiOfWindow(latest) && aiOfWindow(latest).sessionId === sessionId) {
+        patchWindowAi(id, { error: describeError(error) })
+      }
+    } finally {
+      drainInFlight.delete(sessionId)
     }
   }
 
@@ -757,139 +821,190 @@ export function createPolling(deps) {
   }
 
   async function poll() {
-    reconcileDirect()
-    const targets = currentUnitViews().filter(
-      (view) => view && aiOfWindow(view) && aiOfWindow(view).following && aiOfWindow(view).sessionId,
-    )
-    const polledSessions = new Set()
-    for (const target of targets) {
-      const sessionId = aiOfWindow(target).sessionId
-      let current = windowById(target.id)
-      if (!current || !aiOfWindow(current) || aiOfWindow(current).sessionId !== sessionId) continue
-      ensureDirect(target.id, sessionId)
-      if (polledSessions.has(sessionId)) continue
-      polledSessions.add(sessionId)
-      current = windowById(target.id)
-      if (current && aiOfWindow(current) && aiOfWindow(current).direct) continue
-      let batch = null
-      try {
-        batch = await rpc('sessionDrain', {
-          sessionId,
-          cursor: aiOfWindow(target).cursor,
-        })
-      } catch (error) {
-        for (const tid of targetIdsForSession(target.id, sessionId)) {
-          patchWindowAi(tid, { following: false, error: describeError(error) })
-        }
-        continue
-      }
-      if (!batch || batch.missing) {
-        if (batch && batch.missing && aiOfWindow(current).busy) {
-          rpc('sessionFollow', { sessionId, activate: false }).catch(() => {})
-        }
-        continue
-      }
-      const frames = Array.isArray(batch.frames) ? batch.frames : []
-      current = windowById(target.id)
-      if (!current || !aiOfWindow(current) || aiOfWindow(current).sessionId !== sessionId) continue
-      if (frames.length === 0 && !batch.reset) {
-        // Nothing arrived: stop paying for polls once the session is idle,
-        // and pick up the queue/approval flags while we are here.
-        const idleRounds = (aiOfWindow(current).idleRounds || 0) + 1
-        if (idleRounds >= 6) {
-          const next = { busy: aiOfWindow(current).busy, pendingInput: aiOfWindow(current).pendingInput || [] }
-          let snapshotState = null
-          try {
-            snapshotState = await rpc('sessionState', { sessionId })
-            if (snapshotState) {
-              next.pendingInput = Array.isArray(snapshotState.pendingInput) ? snapshotState.pendingInput : []
-              next.busy = snapshotState.running === true && next.pendingInput.length === 0
-            }
-          } catch (error) {
-            next.busy = false
-          }
-          // The state read awaited: do not resurrect a pending row an echo
-          // removed meanwhile, and do not patch a window that switched session.
+    if (disposed || pollInFlight) return
+    pollInFlight = true
+    try {
+      reconcileDirect()
+      const targets = currentUnitViews().filter(
+        (view) => view && aiOfWindow(view) && aiOfWindow(view).following && aiOfWindow(view).sessionId,
+      )
+      const polledSessions = new Set()
+      for (const target of targets) {
+        if (disposed) break
+        const sessionId = aiOfWindow(target).sessionId
+        let current = windowById(target.id)
+        if (!current || !aiOfWindow(current) || aiOfWindow(current).sessionId !== sessionId) continue
+        ensureDirect(target.id, sessionId)
+        if (polledSessions.has(sessionId) || drainInFlight.has(sessionId)) continue
+        polledSessions.add(sessionId)
+        current = windowById(target.id)
+        if (current && aiOfWindow(current) && aiOfWindow(current).direct) continue
+        const missingAt = missingNextAt.get(sessionId) || 0
+        if (missingAt > 0 && Date.now() < missingAt) continue
+        let batch = null
+        try {
+          batch = await rpc('sessionDrain', {
+            sessionId,
+            cursor: aiOfWindow(target).cursor,
+          })
+        } catch (error) {
           for (const tid of targetIdsForSession(target.id, sessionId)) {
-            const fresh = windowById(tid)
-            if (!fresh || !aiOfWindow(fresh) || aiOfWindow(fresh).sessionId !== sessionId) continue
-            const landed = { idleRounds: 0, busy: next.busy, pendingInput: next.pendingInput }
-            if (snapshotState) {
-              const queue = Array.isArray(snapshotState.queue) ? normalizeQueue(snapshotState.queue) : []
-              landed.queue = queue
-              landed.queueSessionId = sessionId
-              const pending = applyQueueSnapshot(aiOfWindow(fresh).pending || [], queue)
-              if (pending !== aiOfWindow(fresh).pending) landed.pending = pending
-            }
-            patchWindowAi(tid, landed)
-          }
-          // A finished turn changes the roster's running flag: refresh it so the
-          // tab spinner goes away for sessions that are not the current tab.
-          if (aiOfWindow(current).busy && !next.busy) {
-            if (snapshotState && snapshotState.running !== true) onTurnEnd(sessionId)
-            loadSessions().catch(() => {})
-          }
-        } else {
-          for (const tid of targetIdsForSession(target.id, sessionId)) {
-            const fresh = windowById(tid)
-            if (fresh && aiOfWindow(fresh) && aiOfWindow(fresh).sessionId === sessionId) {
-              patchWindowAi(tid, { idleRounds })
+            const latest = windowById(tid)
+            if (latest && aiOfWindow(latest) && aiOfWindow(latest).sessionId === sessionId) {
+              patchWindowAi(tid, { following: false, error: describeError(error) })
             }
           }
+          continue
         }
-        continue
-      }
+        current = windowById(target.id)
+        if (!current || !aiOfWindow(current) || aiOfWindow(current).sessionId !== sessionId) continue
+        if (!batch || batch.missing) {
+          if (batch && batch.missing && aiOfWindow(current).busy) {
+            const count = (missingCounts.get(sessionId) || 0) + 1
+            missingCounts.set(sessionId, count)
+            if (count <= 4) {
+              missingNextAt.set(sessionId, Date.now() + Math.min(8000, 500 * Math.pow(2, count - 1)))
+              rpc('sessionFollow', { sessionId, activate: false }).catch(() => {})
+            } else {
+              let snap = null
+              try {
+                snap = await rpc('sessionState', { sessionId })
+              } catch {
+                snap = { running: false }
+              }
+              const fresh = windowById(target.id)
+              if (!fresh || !aiOfWindow(fresh) || aiOfWindow(fresh).sessionId !== sessionId) continue
+              if (snap && snap.running === true) {
+                missingNextAt.set(sessionId, Date.now() + 8000)
+                rpc('sessionFollow', { sessionId, activate: false }).catch(() => {})
+              } else {
+                missingCounts.delete(sessionId)
+                missingNextAt.delete(sessionId)
+                for (const tid of targetIdsForSession(target.id, sessionId)) {
+                  const sub = windowById(tid)
+                  if (sub && aiOfWindow(sub) && aiOfWindow(sub).sessionId === sessionId) {
+                    patchWindowAi(tid, { busy: false, following: false, idleRounds: 0 })
+                  }
+                }
+                onTurnEnd(sessionId)
+              }
+            }
+          }
+          continue
+        }
+        missingCounts.delete(sessionId)
+        missingNextAt.delete(sessionId)
+        const frames = Array.isArray(batch.frames) ? batch.frames : []
+        if (frames.length === 0 && !batch.reset) {
+          // Nothing arrived: stop paying for polls once the session is idle,
+          // and pick up the queue/approval flags while we are here.
+          const idleRounds = (aiOfWindow(current).idleRounds || 0) + 1
+          if (idleRounds >= 6) {
+            const next = { busy: aiOfWindow(current).busy, pendingInput: aiOfWindow(current).pendingInput || [] }
+            let snapshotState = null
+            try {
+              snapshotState = await rpc('sessionState', { sessionId })
+              if (snapshotState) {
+                next.pendingInput = Array.isArray(snapshotState.pendingInput) ? snapshotState.pendingInput : []
+                next.busy = snapshotState.running === true && next.pendingInput.length === 0
+              }
+            } catch (error) {
+              next.busy = false
+            }
+            // The state read awaited: do not resurrect a pending row an echo
+            // removed meanwhile, and do not patch a window that switched session.
+            for (const tid of targetIdsForSession(target.id, sessionId)) {
+              const fresh = windowById(tid)
+              if (!fresh || !aiOfWindow(fresh) || aiOfWindow(fresh).sessionId !== sessionId) continue
+              const landed = { idleRounds: 0, busy: next.busy, pendingInput: next.pendingInput }
+              if (snapshotState) {
+                const queue = Array.isArray(snapshotState.queue) ? normalizeQueue(snapshotState.queue) : []
+                landed.queue = queue
+                landed.queueSessionId = sessionId
+                const pending = applyQueueSnapshot(aiOfWindow(fresh).pending || [], queue)
+                if (pending !== aiOfWindow(fresh).pending) landed.pending = pending
+              }
+              patchWindowAi(tid, landed)
+            }
+            // A finished turn changes the roster's running flag: refresh it so the
+            // tab spinner goes away for sessions that are not the current tab.
+            if (aiOfWindow(current).busy && !next.busy) {
+              if (snapshotState && snapshotState.running !== true) onTurnEnd(sessionId)
+              loadSessions().catch(() => {})
+            }
+          } else {
+            for (const tid of targetIdsForSession(target.id, sessionId)) {
+              const fresh = windowById(tid)
+              if (fresh && aiOfWindow(fresh) && aiOfWindow(fresh).sessionId === sessionId) {
+                patchWindowAi(tid, { idleRounds })
+              }
+            }
+          }
+          continue
+        }
 
-      const hasSnapshotFrame = frames.some((fr) => fr && fr.type === 'snapshot')
-      const curConv = aiOfWindow(current).conv
-      const conv =
-        !curConv || curConv.sessionId !== sessionId || (batch.reset && !hasSnapshotFrame)
-          ? createConversation(sessionId)
-          : curConv
-      let finished = false
-      for (const frame of frames) {
-        applyFramePreservingHistory(conv, frame)
-        if (frame.type === 'event' && frame.event && frame.event.type === 'turn/end') finished = true
+        const hasSnapshotFrame = frames.some((fr) => fr && fr.type === 'snapshot')
+        const curConv = aiOfWindow(current).conv
+        const conv = !curConv || curConv.sessionId !== sessionId ? createConversation(sessionId) : curConv
+        if (batch.reset && !hasSnapshotFrame && curConv && curConv.sessionId === sessionId) {
+          conv.live = null
+        }
+        for (const frame of frames) {
+          applyFramePreservingHistory(conv, frame)
+        }
+        const curAi = aiOfWindow(current)
+        const pendingList = Array.isArray(curAi.pending) ? curAi.pending : []
+        const turnState = resolveBatchBusy(frames, conv, curAi.busy, {
+          sending: Boolean(curAi.sending),
+          hasPending: pendingList.length > 0,
+        })
+        if (turnState.sawTurnEnd) onTurnEnd(sessionId)
+        convCache.set(sessionId, conv)
+        const echoIds = collectUserEchoRequestIds(frames)
+        const prevCursor = Number(curAi.cursor) || 0
+        const nextCursor = batch.reset ? Number(batch.cursor) || 0 : Math.max(prevCursor, Number(batch.cursor) || 0)
+        const baseLanded = {
+          conv,
+          cursor: nextCursor,
+          idleRounds: 0,
+          busy: turnState.busy,
+        }
+        if (
+          (turnState.endedAtTail || turnState.activeInBatch) &&
+          Array.isArray(curAi.pendingInput) &&
+          curAi.pendingInput.length > 0
+        ) {
+          baseLanded.pendingInput = []
+        }
+        for (const tid of targetIdsForSession(target.id, sessionId)) {
+          const view = windowById(tid)
+          if (!view || !aiOfWindow(view) || aiOfWindow(view).sessionId !== sessionId) continue
+          const wantUserScroll = Boolean(aiOfWindow(view).pendingUserScroll)
+          const savedUnpinned = hasSavedUnpinnedScroll(tid, sessionId)
+          const pending = pendingAfterEchoIds(tid, echoIds)
+          const landedPatch = Object.assign({}, baseLanded)
+          if (pending) landedPatch.pending = pending
+          if (wantUserScroll) landedPatch.pendingUserScroll = false
+          patchWindowAi(tid, landedPatch)
+          if (wantUserScroll) scrollFlowToEnd(tid, true)
+          else if (conv.live && !savedUnpinned) scrollFlowToEnd(tid, false)
+        }
+        syncSessionOptions(target.id, { source: hasSnapshotFrame ? 'snapshot' : 'drain' }).catch(() => {})
+        if (turnState.sawTurnEnd) scheduleSessionsRefresh()
+        maybeRefreshQueue(target.id, frames)
       }
-      if (finished) onTurnEnd(sessionId)
-      convCache.set(sessionId, conv)
-      const echoIds = collectUserEchoRequestIds(frames)
-      const activeInBatch = !finished && framesIndicateActiveTurn(frames)
-      const baseLanded = {
-        conv,
-        cursor: batch.cursor,
-        idleRounds: 0,
-        busy: finished ? false : Boolean(conv.live) || activeInBatch || aiOfWindow(current).busy,
-      }
-      if (
-        (finished || activeInBatch) &&
-        Array.isArray(aiOfWindow(current).pendingInput) &&
-        aiOfWindow(current).pendingInput.length > 0
-      ) {
-        baseLanded.pendingInput = []
-      }
-      for (const tid of targetIdsForSession(target.id, sessionId)) {
-        const view = windowById(tid)
-        if (!view || !aiOfWindow(view) || aiOfWindow(view).sessionId !== sessionId) continue
-        const wantUserScroll = Boolean(aiOfWindow(view).pendingUserScroll)
-        const savedUnpinned = hasSavedUnpinnedScroll(tid, sessionId)
-        const pending = pendingAfterEchoIds(tid, echoIds)
-        const landedPatch = Object.assign({}, baseLanded)
-        if (pending) landedPatch.pending = pending
-        if (wantUserScroll) landedPatch.pendingUserScroll = false
-        patchWindowAi(tid, landedPatch)
-        if (wantUserScroll) scrollFlowToEnd(tid, true)
-        else if (conv.live && !savedUnpinned) scrollFlowToEnd(tid, false)
-      }
-      syncSessionOptions(target.id, { source: hasSnapshotFrame ? 'snapshot' : 'drain' }).catch(() => {})
-      if (finished) scheduleSessionsRefresh()
-      maybeRefreshQueue(target.id, frames)
+      stopIfIdle()
+    } finally {
+      pollInFlight = false
     }
-    stopIfIdle()
   }
 
   function dispose() {
     disposed = true
+    pollInFlight = false
+    drainInFlight.clear()
+    missingCounts.clear()
+    missingNextAt.clear()
     syncStarted = false
     for (const [sessionId, entry] of Array.from(directStreams.entries())) {
       closeStreamEntry(sessionId, entry)

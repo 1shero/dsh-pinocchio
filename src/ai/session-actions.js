@@ -546,18 +546,22 @@ export function createSessionActions(deps) {
           })
           try {
             await rpc('sessionFollow', { sessionId: wanted, activate: false })
+            if (!unitMatchesSession(existing.id, wanted)) return
             polling.startDirect(existing.id, wanted)
             polling.seed(existing.id, wanted).catch(() => {})
             polling.drain(existing.id).catch(() => {})
           } catch (error) {
+            if (!unitMatchesSession(existing.id, wanted)) return
             patchWindowAi(existing.id, {
               following: false,
               optionsSynced: true,
               permissionSynced: true,
               error: describeError(error),
             })
+            return
           }
         }
+        if (!unitMatchesSession(existing.id, wanted)) return
         viewState.focusInput(id)
         if (!sameSession) {
           reconcileSiblingComposerDraft(id, wanted, previousSessionId, mountedFolder, {
@@ -641,6 +645,7 @@ export function createSessionActions(deps) {
       if (onSessionSwitched) onSessionSwitched(id, wanted)
       try {
         await rpc('sessionFollow', { sessionId: wanted, activate: false })
+        if (!unitMatchesSession(ensured.unit.id, wanted)) return
         polling.startDirect(ensured.unit.id, wanted)
         viewState.focusInput(id)
         polling.start()
@@ -648,8 +653,7 @@ export function createSessionActions(deps) {
         polling.drain(ensured.unit.id).catch(() => {})
         rpc('sessionState', { sessionId: wanted })
           .then((snapshot) => {
-            const current = windowById(id)
-            if (!current || !aiOfWindow(current) || aiOfWindow(current).sessionId !== wanted) return
+            if (!unitMatchesSession(ensured.unit.id, wanted)) return
             if (snapshot && snapshot.running === true) {
               patchWindowAi(ensured.unit.id, { busy: true })
               polling.start()
@@ -657,12 +661,18 @@ export function createSessionActions(deps) {
           })
           .catch(() => {})
         const loadingTimer = setTimeout(() => {
-          const now = windowById(id)
-          if (now && aiOfWindow(now) && aiOfWindow(now).loading && aiOfWindow(now).sessionId === wanted)
+          if (!unitMatchesSession(ensured.unit.id, wanted)) return
+          const curUnit =
+            typeof runtime.unitOf === 'function'
+              ? (runtime.unitOf(ensured.unit.id) && runtime.unitOf(ensured.unit.id).unit) || null
+              : windowById(ensured.unit.id)
+          if (curUnit && aiOfWindow(curUnit) && aiOfWindow(curUnit).loading) {
             patchWindowAi(ensured.unit.id, { loading: false })
+          }
         }, 30000)
         if (loadingTimer && typeof loadingTimer.unref === 'function') loadingTimer.unref()
       } catch (error) {
+        if (!unitMatchesSession(ensured.unit.id, wanted)) return
         patchWindowAi(ensured.unit.id, {
           following: false,
           optionsSynced: true,
@@ -742,6 +752,15 @@ export function createSessionActions(deps) {
     return applySwitchContext(winId, ctx, nextSessionId)
   }
 
+  function unitMatchesSession(unitId, wanted) {
+    if (!unitId || !wanted) return false
+    const found = typeof runtime.unitOf === 'function' ? runtime.unitOf(unitId) : null
+    const unit = found && found.unit ? found.unit : windowById(unitId)
+    return Boolean(
+      unit && aiOfWindow(unit) && String(aiOfWindow(unit).sessionId || unit.sessionId || '') === String(wanted),
+    )
+  }
+
   /**
    * Start streaming a specific unit. Concurrent units are not the active unit of
    * their window, so `switchWindowSession` cannot initialize them; adding one
@@ -772,6 +791,7 @@ export function createSessionActions(deps) {
           } catch (error) {
             /* Direct mux or an existing Host pump may still be alive. */
           }
+          if (!unitMatchesSession(unitId, wanted)) return
           polling.startDirect(unitId, wanted, { force: true })
           polling.start()
           if (typeof polling.drain === 'function') polling.drain(unitId).catch(() => {})
@@ -806,11 +826,13 @@ export function createSessionActions(deps) {
       })
       try {
         await rpc('sessionFollow', { sessionId: wanted, activate: false })
+        if (!unitMatchesSession(unitId, wanted)) return
         polling.startDirect(unitId, wanted, resume ? { force: true } : undefined)
         polling.start()
         polling.seed(unitId, wanted).catch(() => {})
         polling.drain(unitId).catch(() => {})
       } catch (error) {
+        if (!unitMatchesSession(unitId, wanted)) return
         patchWindowAi(unitId, {
           following: false,
           loading: false,
@@ -831,14 +853,20 @@ export function createSessionActions(deps) {
   }
 
   async function loadEarlier(id, opts = null) {
-    const existing = loadEarlierInflight.get(id)
+    const win = windowById(id)
+    const sid =
+      win && aiOfWindow(win) && aiOfWindow(win).conv && aiOfWindow(win).conv.sessionId
+        ? String(aiOfWindow(win).conv.sessionId)
+        : ''
+    const inflightKey = sid ? 's:' + sid : 'u:' + String(id || '')
+    const existing = loadEarlierInflight.get(inflightKey)
     if (existing) return existing
     const run = loadEarlierInner(id, opts)
-    loadEarlierInflight.set(id, run)
+    loadEarlierInflight.set(inflightKey, run)
     try {
       return await run
     } finally {
-      if (loadEarlierInflight.get(id) === run) loadEarlierInflight.delete(id)
+      if (loadEarlierInflight.get(inflightKey) === run) loadEarlierInflight.delete(inflightKey)
     }
   }
 
@@ -1037,33 +1065,42 @@ export function createSessionActions(deps) {
         }
       }
 
-      conv.rows = prepend.concat(conv.rows)
-      conv.tools = reindexTools(conv.rows)
+      const curWin = windowById(id)
+      const curAi = curWin ? aiOfWindow(curWin) : null
+      const liveConv =
+        (curAi && curAi.conv && curAi.conv.sessionId === conv.sessionId ? curAi.conv : null) ||
+        (convCache && typeof convCache.get === 'function' ? convCache.get(conv.sessionId) : null) ||
+        conv
+      const liveKnown = new Set((liveConv.rows || []).map((row) => row && row.key))
+      const livePrepend = prepend.filter((row) => row && !liveKnown.has(row.key))
+
+      liveConv.rows = livePrepend.concat(liveConv.rows || [])
+      liveConv.tools = reindexTools(liveConv.rows)
       if (older.turns && typeof older.turns === 'object') {
-        conv.turns = Object.assign({}, older.turns, conv.turns || {})
+        liveConv.turns = Object.assign({}, older.turns, liveConv.turns || {})
       }
       if (older.changes && typeof older.changes === 'object') {
-        conv.changes = Object.assign({}, older.changes, conv.changes || {})
+        liveConv.changes = Object.assign({}, older.changes, liveConv.changes || {})
       }
       if (older.presented && typeof older.presented === 'object') {
-        const mergedPresented = Object.assign({}, conv.presented || {})
+        const mergedPresented = Object.assign({}, liveConv.presented || {})
         for (const turnKey of Object.keys(older.presented)) {
           const olderList = Array.isArray(older.presented[turnKey]) ? older.presented[turnKey] : []
           const newerList = Array.isArray(mergedPresented[turnKey]) ? mergedPresented[turnKey] : []
           mergedPresented[turnKey] = olderList.concat(newerList)
         }
-        conv.presented = mergedPresented
-        conv.presentedVersion = (Number(conv.presentedVersion) || 0) + 1
+        liveConv.presented = mergedPresented
+        liveConv.presentedVersion = (Number(liveConv.presentedVersion) || 0) + 1
       }
       const nextOldest = Math.min(oldest, pageMinSeq)
-      if (Number.isFinite(nextOldest) && nextOldest > 0) conv.earliestSeq = nextOldest
+      if (Number.isFinite(nextOldest) && nextOldest > 0) liveConv.earliestSeq = nextOldest
       const stalled = records.length === 0 || (Number.isFinite(pageMinSeq) && pageMinSeq >= oldest)
       if (stalled || nextOldest <= 1) {
-        conv.hasMore = false
-        conv.historyExhausted = true
+        liveConv.hasMore = false
+        liveConv.historyExhausted = true
       } else {
-        conv.hasMore = Boolean((value && value.hasMore) || earliestTurnOf(conv) > 1)
-        conv.historyExhausted = !conv.hasMore
+        liveConv.hasMore = Boolean((value && value.hasMore) || earliestTurnOf(liveConv) > 1)
+        liveConv.historyExhausted = !liveConv.hasMore
       }
       const isBottomPinnedNow = Boolean(
         viewState && typeof viewState.isFlowPinned === 'function' && viewState.isFlowPinned(id),
@@ -1084,7 +1121,7 @@ export function createSessionActions(deps) {
       if (shouldAnchorNow && anchor && anchor.key && viewState && typeof viewState.setPagingAnchorKey === 'function') {
         armedPagingAnchor = true
         viewState.setPagingAnchorKey(id, anchor.key, {
-          sessionId: conv.sessionId,
+          sessionId: liveConv.sessionId,
           offset: anchor.offset,
           top: anchor.top,
           segment: anchor.segment,
@@ -1097,7 +1134,7 @@ export function createSessionActions(deps) {
         preserveScroll &&
         isMountedNow &&
         isBottomPinnedNow &&
-        prepend.length > 0 &&
+        livePrepend.length > 0 &&
         viewState &&
         typeof viewState.setPagingAnchorKey === 'function'
       ) {
@@ -1107,7 +1144,7 @@ export function createSessionActions(deps) {
         const pinnedAnchor = captureVisibleAnchor(nodeNow)
         if (pinnedAnchor && pinnedAnchor.key) {
           viewState.setPagingAnchorKey(id, pinnedAnchor.key, {
-            sessionId: conv.sessionId,
+            sessionId: liveConv.sessionId,
             offset: pinnedAnchor.offset,
             top: pinnedAnchor.top,
             segment: pinnedAnchor.segment,
@@ -1118,10 +1155,10 @@ export function createSessionActions(deps) {
           })
         }
       }
-      const nextConv = Object.assign({}, conv)
-      if (convCache && typeof convCache.set === 'function') convCache.set(conv.sessionId, nextConv)
+      const nextConv = Object.assign({}, liveConv)
+      if (convCache && typeof convCache.set === 'function') convCache.set(liveConv.sessionId, nextConv)
       patchWindowAi(id, { conv: nextConv })
-      const result = { ok: true, hasMore: conv.hasMore, oldestSeq: nextOldest, added: prepend.length }
+      const result = { ok: true, hasMore: liveConv.hasMore, oldestSeq: nextOldest, added: livePrepend.length }
 
       const node = shouldAnchorNow ? flowNodes.get(id) : null
       if (!node || node.isConnected === false) {

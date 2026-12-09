@@ -412,6 +412,7 @@ export function createWorkspaceActions(deps) {
         workspaceId: value.workspaceId === undefined || value.workspaceId === null ? null : String(value.workspaceId),
         parentSessionId: value.parentSessionId ? String(value.parentSessionId) : null,
         origin: value.origin === 'subagent' ? 'subagent' : null,
+        workspaceMember: value.workspaceMember === true,
       })
     }
     return out

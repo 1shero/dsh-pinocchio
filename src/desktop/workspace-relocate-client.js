@@ -265,9 +265,13 @@ export function createWorkspaceRelocateClient(deps) {
     if (convCache && typeof convCache.get === 'function' && typeof convCache.set === 'function') {
       for (const [oldSid, newSid] of Object.entries(sessionIdMap)) {
         if (!oldSid || !newSid) continue
-        const cached = convCache.get(oldSid)
-        if (cached && !convCache.get(newSid)) {
-          convCache.set(newSid, Object.assign({}, cached, { sessionId: newSid }))
+        if (typeof convCache.cloneTo === 'function') {
+          if (!convCache.get(newSid)) convCache.cloneTo(oldSid, newSid)
+        } else {
+          const cached = convCache.get(oldSid)
+          if (cached && !convCache.get(newSid)) {
+            convCache.set(newSid, Object.assign({}, cached, { sessionId: newSid }))
+          }
         }
       }
     }
@@ -384,6 +388,8 @@ export function createWorkspaceRelocateClient(deps) {
     }
 
     let latest = job
+    let consecutivePollErrors = 0
+    let pollFailedError = null
     while (
       !disposed &&
       latest &&
@@ -394,10 +400,19 @@ export function createWorkspaceRelocateClient(deps) {
       let next = null
       try {
         next = await rpc('workspaceRelocateStatus', { jobId })
-      } catch {
+        consecutivePollErrors = 0
+      } catch (err) {
+        consecutivePollErrors += 1
+        if (consecutivePollErrors >= 3) {
+          pollFailedError = err
+          break
+        }
+        continue
+      }
+      if (!next) {
+        pollFailedError = new Error('工作区迁移任务状态丢失')
         break
       }
-      if (!next) break
       latest = next
       if (!silent || latest.status === 'cancelling' || latest.status === 'rolling-back') {
         upsertOverlayJob(
@@ -410,6 +425,7 @@ export function createWorkspaceRelocateClient(deps) {
       }
     }
 
+    if (disposed) return null
     const result = (latest && latest.result) || {}
     if (!latest) return null
 
@@ -440,19 +456,26 @@ export function createWorkspaceRelocateClient(deps) {
       return latest
     }
 
-    if (latest.status === 'error') {
+    if (latest.status === 'error' || latest.status !== 'done' || pollFailedError) {
       await syncClientAfterRelocate(result, pairs)
-      const msg = latest.error || result.error || '工作区迁移失败'
-      patch({ tip: msg })
+      const msg =
+        latest.error ||
+        result.error ||
+        (pollFailedError ? describeError(pollFailedError) : '') ||
+        '工作区迁移状态同步失败'
+      setTip(msg)
       settleOverlayJob(
         jobId,
         Object.assign({}, latest, {
+          status: 'error',
+          cancellable: false,
+          dismissible: true,
           label: '工作区迁移失败',
           detailText: msg,
         }),
         0,
       )
-      return latest
+      return Object.assign({}, latest, { status: 'error', error: msg })
     }
 
     await syncClientAfterRelocate(result, pairs)
@@ -564,8 +587,19 @@ export function createWorkspaceRelocateClient(deps) {
       upsertOverlayJob(Object.assign({}, existing, { status: 'cancelling', cancellable: false }))
     }
     try {
-      return await rpc('workspaceRelocateCancel', { jobId: id })
-    } catch {
+      const res = await rpc('workspaceRelocateCancel', { jobId: id })
+      if (!res || res.ok === false) {
+        if (existing) {
+          upsertOverlayJob(Object.assign({}, existing, { cancellable: true }))
+        }
+        setTip((res && res.error) || '取消迁移失败')
+      }
+      return res
+    } catch (error) {
+      if (existing) {
+        upsertOverlayJob(Object.assign({}, existing, { cancellable: true }))
+      }
+      setTip(describeError(error))
       return null
     }
   }

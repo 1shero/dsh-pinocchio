@@ -6,11 +6,12 @@
  *
  * Zero module-level mutable state.
  */
-import { SIDECHAT_Z_BASE, defaultFloatBounds } from './sidechat-float-model.js'
+import { SIDECHAT_Z_BASE, clampFloatBounds, defaultFloatBounds } from './sidechat-float-model.js'
 export {
   SIDECHAT_MAX_FLOATS,
   SIDECHAT_Z_BASE,
   SIDECHAT_Z_MAX,
+  clampFloatBounds,
   normalizeFloatZIndices,
   openOrFocusFloat,
   focusFloat,
@@ -131,6 +132,7 @@ export function createSidechatFloatLayer(deps) {
   const onSendMessage = typeof deps.onSendMessage === 'function' ? deps.onSendMessage : () => {}
   const onStopSession = typeof deps.onStopSession === 'function' ? deps.onStopSession : () => {}
   const onUpdateBounds = typeof deps.onUpdateBounds === 'function' ? deps.onUpdateBounds : () => {}
+  const shield = deps.shield || null
 
   function SidechatFloatCard(props) {
     const float = props.float
@@ -152,13 +154,69 @@ export function createSidechatFloatLayer(deps) {
       }
     }, [])
 
-    const bounds = localBounds || float.bounds || defaultFloatBounds(0)
+    React.useEffect(() => {
+      if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return undefined
+      const onResize = () => {
+        const cur = float.bounds
+        if (!cur) return
+        const clamped = clampFloatBounds(cur)
+        if (clamped !== cur) onUpdateBounds(float.sessionId, clamped)
+      }
+      window.addEventListener('resize', onResize)
+      return () => {
+        window.removeEventListener('resize', onResize)
+      }
+    }, [float.sessionId, float.bounds])
+
+    const rawBounds = localBounds || float.bounds || defaultFloatBounds(0)
+    const bounds = clampFloatBounds(rawBounds)
     const aiState = float.ai || {}
     const busy = Boolean(float.busy || aiState.busy)
     const hasPending = Boolean(
       float.hasPending ||
       (aiState.nativePending && (Array.isArray(aiState.nativePending) ? aiState.nativePending.length > 0 : true)),
     )
+
+    function beginBoundsTrack(event, computeNextBounds) {
+      event.preventDefault()
+      event.stopPropagation()
+      onFocusFloat(float.sessionId)
+      if (shield && typeof shield.show === 'function') shield.show()
+      const startX = event.clientX
+      const startY = event.clientY
+      const orig = bounds
+      let latest = orig
+      let ended = false
+
+      const onMove = (e) => {
+        const vw = typeof window !== 'undefined' ? window.innerWidth : 1280
+        const vh = typeof window !== 'undefined' ? window.innerHeight : 760
+        latest = computeNextBounds(orig, e.clientX - startX, e.clientY - startY, vw, vh)
+        setLocalBounds(latest)
+      }
+      const finish = () => {
+        if (ended) return
+        ended = true
+        if (typeof window !== 'undefined') {
+          window.removeEventListener('pointermove', onMove)
+          window.removeEventListener('pointerup', finish)
+          window.removeEventListener('pointercancel', finish)
+          window.removeEventListener('blur', finish)
+        }
+        if (shield && typeof shield.hide === 'function') shield.hide()
+        dragCleanupRef.current = null
+        setLocalBounds(null)
+        onUpdateBounds(float.sessionId, latest)
+      }
+      if (dragCleanupRef.current) dragCleanupRef.current()
+      dragCleanupRef.current = finish
+      if (typeof window !== 'undefined') {
+        window.addEventListener('pointermove', onMove)
+        window.addEventListener('pointerup', finish)
+        window.addEventListener('pointercancel', finish)
+        window.addEventListener('blur', finish)
+      }
+    }
 
     function startDrag(event) {
       if (!event || event.button !== 0) return
@@ -169,82 +227,22 @@ export function createSidechatFloatLayer(deps) {
       ) {
         return
       }
-      event.preventDefault()
-      event.stopPropagation()
-      onFocusFloat(float.sessionId)
-      const startX = event.clientX
-      const startY = event.clientY
-      const origLeft = bounds.left
-      const origTop = bounds.top
-      const origW = bounds.width
-      const origH = bounds.height
-      let latest = bounds
-
-      const onMove = (e) => {
-        const vw = typeof window !== 'undefined' ? window.innerWidth : 1280
-        const vh = typeof window !== 'undefined' ? window.innerHeight : 760
-        const nextLeft = Math.max(8, Math.min(vw - 120, origLeft + (e.clientX - startX)))
-        const nextTop = Math.max(36, Math.min(vh - 60, origTop + (e.clientY - startY)))
-        latest = { left: nextLeft, top: nextTop, width: origW, height: origH }
-        setLocalBounds(latest)
-      }
-      const finish = () => {
-        if (typeof window !== 'undefined') {
-          window.removeEventListener('pointermove', onMove)
-          window.removeEventListener('pointerup', finish)
-          window.removeEventListener('pointercancel', finish)
-        }
-        dragCleanupRef.current = null
-        setLocalBounds(null)
-        onUpdateBounds(float.sessionId, latest)
-      }
-      if (dragCleanupRef.current) dragCleanupRef.current()
-      dragCleanupRef.current = finish
-      if (typeof window !== 'undefined') {
-        window.addEventListener('pointermove', onMove)
-        window.addEventListener('pointerup', finish)
-        window.addEventListener('pointercancel', finish)
-      }
+      beginBoundsTrack(event, (orig, dx, dy, vw, vh) => ({
+        left: Math.max(8, Math.min(vw - 120, orig.left + dx)),
+        top: Math.max(36, Math.min(vh - 60, orig.top + dy)),
+        width: orig.width,
+        height: orig.height,
+      }))
     }
 
     function startResize(event) {
       if (!event || event.button !== 0) return
-      event.preventDefault()
-      event.stopPropagation()
-      onFocusFloat(float.sessionId)
-      const startX = event.clientX
-      const startY = event.clientY
-      const origLeft = bounds.left
-      const origTop = bounds.top
-      const origW = bounds.width
-      const origH = bounds.height
-      let latest = bounds
-
-      const onMove = (e) => {
-        const vw = typeof window !== 'undefined' ? window.innerWidth : 1280
-        const vh = typeof window !== 'undefined' ? window.innerHeight : 760
-        const nextW = Math.max(MIN_FLOAT_WIDTH, Math.min(vw - origLeft - 12, origW + (e.clientX - startX)))
-        const nextH = Math.max(MIN_FLOAT_HEIGHT, Math.min(vh - origTop - 12, origH + (e.clientY - startY)))
-        latest = { left: origLeft, top: origTop, width: nextW, height: nextH }
-        setLocalBounds(latest)
-      }
-      const finish = () => {
-        if (typeof window !== 'undefined') {
-          window.removeEventListener('pointermove', onMove)
-          window.removeEventListener('pointerup', finish)
-          window.removeEventListener('pointercancel', finish)
-        }
-        dragCleanupRef.current = null
-        setLocalBounds(null)
-        onUpdateBounds(float.sessionId, latest)
-      }
-      if (dragCleanupRef.current) dragCleanupRef.current()
-      dragCleanupRef.current = finish
-      if (typeof window !== 'undefined') {
-        window.addEventListener('pointermove', onMove)
-        window.addEventListener('pointerup', finish)
-        window.addEventListener('pointercancel', finish)
-      }
+      beginBoundsTrack(event, (orig, dx, dy, vw, vh) => ({
+        left: orig.left,
+        top: orig.top,
+        width: Math.max(MIN_FLOAT_WIDTH, Math.min(vw - orig.left - 12, orig.width + dx)),
+        height: Math.max(MIN_FLOAT_HEIGHT, Math.min(vh - orig.top - 12, orig.height + dy)),
+      }))
     }
 
     function submitFollowUp() {

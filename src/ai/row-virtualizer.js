@@ -328,7 +328,7 @@ export function computeAlignedScrollTop(input) {
   const safeTop = Math.max(12, Number(opts.safeTop) || 12)
   const maxScrollTop = Math.max(0, Number(opts.maxScrollTop) || 0)
   const relTop = targetTop - flowTop
-  let idealRelTop = 12
+  let idealRelTop = safeTop
   if (align !== 'start') {
     const usableH = Math.max(40, flowHeight - safeTop - 12)
     idealRelTop = targetHeight <= usableH ? safeTop + (usableH - targetHeight) / 2 : safeTop

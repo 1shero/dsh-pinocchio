@@ -15,9 +15,9 @@
 
 const FOLLOW_LIMIT = 200
 const READY_TIMEOUT = 8000
-const FOLLOW_REQUEST = (sessionId) => ({
+const FOLLOW_REQUEST = (sessionId, activate = true) => ({
   address: { kind: 'session', sessionId },
-  activate: true,
+  activate: activate !== false,
   assistantStream: true,
   maxMessages: FOLLOW_LIMIT,
 })
@@ -40,7 +40,8 @@ function makeId(prefix) {
  * }} options
  * @returns handle with `close()`
  */
-export function openDirectFollow({ sessionId, onFrames, onStatus }) {
+export function openDirectFollow({ sessionId, onFrames, onStatus, activate = true }) {
+  const shouldActivate = activate !== false
   let socket = null
   let stopped = false
   let generation = 0
@@ -125,7 +126,7 @@ export function openDirectFollow({ sessionId, onFrames, onStatus }) {
       type: 'open',
       streamId: followId,
       endpoint: 'session/follow',
-      payload: { args: { request: FOLLOW_REQUEST(sessionId) } },
+      payload: { args: { request: FOLLOW_REQUEST(sessionId, shouldActivate) } },
     })
     if (!opened) {
       fallback(new Error('follow open failed'))

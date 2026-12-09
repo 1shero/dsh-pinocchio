@@ -40,7 +40,13 @@ function defaultIsInternalPath(cwd) {
     norm.includes('/.dsh-internal/') ||
     norm.endsWith('/.dsh-internal') ||
     norm.includes('/dsh-pinocchio/toasters') ||
-    norm.includes('/dsh-pinocchio/supervisor')
+    norm.includes('/dsh-pinocchio/supervisor') ||
+    norm.includes('/internal-workspace/') ||
+    norm.endsWith('/internal-workspace') ||
+    norm.includes('/toaster-runs/') ||
+    norm.endsWith('/toaster-runs') ||
+    norm.includes('/supervisor-router/') ||
+    norm.endsWith('/supervisor-router')
   )
 }
 
@@ -66,7 +72,7 @@ export function collectViewedSessionIds({ state, panelRuntime, previewSessionId 
   }
   const windows = Array.isArray(st.windows) ? st.windows : []
   for (const win of windows) {
-    if (!win || win.kind === 'trash' || !win.id) continue
+    if (!win || win.kind === 'trash' || !win.id || win.minimized === true) continue
     if (panelRuntime && typeof panelRuntime.stateWindow === 'function') {
       const mw = panelRuntime.stateWindow(win.id)
       const aiPanel = mw && mw.panels && mw.panels.ai

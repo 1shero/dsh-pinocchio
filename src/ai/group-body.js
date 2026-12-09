@@ -78,6 +78,7 @@ export function createProcessFollowState(options) {
     following: live,
     initialPosition: live ? 'bottom' : 'top',
     sampledTop: undefined,
+    smoothRange: null,
   }
 }
 
@@ -104,6 +105,7 @@ export function stepProcessScroll(follow, metrics, cause) {
   if (follow.initialPosition !== null && (cause === 'open' || cause === 'resize')) {
     const position = follow.initialPosition
     follow.initialPosition = null
+    follow.smoothRange = null
     const target = position === 'bottom' ? floor : 0
     follow.following = position === 'bottom'
     follow.sampledTop = target
@@ -116,7 +118,19 @@ export function stepProcessScroll(follow, metrics, cause) {
   }
 
   if (cause === 'scroll') {
-    const movedByReader = follow.sampledTop === undefined || Math.abs(state.scrollTop - follow.sampledTop) > 0.5
+    const range = follow.smoothRange
+    if (range && state.scrollTop >= range.from - 0.5 && state.scrollTop <= range.to + 0.5) {
+      range.from = Math.max(range.from, state.scrollTop)
+      if (nearBottom || Math.abs(state.scrollTop - range.to) <= 0.5) {
+        follow.smoothRange = null
+      }
+      follow.sampledTop = state.scrollTop
+      return { scrollTo: null, behavior: 'instant', following: follow.following, state }
+    }
+    const hadSmooth = Boolean(range)
+    follow.smoothRange = null
+    const movedByReader =
+      hadSmooth || follow.sampledTop === undefined || Math.abs(state.scrollTop - follow.sampledTop) > 0.5
     follow.sampledTop = state.scrollTop
     if (movedByReader) follow.following = nearBottom
     return { scrollTo: null, behavior: 'instant', following: follow.following, state }
@@ -124,7 +138,8 @@ export function stepProcessScroll(follow, metrics, cause) {
 
   // cause === 'resize' (content grew or viewport changed)
   if (follow.following && !nearBottom) {
-    follow.sampledTop = floor
+    follow.smoothRange = { from: state.scrollTop, to: floor }
+    follow.sampledTop = state.scrollTop
     const nextState = classifyGroupBody({
       scrollTop: floor,
       clientHeight: state.clientHeight,
@@ -132,6 +147,7 @@ export function stepProcessScroll(follow, metrics, cause) {
     })
     return { scrollTo: floor, behavior: 'smooth', following: true, state: nextState }
   }
+  follow.smoothRange = null
   follow.sampledTop = state.scrollTop
   return { scrollTo: null, behavior: 'instant', following: follow.following, state }
 }

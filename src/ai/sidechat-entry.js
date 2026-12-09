@@ -67,9 +67,11 @@ export function createSidechatEntryButton(deps) {
           if (running) {
             phaseClient.cancelOrganize(activeSessionId).catch(() => {})
           } else if (typeof phaseClient.startIncrementalCheck === 'function') {
-            phaseClient
-              .startIncrementalCheck(activeSessionId, { workspaceId: (props && props.workspaceId) || '' })
-              .catch(() => {})
+            const reqOpts = { workspaceId: (props && props.workspaceId) || '' }
+            if (Array.isArray(props && props.loadedTurnAnchors)) {
+              reqOpts.loadedTurnAnchors = props.loadedTurnAnchors
+            }
+            phaseClient.startIncrementalCheck(activeSessionId, reqOpts).catch(() => {})
           }
         },
       },

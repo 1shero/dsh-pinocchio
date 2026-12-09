@@ -42,22 +42,8 @@ export function resolvePhaseCollapseAnchor(flow, phaseId, isStickyTarget) {
 /** Snapshot visible `.fm-ai-vitem[data-row-key]` top offsets before an expand or structural transition. */
 export function captureWaterfallFlipSnapshot(flow, mode, phaseId = '') {
   if (isReducedMotionActive()) {
-    return {
-      ok: true,
-      reducedMotion: true,
-      pinnedKey,
-      desiredRelTop: layout.desiredRelTop,
-      neededDelta,
-      lockedScrollTop: cushionPlan.lockedScrollTop,
-      nextCushionPx: cushionPlan.nextCushionPx,
-      actualRelTop,
-      actualRelBot,
-      veilDirection: layout.veilDirection,
-      hasVeil: false,
-      flowClipPath: flow.style ? flow.style.clipPath || '' : '',
-    }
+    return null
   }
-  null
   if (!flow || typeof flow.querySelectorAll !== 'function' || typeof flow.getBoundingClientRect !== 'function') {
     return null
   }

@@ -94,6 +94,19 @@ export function createComposerAttachments(deps) {
     if (next !== list) patchWindowAi(id, { attachments: next })
   }
 
+  function restoreAttachments(id, sessionId, items) {
+    const restoreList = Array.isArray(items) ? items.filter((entry) => entry && entry.id) : []
+    if (restoreList.length === 0) return
+    const win = windowById(id)
+    if (!win || !aiOfWindow(win)) return
+    if (sessionId && aiOfWindow(win).sessionId && String(aiOfWindow(win).sessionId) !== String(sessionId)) return
+    const current = attachmentListOf(win)
+    const existingIds = new Set(current.map((entry) => entry && entry.id).filter(Boolean))
+    const additions = restoreList.filter((entry) => !existingIds.has(entry.id)).map((entry) => Object.assign({}, entry))
+    if (additions.length === 0) return
+    patchWindowAi(id, { attachments: current.concat(additions) })
+  }
+
   /** Optimistic bubble text for an attachment-only prompt; never sent on the wire. */
   function attachmentPendingText(list) {
     const names = list.map((entry) => String((entry && entry.name) || '')).filter(Boolean)
@@ -268,14 +281,22 @@ export function createComposerAttachments(deps) {
    * path reference or by sending the text alone: that would pretend the image
    * entered the model context when it did not.
    */
-  async function preparePromptContent(id, sessionId, text) {
-    let attachments = attachmentListOf(windowById(id) || {})
+  async function preparePromptContent(id, sessionId, text, options = {}) {
+    const snapshotList = Array.isArray(options && options.snapshotAttachments) ? options.snapshotAttachments : null
+    let attachments = snapshotList ? snapshotList : attachmentListOf(windowById(id) || {})
+    const syncSnapshot = () => {
+      if (snapshotList) snapshotList.splice(0, snapshotList.length, ...attachments)
+    }
+    const failWithAttachments = (failure) => {
+      if (snapshotList) failure.attachments = attachments.slice()
+      return failure
+    }
     if (attachments.length > 0) {
       const capability = attachmentCapability()
       if (!capability) {
         const failure = new Error('宿主没有可用的图片上传通道，图片没有发送')
         failure.blocked = true
-        throw failure
+        throw failWithAttachments(failure)
       }
       const limits = resolveLimits(capability.limits)
       // Index loop, not for...of: replacing `attachments` after each upload
@@ -287,17 +308,18 @@ export function createComposerAttachments(deps) {
         if (!source.data) {
           const failure = new Error('附件「' + source.name + '」的本地数据已释放，请重新选择')
           failure.attachmentId = source.id
-          throw failure
+          throw failWithAttachments(failure)
         }
         const isImage = source.kind === 'image' || IMAGE_MEDIA_TYPES.indexOf(source.mediaType) >= 0
         const maxBytes = isImage ? limits.maxImageBytes : limits.maxFileBytes
         if (source.size > maxBytes) {
           const failure = new Error('附件「' + source.name + '」超过单个上限 ' + formatBytes(maxBytes))
           failure.attachmentId = source.id
-          throw failure
+          throw failWithAttachments(failure)
         }
         // Show the real in-flight state before awaiting the Host.
         attachments = setAttachmentStatus(attachments, source.id, 'uploading', { error: '' })
+        syncSnapshot()
         patchAttachmentEntry(id, sessionId, source.id, { status: 'uploading', error: '' })
         let value
         try {
@@ -310,16 +332,17 @@ export function createComposerAttachments(deps) {
         } catch (error) {
           const failure = new Error(describeAttachmentError(describeError(error)))
           failure.attachmentId = source.id
-          throw failure
+          throw failWithAttachments(failure)
         }
         // A reply without a receipt is not an upload: the Host never confirmed
         // that a durable attachment exists, so the prompt must not be sent.
         if (!value || typeof value.receiptId !== 'string' || !value.receiptId) {
           const failure = new Error('宿主没有确认附件上传（缺少 receiptId），附件没有进入模型上下文')
           failure.attachmentId = source.id
-          throw failure
+          throw failWithAttachments(failure)
         }
         attachments = applyUploadResult(attachments, source.id, value)
+        syncSnapshot()
         patchAttachmentEntry(id, sessionId, source.id, {
           status: 'uploaded',
           receiptId: String(value.receiptId),
@@ -332,7 +355,7 @@ export function createComposerAttachments(deps) {
     const built = buildPromptContent(attachments, text)
     if (!built.ok) {
       const failure = new Error(built.error)
-      throw failure
+      throw failWithAttachments(failure)
     }
     return built.content
   }
@@ -343,6 +366,7 @@ export function createComposerAttachments(deps) {
     attachmentCapability,
     attachmentListOf,
     removeSentAttachments,
+    restoreAttachments,
     attachmentPendingText,
     // Composer-facing attachment operations.
     addAttachmentFiles,

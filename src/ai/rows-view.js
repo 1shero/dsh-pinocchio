@@ -691,13 +691,14 @@ function buildWebProps(row, model) {
     if (meta && typeof meta.url === 'string' && Number.isInteger(meta.statusCode)) {
       return {
         kind: 'fetch',
-        url: meta.url,
+        url: safeHttpUrl(meta.url) || '',
         statusCode: meta.statusCode,
         truncated: Boolean(meta.truncated),
       }
     }
-    const url = typeof args.url === 'string' ? args.url.trim() : ''
-    if (!url) return null
+    const rawUrl = typeof args.url === 'string' ? args.url.trim() : ''
+    const url = safeHttpUrl(rawUrl) || ''
+    if (!rawUrl) return null
     const text = String(row.result || '')
     const statusMatch = /\b(?:HTTP(?:\/[\d.]+)?|status(?:\s*code)?)\s*[:=]?\s*(\d{3})\b/i.exec(text)
     const statusCode = statusMatch ? Number(statusMatch[1]) : 200
@@ -708,7 +709,7 @@ function buildWebProps(row, model) {
     const sources = meta.sources
       .filter((s) => s && typeof s === 'object' && typeof s.url === 'string')
       .map((s) => ({
-        url: s.url,
+        url: safeHttpUrl(s.url) || '',
         title: typeof s.title === 'string' ? s.title : undefined,
         snippet: typeof s.snippet === 'string' ? s.snippet : undefined,
         publishedAt: typeof s.publishedAt === 'string' ? s.publishedAt : undefined,
@@ -2609,18 +2610,21 @@ export function createRowsView(deps) {
           ? h(
               'ol',
               { className: 'fm-ai-web-sources' },
-              webProps.sources.map((src, idx) =>
-                h(
+              webProps.sources.map((src, idx) => {
+                const safeHref = safeHttpUrl(src.url)
+                return h(
                   'li',
                   { key: idx, className: 'fm-ai-web-source' },
-                  h(
-                    'a',
-                    { className: 'fm-ai-link', href: src.url, target: '_blank', rel: 'noopener noreferrer' },
-                    src.title || src.url,
-                  ),
+                  safeHref
+                    ? h(
+                        'a',
+                        { className: 'fm-ai-link', href: safeHref, target: '_blank', rel: 'noopener noreferrer' },
+                        src.title || safeHref,
+                      )
+                    : h('span', { className: 'fm-ai-link' }, src.title || src.url || ''),
                   src.snippet ? h('div', { className: 'fm-ai-web-snippet' }, src.snippet) : null,
-                ),
-              ),
+                )
+              }),
             )
           : !webProps.answer
             ? h('div', { className: 'fm-ai-web-empty' }, '未找到结果')

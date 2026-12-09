@@ -185,6 +185,12 @@ const LEGACY = [
   'test/desktop-cursor-and-tab-detach.unit.mjs',
   'test/toaster-host-fixes.unit.mjs',
   'test/toaster-client-fixes.unit.mjs',
+  'test/wm-ai-p0-host-fixes.unit.mjs',
+  'test/wm-ai-p0-client-fixes.unit.mjs',
+  'test/wm-ai-p1a-host-fixes.unit.mjs',
+  'test/wm-ai-p1b-wm-client.unit.mjs',
+  'test/wm-ai-p1c-ai-transport.unit.mjs',
+  'test/wm-ai-p1d-ai-rendering.unit.mjs',
 ]
 
 const AI = [
@@ -249,6 +255,11 @@ const AI = [
   'test/ai-collapse-anchor.unit.mjs',
   'test/ai-timeline-bookmark-drawer.unit.mjs',
   'test/ai-standards-refactor.unit.mjs',
+  'test/wm-ai-p0-host-fixes.unit.mjs',
+  'test/wm-ai-p0-client-fixes.unit.mjs',
+  'test/wm-ai-p1a-host-fixes.unit.mjs',
+  'test/wm-ai-p1c-ai-transport.unit.mjs',
+  'test/wm-ai-p1d-ai-rendering.unit.mjs',
 ]
 
 // Cross-module cache checks: real disk tiers under a temp FM_CACHE_DIR, fake
@@ -378,6 +389,12 @@ const FAST = [
   'test/desktop-cursor-and-tab-detach.unit.mjs',
   'test/toaster-host-fixes.unit.mjs',
   'test/toaster-client-fixes.unit.mjs',
+  'test/wm-ai-p0-host-fixes.unit.mjs',
+  'test/wm-ai-p0-client-fixes.unit.mjs',
+  'test/wm-ai-p1a-host-fixes.unit.mjs',
+  'test/wm-ai-p1b-wm-client.unit.mjs',
+  'test/wm-ai-p1c-ai-transport.unit.mjs',
+  'test/wm-ai-p1d-ai-rendering.unit.mjs',
 ]
 
 const GROUPS = {

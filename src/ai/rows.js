@@ -500,23 +500,134 @@ function makeProcessRow(atoms, members, turn, live) {
  */
 export function chronologicalRows(list) {
   const rows = Array.isArray(list) ? list : []
-  return rows
-    .map((row, index) => ({ row, index }))
-    .sort((left, right) => {
-      const a = left.row || {}
-      const b = right.row || {}
-      const turnA = Number(a.turn) || 0
-      const turnB = Number(b.turn) || 0
-      if (turnA > 0 && turnB > 0 && turnA !== turnB) return turnA - turnB
-      const timeA = Number(a.time) || 0
-      const timeB = Number(b.time) || 0
-      if (timeA > 0 && timeB > 0 && timeA !== timeB) return timeA - timeB
-      const seqA = Number(a.seq) || 0
-      const seqB = Number(b.seq) || 0
-      if (seqA > 0 && seqB > 0 && seqA !== seqB) return seqA - seqB
-      return left.index - right.index
-    })
-    .map((entry) => entry.row)
+  if (rows.length <= 1) return rows.slice()
+
+  // Build per-turn time and seq envelopes so turnless rows inherit a total-order
+  // key `(effTurn, effTime, effSeq, index)` without violating sort transitivity.
+  const turnStats = new Map()
+  for (const row of rows) {
+    if (!row || typeof row !== 'object') continue
+    const turn = Number(row.turn) || 0
+    if (turn <= 0) continue
+    let st = turnStats.get(turn)
+    if (!st) {
+      st = { turn, minTime: Infinity, maxTime: -Infinity, minSeq: Infinity, maxSeq: -Infinity }
+      turnStats.set(turn, st)
+    }
+    const time = Number(row.time) || 0
+    const seq = Number(row.seq) || 0
+    if (time > 0) {
+      if (time < st.minTime) st.minTime = time
+      if (time > st.maxTime) st.maxTime = time
+    }
+    if (seq > 0) {
+      if (seq < st.minSeq) st.minSeq = seq
+      if (seq > st.maxSeq) st.maxSeq = seq
+    }
+  }
+  const allTurns = Array.from(turnStats.values()).sort((a, b) => a.turn - b.turn)
+  const timedTurns = allTurns.filter((t) => Number.isFinite(t.minTime))
+  const seqTurns = allTurns.filter((t) => Number.isFinite(t.minSeq))
+
+  const bracketTurn = (entries, val, minKey, maxKey) => {
+    if (entries.length === 0) return null
+    if (val < entries[0][minKey]) return entries[0].turn - 0.5
+    let chosen = entries[0]
+    for (let i = 1; i < entries.length; i += 1) {
+      if (entries[i][minKey] <= val) chosen = entries[i]
+    }
+    return val > chosen[maxKey] ? chosen.turn + 0.5 : chosen.turn
+  }
+
+  const rawEffTurn = new Array(rows.length)
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i] || {}
+    const turn = Number(row.turn) || 0
+    if (turn > 0) {
+      rawEffTurn[i] = turn
+      continue
+    }
+    const time = Number(row.time) || 0
+    const seq = Number(row.seq) || 0
+    if (time > 0 && timedTurns.length > 0) {
+      rawEffTurn[i] = bracketTurn(timedTurns, time, 'minTime', 'maxTime')
+    } else if (seq > 0 && seqTurns.length > 0) {
+      rawEffTurn[i] = bracketTurn(seqTurns, seq, 'minSeq', 'maxSeq')
+    } else {
+      rawEffTurn[i] = null
+    }
+  }
+
+  let firstResolved = null
+  for (let i = 0; i < rawEffTurn.length; i += 1) {
+    if (rawEffTurn[i] !== null) {
+      firstResolved = rawEffTurn[i]
+      break
+    }
+  }
+  const effTurn = new Array(rows.length)
+  let prevTurn = firstResolved !== null ? firstResolved - 0.5 : 0
+  for (let i = 0; i < rows.length; i += 1) {
+    if (rawEffTurn[i] !== null) {
+      effTurn[i] = rawEffTurn[i]
+      prevTurn = rawEffTurn[i]
+    } else {
+      effTurn[i] = prevTurn
+    }
+  }
+
+  const anchorsByBucket = new Map()
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i] || {}
+    const time = Number(row.time) || 0
+    const seq = Number(row.seq) || 0
+    if (time > 0 && seq > 0) {
+      const k = effTurn[i]
+      let listBySeq = anchorsByBucket.get(k)
+      if (!listBySeq) {
+        listBySeq = []
+        anchorsByBucket.set(k, listBySeq)
+      }
+      listBySeq.push({ seq, time })
+    }
+  }
+  for (const listBySeq of anchorsByBucket.values()) {
+    listBySeq.sort((a, b) => a.seq - b.seq)
+  }
+
+  const prevInBucket = new Map()
+  const keyed = rows.map((row, index) => {
+    const r = row || {}
+    const k = effTurn[index]
+    const time = Number(r.time) || 0
+    const seq = Number(r.seq) || 0
+    const state = prevInBucket.get(k) || { effTime: 0, effSeq: 0 }
+    let eTime = time
+    if (eTime <= 0) {
+      const anchors = seq > 0 ? anchorsByBucket.get(k) : null
+      if (anchors && anchors.length > 0) {
+        let matched = anchors[0].time
+        for (const a of anchors) {
+          if (a.seq <= seq) matched = a.time
+          else break
+        }
+        eTime = matched
+      } else {
+        eTime = state.effTime
+      }
+    }
+    const eSeq = seq > 0 ? seq : state.effSeq
+    prevInBucket.set(k, { effTime: eTime, effSeq: eSeq })
+    return { row, index, effTurn: k, effTime: eTime, effSeq: eSeq }
+  })
+
+  keyed.sort((a, b) => {
+    if (a.effTurn !== b.effTurn) return a.effTurn - b.effTurn
+    if (a.effTime !== b.effTime) return a.effTime - b.effTime
+    if (a.effSeq !== b.effSeq) return a.effSeq - b.effSeq
+    return a.index - b.index
+  })
+  return keyed.map((entry) => entry.row)
 }
 
 export function rowUsage(row, turnTokens) {

@@ -210,9 +210,13 @@ export function createAiInteractionHistory(deps = {}) {
   /** Hydrate from Host SQLite and perform one-time migration of legacy localStorage items. */
   async function hydrateFromSql(sqlList) {
     const fromSql = (Array.isArray(sqlList) ? sqlList : []).map(sanitizeRecord).filter(Boolean)
+    const inMemory = currentHistory().map(sanitizeRecord).filter(Boolean)
     const legacy = readLegacyLocal()
     const mergedMap = new Map()
     for (const item of fromSql) mergedMap.set(item.id, item)
+    for (const item of inMemory) {
+      if (!mergedMap.has(item.id)) mergedMap.set(item.id, item)
+    }
     const toMigrate = []
     for (const item of legacy) {
       if (!mergedMap.has(item.id)) {
@@ -227,12 +231,16 @@ export function createAiInteractionHistory(deps = {}) {
 
     if (rpc && legacy.length > 0) {
       try {
+        let migratedOk = true
         if (toMigrate.length > 0) {
-          await rpc('notifInteractionSave', { items: toMigrate, migrate: true })
+          const saveRes = await rpc('notifInteractionSave', { items: toMigrate, migrate: true })
+          migratedOk = Boolean(saveRes && saveRes.ok !== false)
         }
-        const storage = safeStorage(getStorage)
-        if (storage && typeof storage.removeItem === 'function') {
-          storage.removeItem(AI_HISTORY_STORAGE_KEY)
+        if (migratedOk) {
+          const storage = safeStorage(getStorage)
+          if (storage && typeof storage.removeItem === 'function') {
+            storage.removeItem(AI_HISTORY_STORAGE_KEY)
+          }
         }
       } catch {
         /* retry migration on next boot */

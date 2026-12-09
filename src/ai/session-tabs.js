@@ -106,6 +106,8 @@ export function createSessionTabs(deps) {
     const dropupRef = React && typeof React.useRef === 'function' ? React.useRef(null) : null
     const [openMenu, setOpenMenu] =
       React && typeof React.useState === 'function' ? React.useState(null) : [null, () => undefined]
+    const [draggingMenu, setDraggingMenu] =
+      React && typeof React.useState === 'function' ? React.useState(null) : [null, () => undefined]
     const [otherLeft, setOtherLeft] =
       React && typeof React.useState === 'function' ? React.useState(10) : [10, () => undefined]
 
@@ -281,11 +283,13 @@ export function createSessionTabs(deps) {
           if (wrapRef && wrapRef.current && wrapRef.current.contains(target)) return
           if (target && target.closest && target.closest('.fm-menu, [role="dialog"], [aria-modal="true"]')) return
           setOpenMenu(null)
+          setDraggingMenu(null)
         }
         const onKeyDown = (event) => {
           if (event && event.key === 'Escape') {
             event.stopPropagation()
             setOpenMenu(null)
+            setDraggingMenu(null)
           }
         }
         document.addEventListener('pointerdown', onPointerDown, true)
@@ -389,6 +393,7 @@ export function createSessionTabs(deps) {
     const toggleDropup = (kind, event) => {
       event.stopPropagation()
       if (focusWindow) focusWindow(win.id)
+      setDraggingMenu(null)
       setOpenMenu((prev) => (prev === kind ? null : kind))
     }
 
@@ -638,7 +643,13 @@ export function createSessionTabs(deps) {
               className:
                 'fm-tabs-dropup fm-tabs-dropup-' + dropupPres.value.menu + (dropupPres.closing ? ' is-closing' : ''),
               'data-fm-tabs-dropup': dropupPres.value.menu,
-              style: dropupPres.value.menu === 'other' ? { left: otherLeft + 'px' } : undefined,
+              style:
+                dropupPres.value.menu === 'other' || draggingMenu === dropupPres.value.menu
+                  ? {
+                      ...(dropupPres.value.menu === 'other' ? { left: otherLeft + 'px' } : {}),
+                      ...(draggingMenu === dropupPres.value.menu ? { opacity: 0, pointerEvents: 'none' } : {}),
+                    }
+                  : undefined,
             },
             dropupPres.value.items.map((item) => {
               const pinned = sessionMeta.isPinned(item.sessionId)
@@ -668,10 +679,15 @@ export function createSessionTabs(deps) {
                     convCache.prefetch(item.sessionId).catch(() => {})
                   },
                   onDragStart: (event) => {
-                    setOpenMenu(null)
+                    // Keep the dropup node mounted (visually hidden) until dragend so the browser delivers dragend.
+                    setDraggingMenu(dropupPres.value.menu)
                     startItemDrag(event, item, { isSole: !isOther })
                   },
-                  onDragEnd: (event) => finishItemDrag(event, item),
+                  onDragEnd: (event) => {
+                    setDraggingMenu(null)
+                    setOpenMenu(null)
+                    finishItemDrag(event, item)
+                  },
                   onClick: (event) => {
                     event.stopPropagation()
                     setOpenMenu(null)

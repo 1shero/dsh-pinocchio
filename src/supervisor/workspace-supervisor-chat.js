@@ -412,6 +412,23 @@ export function createSupervisorChatView(deps = {}) {
     const mentionDrillRef = React.useRef(null)
     const activeWorkspaceRef = React.useRef(workspaceId)
     activeWorkspaceRef.current = workspaceId
+    const mountedRef = React.useRef(true)
+    React.useEffect(
+      () => () => {
+        mountedRef.current = false
+      },
+      [],
+    )
+    const chatStateSeqRef = React.useRef(0)
+    const chatSessionsSeqRef = React.useRef(0)
+    const memoryLoadSeqRef = React.useRef(0)
+    const staleScanSeqRef = React.useRef(0)
+    const organizePreviewSeqRef = React.useRef(0)
+    const sendLockRef = React.useRef(false)
+    const withdrawLockRef = React.useRef(false)
+    const staleArchiveLockRef = React.useRef(false)
+    const organizeExecLockRef = React.useRef(false)
+    const memorySavingRef = React.useRef(false)
     const convModelRef = React.useRef(reducer.createConversation(null))
     const followCursorRef = React.useRef(0)
     const followedSessionRef = React.useRef(null)
@@ -426,8 +443,10 @@ export function createSupervisorChatView(deps = {}) {
 
     const loadChatState = React.useCallback(async () => {
       if (!rpc) return null
+      const reqSeq = (chatStateSeqRef.current += 1)
       try {
         const res = await rpc('supervisorChatState', { workspaceId })
+        if (!mountedRef.current || reqSeq !== chatStateSeqRef.current) return null
         if (!res || typeof res !== 'object') return null
         setChatState((prev) => ({
           ...prev,
@@ -437,6 +456,7 @@ export function createSupervisorChatView(deps = {}) {
         setChatError(null)
         return res
       } catch (error) {
+        if (!mountedRef.current || reqSeq !== chatStateSeqRef.current) return null
         setChatError(String((error && error.message) || error || '读取总管会话状态失败').slice(0, 200))
         return null
       }
@@ -444,8 +464,10 @@ export function createSupervisorChatView(deps = {}) {
 
     const loadChatSessions = React.useCallback(async () => {
       if (!rpc) return null
+      const reqSeq = (chatSessionsSeqRef.current += 1)
       try {
         const res = await rpc('supervisorChatSessions', { op: 'list', includeArchived: true })
+        if (!mountedRef.current || reqSeq !== chatSessionsSeqRef.current) return null
         if (!res || typeof res !== 'object') return null
         setChatState((prev) => ({
           ...prev,
@@ -472,7 +494,9 @@ export function createSupervisorChatView(deps = {}) {
       const pending = Promise.resolve(rpc('supervisorChatSessions', { op: 'ensure' }))
         .then((res) => {
           const sid = res && res.sessionId ? String(res.sessionId) : ''
-          if (sid) {
+          if (sid && mountedRef.current) {
+            chatStateSeqRef.current += 1
+            chatSessionsSeqRef.current += 1
             chatStateRef.current = Object.assign({}, chatStateRef.current, { sessionId: sid })
             setChatState((prev) => (prev.sessionId === sid ? prev : Object.assign({}, prev, { sessionId: sid })))
           }
@@ -488,9 +512,19 @@ export function createSupervisorChatView(deps = {}) {
 
     const loadMemoryAndLogs = React.useCallback(async () => {
       if (!rpc) return null
-      setMemoryData((prev) => Object.assign({}, prev, { loading: true, error: null }))
+      const reqSeq = (memoryLoadSeqRef.current += 1)
+      const targetWsId = workspaceId ? String(workspaceId) : ''
+      setMemoryData((prev) =>
+        Object.assign({}, prev, {
+          loading: true,
+          error: null,
+          ...(prev.workspaceLoadedId !== targetWsId ? { workspaceLoadedId: '', workspaceContent: '' } : {}),
+        }),
+      )
       try {
-        const res = await rpc('supervisorMemory', { op: 'read', workspaceId, limit: 80 })
+        const res = await rpc('supervisorMemory', { op: 'read', workspaceId: targetWsId, limit: 80 })
+        if (!mountedRef.current || reqSeq !== memoryLoadSeqRef.current) return null
+        if (String(activeWorkspaceRef.current || '') !== targetWsId) return null
         const mem = res && res.memory ? res.memory : {}
         const logs = res && res.logs ? res.logs : {}
         setMemoryData((prev) => ({
@@ -499,12 +533,14 @@ export function createSupervisorChatView(deps = {}) {
           error: null,
           globalContent: mem.global && typeof mem.global.content === 'string' ? mem.global.content : '',
           workspaceContent: mem.workspace && typeof mem.workspace.content === 'string' ? mem.workspace.content : '',
-          workspaceLoadedId: workspaceId,
+          workspaceLoadedId: targetWsId,
           messages: logs.messages && Array.isArray(logs.messages.entries) ? logs.messages.entries : [],
           operations: logs.operations && Array.isArray(logs.operations.entries) ? logs.operations.entries : [],
         }))
         return res
       } catch (error) {
+        if (!mountedRef.current || reqSeq !== memoryLoadSeqRef.current) return null
+        if (String(activeWorkspaceRef.current || '') !== targetWsId) return null
         setMemoryData((prev) =>
           Object.assign({}, prev, {
             loading: false,
@@ -521,10 +557,16 @@ export function createSupervisorChatView(deps = {}) {
     }, [chatMode, workspaceId, loadChatState])
 
     React.useEffect(() => {
-      if (!workspaceId) {
-        setStaleCard(null)
-        setOrganizeCard(null)
-      }
+      staleScanSeqRef.current += 1
+      organizePreviewSeqRef.current += 1
+      memoryLoadSeqRef.current += 1
+      setStaleCard(null)
+      setOrganizeCard(null)
+      setMemoryData((prev) =>
+        prev.workspaceLoadedId || prev.workspaceContent
+          ? Object.assign({}, prev, { workspaceLoadedId: '', workspaceContent: '' })
+          : prev,
+      )
     }, [workspaceId])
 
     React.useEffect(() => {
@@ -562,6 +604,7 @@ export function createSupervisorChatView(deps = {}) {
       if (chatMode !== 'chat' || !rpc || !sid) {
         followedSessionRef.current = null
         followCursorRef.current = 0
+        pollNowRef.current = null
         const blank = reducer.createConversation(null)
         convModelRef.current = blank
         setConv(blank)
@@ -570,6 +613,10 @@ export function createSupervisorChatView(deps = {}) {
 
       let alive = true
       let timer = 0
+      let pollInFlight = false
+      let pollPending = false
+      let recoveryCount = 0
+      let lastRecoveryAt = 0
       followedSessionRef.current = sid
       followCursorRef.current = 0
       convModelRef.current = reducer.createConversation(sid)
@@ -587,17 +634,61 @@ export function createSupervisorChatView(deps = {}) {
 
       const pollOnce = async () => {
         if (!alive || followedSessionRef.current !== sid) return
+        if (pollInFlight) {
+          pollPending = true
+          return
+        }
+        pollInFlight = true
         try {
           const drained = await rpc('sessionDrain', { sessionId: sid, cursor: followCursorRef.current })
           if (!alive || followedSessionRef.current !== sid) return
           if (drained && typeof drained === 'object') {
-            if (Number.isFinite(Number(drained.cursor))) followCursorRef.current = Number(drained.cursor)
-            if (Array.isArray(drained.frames) && drained.frames.length > 0) {
-              applyFramesBatch(drained.frames)
+            const frames = Array.isArray(drained.frames) ? drained.frames : []
+            if (drained.reset === true) {
+              followCursorRef.current = 0
+              const hasSnapshot = frames.some((f) => f && f.type === 'snapshot')
+              if (!hasSnapshot && convModelRef.current) {
+                convModelRef.current.live = null
+              }
+            }
+            if (frames.length > 0) {
+              applyFramesBatch(frames)
+            }
+            const nextCursor = Number(drained.cursor)
+            if (Number.isFinite(nextCursor)) {
+              followCursorRef.current =
+                drained.reset === true ? nextCursor : Math.max(followCursorRef.current, nextCursor)
+            }
+            if (drained.missing === true || drained.finished === true) {
+              const cooldownMs =
+                recoveryCount === 0 ? 0 : Math.min(10000, 1000 * Math.pow(2, Math.min(recoveryCount - 1, 4)))
+              const nowTs = Date.now()
+              if (nowTs - lastRecoveryAt >= cooldownMs) {
+                lastRecoveryAt = nowTs
+                recoveryCount += 1
+                followCursorRef.current = 0
+                try {
+                  const restarted = await rpc('sessionFollow', { sessionId: sid, activate: true })
+                  if (!alive || followedSessionRef.current !== sid) return
+                  if (restarted && Array.isArray(restarted.frames) && restarted.frames.length > 0) {
+                    applyFramesBatch(restarted.frames)
+                  }
+                } catch {
+                  /* Best effort follow recovery. */
+                }
+              }
+            } else {
+              recoveryCount = 0
             }
           }
         } catch {
           /* Best effort drain. */
+        } finally {
+          pollInFlight = false
+        }
+        if (pollPending && alive && followedSessionRef.current === sid) {
+          pollPending = false
+          await pollOnce()
         }
       }
       pollNowRef.current = pollOnce
@@ -658,6 +749,7 @@ export function createSupervisorChatView(deps = {}) {
       return () => {
         alive = false
         if (timer) clearTimeout(timer)
+        if (pollNowRef.current === pollOnce) pollNowRef.current = null
         Promise.resolve(rpc('sessionStop', { sessionId: sid })).catch(() => {})
       }
     }, [chatMode, chatState.sessionId, reportCompletedReplies])
@@ -1268,55 +1360,81 @@ export function createSupervisorChatView(deps = {}) {
     }
 
     const busy = Boolean(sending || (conv && (conv.activeTurn > 0 || conv.live)))
+    const activeSid = String(chatState.sessionId || '').trim()
     const activeTurns = React.useMemo(
-      () => (Array.isArray(chatState.turns) ? chatState.turns.filter((t) => t && !t.rolledBackAt) : []),
-      [chatState.turns],
+      () =>
+        Array.isArray(chatState.turns)
+          ? chatState.turns.filter(
+              (t) => t && !t.rolledBackAt && (!t.sessionId || (activeSid && String(t.sessionId).trim() === activeSid)),
+            )
+          : [],
+      [chatState.turns, activeSid],
     )
     const latestActiveTurn = activeTurns.length > 0 ? activeTurns[activeTurns.length - 1] : null
 
+    function folderKeyForOp(op) {
+      if (!op || typeof op !== 'object') return ''
+      const rawDir = op.kind === 'mkdir' ? op.path || '' : op.toDir || ''
+      if (rawDir) {
+        return String(rawDir).replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
+      }
+      if (op.kind === 'mkdir') {
+        const rel = String(op.relativePath || op.folder || '')
+          .replace(/\\/g, '/')
+          .replace(/^\/+|\/+$/g, '')
+        return rel ? rel.toLowerCase() : ''
+      }
+      const relTo = String(op.relativeTo || '')
+        .replace(/\\/g, '/')
+        .replace(/^\/+/, '')
+      const seg = relTo.split('/')[0] || ''
+      return seg ? seg.toLowerCase() : ''
+    }
+
     async function handleSend() {
-      if (chatMode !== 'chat' || !rpc || sending) return
+      if (chatMode !== 'chat' || !rpc || sending || sendLockRef.current) return
       const rawText = String(inputTextRef.current || '')
       const clean = rawText.trim()
       const currentAttachments = attachmentsRef.current
       if (!clean && currentAttachments.length === 0) return
 
-      // Intercept complete Host slash commands (matching AI panel composer).
-      if (
-        clean.startsWith('/') &&
-        currentAttachments.length === 0 &&
-        (slashAdapter.commandsEnabled || slashAdapter.skillsEnabled)
-      ) {
-        const sid = (chatStateRef.current && chatStateRef.current.sessionId) || (await ensureActiveSessionId())
-        if (sid) {
-          const catalog = validSlashCatalogFor(sid) || (await fetchSlashCatalogFor(sid))
-          const cmd = catalog && !catalog.blocked && !catalog.error ? commandLineAt(clean, catalog) : null
-          if (cmd) {
-            const start = Math.max(0, rawText.indexOf(clean))
-            const span = { start, end: Math.min(rawText.length, start + clean.length) }
-            if (cmd.hint && cmd.bare) {
-              const claimed = consumeSlashSpan(rawText, span)
-              const inserted = insertSlash(claimed.text, { start: claimed.caret, end: claimed.caret }, cmd.name)
-              setInputText(inserted.text)
-              caretRef.current = inserted.caret
-              restoreInputCaret(inserted.caret)
-              return
-            }
-            if (cmd.hint || cmd.bare) {
-              setSlashMenuState(null)
-              await executeSlashLine(sid, cmd.line, span, rawText)
-              return
+      sendLockRef.current = true
+      try {
+        // Intercept complete Host slash commands (matching AI panel composer).
+        if (
+          clean.startsWith('/') &&
+          currentAttachments.length === 0 &&
+          (slashAdapter.commandsEnabled || slashAdapter.skillsEnabled)
+        ) {
+          const sid = (chatStateRef.current && chatStateRef.current.sessionId) || (await ensureActiveSessionId())
+          if (sid) {
+            const catalog = validSlashCatalogFor(sid) || (await fetchSlashCatalogFor(sid))
+            const cmd = catalog && !catalog.blocked && !catalog.error ? commandLineAt(clean, catalog) : null
+            if (cmd) {
+              const start = Math.max(0, rawText.indexOf(clean))
+              const span = { start, end: Math.min(rawText.length, start + clean.length) }
+              if (cmd.hint && cmd.bare) {
+                const claimed = consumeSlashSpan(rawText, span)
+                const inserted = insertSlash(claimed.text, { start: claimed.caret, end: claimed.caret }, cmd.name)
+                setInputText(inserted.text)
+                caretRef.current = inserted.caret
+                restoreInputCaret(inserted.caret)
+                return
+              }
+              if (cmd.hint || cmd.bare) {
+                setSlashMenuState(null)
+                await executeSlashLine(sid, cmd.line, span, rawText)
+                return
+              }
             }
           }
         }
-      }
 
-      setSending(true)
-      setChatError(null)
-      setSlashMenuState(null)
-      setMentionMenuState(null)
-      onClearStaleError()
-      try {
+        setSending(true)
+        setChatError(null)
+        setSlashMenuState(null)
+        setMentionMenuState(null)
+        onClearStaleError()
         let targetSessionId =
           chatStateRef.current && chatStateRef.current.sessionId ? String(chatStateRef.current.sessionId) : ''
         let uploadedAttachments = []
@@ -1343,6 +1461,7 @@ export function createSupervisorChatView(deps = {}) {
         attachmentsRef.current = []
         setAttachments([])
         onRefsChange([])
+        chatStateSeqRef.current += 1
         await loadChatState()
         if (typeof pollNowRef.current === 'function') await pollNowRef.current()
       } catch (error) {
@@ -1356,6 +1475,7 @@ export function createSupervisorChatView(deps = {}) {
         }
         setChatError(message.slice(0, 220))
       } finally {
+        sendLockRef.current = false
         setSending(false)
       }
     }
@@ -1373,6 +1493,8 @@ export function createSupervisorChatView(deps = {}) {
       if (!rpc) return
       try {
         await rpc('supervisorChatReset', { reason: 'user-reset' })
+        chatStateSeqRef.current += 1
+        chatSessionsSeqRef.current += 1
         const blank = reducer.createConversation(null)
         convModelRef.current = blank
         setConv(blank)
@@ -1393,6 +1515,8 @@ export function createSupervisorChatView(deps = {}) {
       setSessionsBusyId(targetSessionId)
       try {
         const res = await rpc('supervisorChatSessions', { op: 'switch', sessionId: targetSessionId })
+        chatStateSeqRef.current += 1
+        chatSessionsSeqRef.current += 1
         if (res && typeof res === 'object') {
           setChatState((prev) => ({
             ...prev,
@@ -1424,6 +1548,8 @@ export function createSupervisorChatView(deps = {}) {
           op: archive ? 'archive' : 'unarchive',
           sessionId: targetSessionId,
         })
+        chatStateSeqRef.current += 1
+        chatSessionsSeqRef.current += 1
         if (res && typeof res === 'object') {
           setChatState((prev) => ({
             ...prev,
@@ -1486,7 +1612,8 @@ export function createSupervisorChatView(deps = {}) {
     }
 
     async function handleConfirmWithdraw() {
-      if (!rpc || !withdrawCard || !withdrawCard.turnId || withdrawCard.confirming) return
+      if (!rpc || !withdrawCard || !withdrawCard.turnId || withdrawCard.confirming || withdrawLockRef.current) return
+      withdrawLockRef.current = true
       setWithdrawCard((prev) => Object.assign({}, prev, { confirming: true, error: null }))
       try {
         const res = await rpc('supervisorChatWithdraw', { turnId: withdrawCard.turnId, preview: false })
@@ -1499,15 +1626,33 @@ export function createSupervisorChatView(deps = {}) {
           )
           return
         }
-        setWithdrawCard(null)
+        const rolledList = Array.isArray(res.rolledBackOps) ? res.rolledBackOps : []
+        const failedList = Array.isArray(res.failedOps) ? res.failedOps : []
         if (typeof res.refillText === 'string' && res.refillText) {
           setInputText(res.refillText)
         }
         if (Array.isArray(res.refillRefs)) {
           onRefsChange(mergeSupervisorRefs([], res.refillRefs))
         }
-        const rolledCount = Array.isArray(res.rolledBackOps) ? res.rolledBackOps.length : 0
-        setTip(rolledCount > 0 ? `已撤回消息并同步回退 ${rolledCount} 项变更` : '已撤回该轮消息并回填输入框')
+        if (failedList.length > 0) {
+          const errDetail = String(
+            (failedList[0] && (failedList[0].error || failedList[0].message)) || '部分变更回退失败',
+          )
+          setWithdrawCard((prev) =>
+            prev
+              ? Object.assign({}, prev, {
+                  confirming: false,
+                  error: `已撤回消息（回退 ${rolledList.length} 项），但有 ${failedList.length} 项变更回退失败：${errDetail}`,
+                })
+              : prev,
+          )
+          setTip(`消息已撤回，但有 ${failedList.length} 项变更回退失败：${errDetail}`)
+        } else {
+          setWithdrawCard(null)
+          setTip(
+            rolledList.length > 0 ? `已撤回消息并同步回退 ${rolledList.length} 项变更` : '已撤回该轮消息并回填输入框',
+          )
+        }
         await loadChatState()
         if (drawerKind === 'memory' || drawerKind === 'logs') await loadMemoryAndLogs()
         onRefreshWorkspaces()
@@ -1518,13 +1663,18 @@ export function createSupervisorChatView(deps = {}) {
             error: String((error && error.message) || error || '撤回执行失败').slice(0, 200),
           }),
         )
+      } finally {
+        withdrawLockRef.current = false
       }
     }
 
     async function runStaleScan(staleDays = 7, scope = workspaceId ? 'focused' : 'all') {
       if (!rpc || !workspaceId) return
+      const reqSeq = (staleScanSeqRef.current += 1)
+      const reqWsId = String(workspaceId)
       setStaleCard({
         loading: true,
+        workspaceId: reqWsId,
         staleDays,
         workspaceScope: scope,
         candidates: [],
@@ -1535,12 +1685,15 @@ export function createSupervisorChatView(deps = {}) {
       try {
         const res = await rpc('supervisorStaleSessions', {
           op: 'scan',
-          workspaceId: scope === 'focused' ? workspaceId : '',
+          workspaceId: scope === 'focused' ? reqWsId : '',
           staleDays,
         })
+        if (!mountedRef.current || reqSeq !== staleScanSeqRef.current) return
+        if (String(activeWorkspaceRef.current || '') !== reqWsId) return
         const candidates = res && Array.isArray(res.candidates) ? res.candidates : []
         setStaleCard({
           loading: false,
+          workspaceId: reqWsId,
           staleDays: (res && res.staleDays) || staleDays,
           workspaceScope: scope,
           candidates,
@@ -1549,30 +1702,65 @@ export function createSupervisorChatView(deps = {}) {
           error: null,
         })
       } catch (error) {
+        if (!mountedRef.current || reqSeq !== staleScanSeqRef.current) return
+        if (String(activeWorkspaceRef.current || '') !== reqWsId) return
         setStaleCard((prev) =>
-          Object.assign({}, prev, {
-            loading: false,
-            error: String((error && error.message) || error || '扫描过时会话失败').slice(0, 200),
-          }),
+          prev
+            ? Object.assign({}, prev, {
+                loading: false,
+                error: String((error && error.message) || error || '扫描过时会话失败').slice(0, 200),
+              })
+            : prev,
         )
       }
     }
 
     async function handleConfirmStaleArchive() {
-      if (!rpc || !staleCard || staleCard.archiving) return
+      if (!rpc || !staleCard || staleCard.archiving || staleArchiveLockRef.current) return
       const chosen = Array.isArray(staleCard.selectedIds) ? staleCard.selectedIds : []
       if (chosen.length === 0) return
+      const targetWsId = staleCard.workspaceId || workspaceId || ''
+      staleArchiveLockRef.current = true
       setStaleCard((prev) => Object.assign({}, prev, { archiving: true, error: null }))
       try {
         const res = await rpc('supervisorStaleSessions', {
           op: 'archive',
           sessionIds: chosen,
-          workspaceId: staleCard.workspaceScope === 'focused' ? workspaceId : '',
+          workspaceId: staleCard.workspaceScope === 'focused' ? targetWsId : '',
           turnId: latestActiveTurn ? latestActiveTurn.turnId : null,
         })
-        const archivedCount = res && Array.isArray(res.archived) ? res.archived.length : 0
-        setStaleCard(null)
-        setTip(`已批量归档 ${archivedCount} 个过时会话`)
+        const archivedList = res && Array.isArray(res.archived) ? res.archived : []
+        const failedList = res && Array.isArray(res.failed) ? res.failed : []
+        if ((res && res.ok === false) || failedList.length > 0) {
+          const failedIds = new Set(failedList.map((item) => item && item.sessionId).filter(Boolean))
+          const firstErr = String(
+            (failedList[0] && (failedList[0].error || failedList[0].message)) ||
+              (res && res.error) ||
+              '部分会话归档失败',
+          )
+          const msg =
+            archivedList.length > 0
+              ? `已归档 ${archivedList.length} 个，${failedList.length} 个失败：${firstErr}`
+              : `归档失败：${firstErr}`
+          setStaleCard((prev) =>
+            prev
+              ? Object.assign({}, prev, {
+                  archiving: false,
+                  candidates:
+                    failedIds.size > 0
+                      ? (prev.candidates || []).filter((c) => failedIds.has(c.sessionId))
+                      : prev.candidates,
+                  selectedIds:
+                    failedIds.size > 0 ? (prev.selectedIds || []).filter((id) => failedIds.has(id)) : prev.selectedIds,
+                  error: msg,
+                })
+              : prev,
+          )
+          setTip(msg)
+        } else {
+          setStaleCard(null)
+          setTip(`已批量归档 ${archivedList.length} 个过时会话`)
+        }
         await loadChatState()
         if (drawerKind === 'memory' || drawerKind === 'logs') await loadMemoryAndLogs()
         onRefreshWorkspaces()
@@ -1583,6 +1771,8 @@ export function createSupervisorChatView(deps = {}) {
             error: String((error && error.message) || error || '批量归档失败').slice(0, 200),
           }),
         )
+      } finally {
+        staleArchiveLockRef.current = false
       }
     }
 
@@ -1591,10 +1781,13 @@ export function createSupervisorChatView(deps = {}) {
         setTip('请先在中栏选择一个工作区，再预览文件整理方案')
         return
       }
+      const reqSeq = (organizePreviewSeqRef.current += 1)
+      const reqWsId = String(workspaceId)
+      const reqWsTitle = workspaceTitle
       setOrganizeCard({
         loading: true,
-        workspaceId,
-        workspaceTitle,
+        workspaceId: reqWsId,
+        workspaceTitle: reqWsTitle,
         workspaceRoot: '',
         operations: [],
         selectedIds: [],
@@ -1602,12 +1795,14 @@ export function createSupervisorChatView(deps = {}) {
         error: null,
       })
       try {
-        const res = await rpc('supervisorOrganizeFiles', { op: 'preview', workspaceId })
+        const res = await rpc('supervisorOrganizeFiles', { op: 'preview', workspaceId: reqWsId })
+        if (!mountedRef.current || reqSeq !== organizePreviewSeqRef.current) return
+        if (String(activeWorkspaceRef.current || '') !== reqWsId) return
         const ops = res && Array.isArray(res.operations) ? res.operations : []
         setOrganizeCard({
           loading: false,
-          workspaceId: (res && res.workspaceId) || workspaceId,
-          workspaceTitle: (res && res.workspaceTitle) || workspaceTitle,
+          workspaceId: (res && res.workspaceId) || reqWsId,
+          workspaceTitle: (res && res.workspaceTitle) || reqWsTitle,
           workspaceRoot: (res && res.workspaceRoot) || '',
           operations: ops,
           selectedIds: ops.map((op) => op.id),
@@ -1615,10 +1810,12 @@ export function createSupervisorChatView(deps = {}) {
           error: null,
         })
       } catch (error) {
+        if (!mountedRef.current || reqSeq !== organizePreviewSeqRef.current) return
+        if (String(activeWorkspaceRef.current || '') !== reqWsId) return
         setOrganizeCard({
           loading: false,
-          workspaceId,
-          workspaceTitle,
+          workspaceId: reqWsId,
+          workspaceTitle: reqWsTitle,
           workspaceRoot: '',
           operations: [],
           selectedIds: [],
@@ -1629,21 +1826,31 @@ export function createSupervisorChatView(deps = {}) {
     }
 
     async function handleExecuteOrganize() {
-      if (!rpc || !organizeCard || organizeCard.executing) return
+      if (!rpc || !organizeCard || organizeCard.executing || organizeExecLockRef.current) return
       const chosenSet = new Set(organizeCard.selectedIds || [])
-      const neededFolders = new Set()
       const allOps = Array.isArray(organizeCard.operations) ? organizeCard.operations : []
+      const availableMkdirKeys = new Set()
+      const selectedMkdirKeys = new Set()
       for (const op of allOps) {
-        if (op.kind === 'move' && chosenSet.has(op.id)) {
-          if (op.toDir) neededFolders.add(String(op.toDir).toLowerCase())
+        if (op && op.kind === 'mkdir') {
+          const fk = folderKeyForOp(op)
+          if (fk) {
+            availableMkdirKeys.add(fk)
+            if (chosenSet.has(op.id)) selectedMkdirKeys.add(fk)
+          }
         }
       }
       const chosenOps = allOps.filter((op) => {
-        if (op.kind === 'mkdir') return chosenSet.has(op.id) || neededFolders.has(String(op.path || '').toLowerCase())
-        return chosenSet.has(op.id)
+        if (!op || !chosenSet.has(op.id)) return false
+        if (op.kind === 'move') {
+          const fk = folderKeyForOp(op)
+          if (fk && availableMkdirKeys.has(fk) && !selectedMkdirKeys.has(fk)) return false
+        }
+        return true
       })
       if (chosenOps.length === 0) return
 
+      organizeExecLockRef.current = true
       setOrganizeCard((prev) => Object.assign({}, prev, { executing: true, error: null }))
       const opJobId = 'sup-org-' + Date.now().toString(36) + '-' + (organizeJobSeq += 1)
       if (notificationCenter && typeof notificationCenter.upsertTask === 'function') {
@@ -1669,20 +1876,54 @@ export function createSupervisorChatView(deps = {}) {
           operations: chosenOps,
           turnId: latestActiveTurn ? latestActiveTurn.turnId : null,
         })
-        const doneCount = res && Array.isArray(res.done) ? res.done.length : 0
-        setOrganizeCard(null)
-        if (notificationCenter && typeof notificationCenter.settleTask === 'function') {
-          notificationCenter.settleTask(opJobId, {
-            kind: 'supervisorOrganize',
-            label: `已完成 ${doneCount} 项工作区文件整理`,
-            status: 'done',
-            totalItems: chosenOps.length,
-            completedItems: chosenOps.length,
-            detailText: '可 Ctrl+Z 或在对话中撤回回退',
-            currentName: organizeCard.workspaceTitle || '',
-          })
+        const doneList = res && Array.isArray(res.done) ? res.done : []
+        const failedList = res && Array.isArray(res.failed) ? res.failed : []
+        const doneCount = doneList.length
+        const hasFailures = (res && res.ok === false) || failedList.length > 0
+        if (hasFailures) {
+          const firstErr = String(
+            (failedList[0] && (failedList[0].error || failedList[0].message)) || (res && res.error) || '部分操作失败',
+          )
+          const msg =
+            doneCount > 0
+              ? `已完成 ${doneCount} 项，${failedList.length} 项失败：${firstErr}`
+              : `工作区文件整理失败：${firstErr}`
+          if (notificationCenter && typeof notificationCenter.settleTask === 'function') {
+            notificationCenter.settleTask(opJobId, {
+              kind: 'supervisorOrganize',
+              label: doneCount > 0 ? `文件整理部分失败（${doneCount}/${chosenOps.length}）` : '工作区文件整理失败',
+              status: 'error',
+              totalItems: chosenOps.length,
+              completedItems: doneCount,
+              detailText: msg,
+              currentName: organizeCard.workspaceTitle || '',
+            })
+          } else {
+            setTip(msg)
+          }
+          setOrganizeCard((prev) =>
+            prev
+              ? Object.assign({}, prev, {
+                  executing: false,
+                  error: msg,
+                })
+              : prev,
+          )
         } else {
-          setTip(`已完成 ${doneCount} 项工作区文件整理（可 Ctrl+Z 或撤回回退）`)
+          setOrganizeCard(null)
+          if (notificationCenter && typeof notificationCenter.settleTask === 'function') {
+            notificationCenter.settleTask(opJobId, {
+              kind: 'supervisorOrganize',
+              label: `已完成 ${doneCount} 项工作区文件整理`,
+              status: 'done',
+              totalItems: chosenOps.length,
+              completedItems: doneCount,
+              detailText: '可 Ctrl+Z 或在对话中撤回回退',
+              currentName: organizeCard.workspaceTitle || '',
+            })
+          } else {
+            setTip(`已完成 ${doneCount} 项工作区文件整理（可 Ctrl+Z 或撤回回退）`)
+          }
         }
         await loadChatState()
         if (drawerKind === 'memory' || drawerKind === 'logs') await loadMemoryAndLogs()
@@ -1704,18 +1945,33 @@ export function createSupervisorChatView(deps = {}) {
             error: errMsg,
           }),
         )
+      } finally {
+        organizeExecLockRef.current = false
       }
     }
 
     async function handleSaveMemory(scope) {
-      if (!rpc || memoryData.saving) return
+      if (!rpc || memoryData.saving || memorySavingRef.current) return
+      const targetWsId = workspaceId ? String(workspaceId) : ''
+      if (scope === 'workspace') {
+        if (
+          !targetWsId ||
+          memoryData.loading ||
+          memoryData.workspaceLoadedId !== targetWsId ||
+          String(activeWorkspaceRef.current || '') !== targetWsId
+        ) {
+          setTip('当前工作区记忆尚未加载完成，请稍后再保存')
+          return
+        }
+      }
+      memorySavingRef.current = true
       const content = scope === 'workspace' ? memoryData.workspaceContent : memoryData.globalContent
       setMemoryData((prev) => Object.assign({}, prev, { saving: true, error: null }))
       try {
         await rpc('supervisorMemory', {
           op: 'save',
           scope,
-          workspaceId: scope === 'workspace' ? workspaceId : '',
+          workspaceId: scope === 'workspace' ? targetWsId : '',
           workspaceTitle: scope === 'workspace' ? workspaceTitle : '',
           content,
         })
@@ -1730,6 +1986,7 @@ export function createSupervisorChatView(deps = {}) {
           }),
         )
       } finally {
+        memorySavingRef.current = false
         setMemoryData((prev) => Object.assign({}, prev, { saving: false }))
       }
     }
@@ -2009,6 +2266,9 @@ export function createSupervisorChatView(deps = {}) {
                 className: 'fm-wm-sup-memory-input',
                 'data-fm-wm-sup-memory-editor': memoryScopeTab,
                 rows: 5,
+                disabled:
+                  memoryScopeTab === 'workspace' &&
+                  (!workspaceId || memoryData.loading || memoryData.workspaceLoadedId !== workspaceId),
                 value: memoryScopeTab === 'workspace' ? memoryData.workspaceContent : memoryData.globalContent,
                 placeholder:
                   memoryScopeTab === 'workspace'
@@ -2033,7 +2293,10 @@ export function createSupervisorChatView(deps = {}) {
                     type: 'button',
                     className: 'fm-wm-sup-mini-btn primary',
                     'data-fm-wm-sup-memory-save': memoryScopeTab,
-                    disabled: memoryData.saving || (memoryScopeTab === 'workspace' && !workspaceId),
+                    disabled:
+                      memoryData.saving ||
+                      (memoryScopeTab === 'workspace' &&
+                        (!workspaceId || memoryData.loading || memoryData.workspaceLoadedId !== workspaceId)),
                     onClick: () => handleSaveMemory(memoryScopeTab),
                   },
                   memoryData.saving ? '保存中…' : '保存记忆',
@@ -2239,9 +2502,34 @@ export function createSupervisorChatView(deps = {}) {
                         onChange: () => {
                           setOrganizeCard((prev) => {
                             if (!prev) return prev
+                            const ops = Array.isArray(prev.operations) ? prev.operations : []
                             const nextSet = new Set(prev.selectedIds || [])
-                            if (nextSet.has(op.id)) nextSet.delete(op.id)
-                            else nextSet.add(op.id)
+                            const willCheck = !nextSet.has(op.id)
+                            if (willCheck) {
+                              nextSet.add(op.id)
+                              if (op.kind === 'move') {
+                                const fk = folderKeyForOp(op)
+                                if (fk) {
+                                  for (const candidate of ops) {
+                                    if (candidate && candidate.kind === 'mkdir' && folderKeyForOp(candidate) === fk) {
+                                      nextSet.add(candidate.id)
+                                    }
+                                  }
+                                }
+                              }
+                            } else {
+                              nextSet.delete(op.id)
+                              if (op.kind === 'mkdir') {
+                                const fk = folderKeyForOp(op)
+                                if (fk) {
+                                  for (const candidate of ops) {
+                                    if (candidate && candidate.kind === 'move' && folderKeyForOp(candidate) === fk) {
+                                      nextSet.delete(candidate.id)
+                                    }
+                                  }
+                                }
+                              }
+                            }
                             return Object.assign({}, prev, { selectedIds: Array.from(nextSet) })
                           })
                         },
@@ -2508,7 +2796,7 @@ export function createSupervisorChatView(deps = {}) {
         rows.map((row, idx) => {
           if (!row) return null
           if (row.kind === 'user') {
-            const matchedTurn = matchTurnForUserRow(row, activeTurns, userRowCounter)
+            const matchedTurn = matchTurnForUserRow(row, activeTurns, userRowCounter, activeSid)
             userRowCounter += 1
             const displayText = stripInjectedSupervisorContext(row.text || '')
             const turnRefs = matchedTurn && Array.isArray(matchedTurn.refs) ? matchedTurn.refs : []

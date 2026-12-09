@@ -196,9 +196,21 @@ export function createTurnSearchBar(deps) {
     const [historyItems, setHistoryItems] = React.useState([])
     const inputRef = React.useRef(null)
     const aiInputRef = React.useRef(null)
-    const tokenRef = React.useRef(0)
+    const tokenBySessionRef = React.useRef(null)
     const lastSessionRef = React.useRef(sessionId)
     const mountedRef = React.useRef(true)
+
+    const tokenMap = () => {
+      if (!tokenBySessionRef.current) tokenBySessionRef.current = new Map()
+      return tokenBySessionRef.current
+    }
+    const currentTokenFor = (sid) => (sid ? tokenMap().get(sid) || 0 : 0)
+    const nextTokenFor = (sid) => {
+      if (!sid) return 0
+      const next = currentTokenFor(sid) + 1
+      tokenMap().set(sid, next)
+      return next
+    }
 
     const persistPatch = (patch, targetSid = sessionId) => {
       if (targetSid && turnSummaryClient && typeof turnSummaryClient.setSearchState === 'function') {
@@ -280,7 +292,6 @@ export function createTurnSearchBar(deps) {
       React.useEffect(() => {
         if (lastSessionRef.current !== sessionId) {
           lastSessionRef.current = sessionId
-          tokenRef.current += 1
           const restored = readSaved(sessionId)
           setQueryRaw(restored.query)
           setAiOpenRaw(restored.aiOpen && aiSearchEnabled)
@@ -304,7 +315,7 @@ export function createTurnSearchBar(deps) {
 
       React.useEffect(() => {
         if (!aiSearchEnabled) {
-          tokenRef.current += 1
+          nextTokenFor(sessionId)
           setAiOpen(false)
           setAiState({ loading: false, query: '', mode: '', matches: [], error: '', cached: false })
         }
@@ -317,7 +328,7 @@ export function createTurnSearchBar(deps) {
     const turnByNum = new Map(turns.map((t) => [t.turn, t]))
 
     const closeAiCuration = () => {
-      tokenRef.current += 1
+      nextTokenFor(sessionId)
       setAiOpen(false)
       setAiState({ loading: false, query: '', mode: '', matches: [], error: '', cached: false })
     }
@@ -339,8 +350,7 @@ export function createTurnSearchBar(deps) {
       const reqSessionId = sessionId
       const cleanPrompt = String(rawInstruction !== undefined ? rawInstruction : aiPrompt || query).trim()
       if (!cleanPrompt || !reqSessionId || typeof rpc !== 'function') return
-      const myToken = tokenRef.current + 1
-      tokenRef.current = myToken
+      const myToken = nextTokenFor(reqSessionId)
       setAiState({ loading: true, query: cleanPrompt, mode: '', matches: [], error: '', cached: false }, reqSessionId)
 
       const promptLocalHits = filterTurnsLocally(turns, cleanPrompt)
@@ -364,7 +374,7 @@ export function createTurnSearchBar(deps) {
           localCandidateTurns,
           turnsDigest,
         })
-        if (mountedRef.current && tokenRef.current !== myToken) return
+        if (currentTokenFor(reqSessionId) !== myToken) return
         if (res && res.ok) {
           setAiState(
             {
@@ -408,7 +418,7 @@ export function createTurnSearchBar(deps) {
           )
         }
       } catch (error) {
-        if (mountedRef.current && tokenRef.current !== myToken) return
+        if (currentTokenFor(reqSessionId) !== myToken) return
         setAiState(
           {
             loading: false,

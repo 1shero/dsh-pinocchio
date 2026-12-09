@@ -648,6 +648,8 @@ export function createAiUnitView(deps) {
           }
         })
       }, [turnSummaryClient, sessionId])
+    }
+    if (useEffectSafe) {
       useEffectSafe(() => {
         setCompressToast(null)
         setDiagToast(null)
@@ -679,6 +681,9 @@ export function createAiUnitView(deps) {
           }
           clearCompactDiagWatchdog()
           clearVscrollIdle()
+          if (typeof thumbDragCleanupRef.current === 'function') {
+            thumbDragCleanupRef.current()
+          }
           vscrollStateRef.current.visible = false
           vscrollStateRef.current.hot = false
           vscrollStateRef.current.thumbHover = false
@@ -1034,6 +1039,8 @@ export function createAiUnitView(deps) {
     // Row memo state: the last reconciled list (identity reuse) and the latest
     // callback closures. Both persist across renders; see row-memo.js.
     const rowMemoRef = React.useRef({ sessionId: null, rows: [] })
+    const decoratedRowMemoRef = React.useRef({ sessionId: null, rows: [] })
+    const thumbDragCleanupRef = React.useRef(null)
     const rowHandlersRef = React.useRef(null)
     // Per-window derived-row cache; see row-cache.js. Created lazily like the
     // other refs so a remount starts from a clean cache.
@@ -1081,6 +1088,10 @@ export function createAiUnitView(deps) {
       (node) => {
         if (!node) {
           flowUpdateRef.current = null
+          if (frameRef.current && typeof cancelAnimationFrame === 'function') {
+            cancelAnimationFrame(frameRef.current)
+            frameRef.current = 0
+          }
           if (restoreRafRef.current && typeof cancelAnimationFrame === 'function') {
             cancelAnimationFrame(restoreRafRef.current)
             restoreRafRef.current = 0
@@ -1118,6 +1129,7 @@ export function createAiUnitView(deps) {
             old.__fmVscrollCleanup()
             old.__fmVscrollCleanup = null
           }
+          if (old) old.__fmScrollBound = false
           flowNodes.delete(win.id)
           return
         }
@@ -1178,7 +1190,7 @@ export function createAiUnitView(deps) {
             !hasPendingJump &&
             !hasPendingUnpinnedPrepend &&
             !pagingRef.current &&
-            !hasSavedUnpinnedScrollRef.current &&
+            !(hasSavedUnpinnedScrollRef.current && !initialBottomRef.current.restoredSaved) &&
             (!initialBottomRef.current.settled || Boolean(isFlowPinned && isFlowPinned(win.id)))
           if (keepPinned && (Number(node.scrollHeight) || 0) > (Number(node.clientHeight) || 0) + 1) {
             const gapNow =
@@ -1295,8 +1307,13 @@ export function createAiUnitView(deps) {
         node.addEventListener('pointermove', onFlowPointerMove, { passive: true })
         node.addEventListener('pointerleave', onFlowPointerLeave, { passive: true })
         node.__fmVscrollCleanup = () => {
-          node.removeEventListener('pointermove', onFlowPointerMove)
-          node.removeEventListener('pointerleave', onFlowPointerLeave)
+          if (typeof node.removeEventListener === 'function') {
+            node.removeEventListener('scroll', onScroll)
+            node.removeEventListener('wheel', onUserScrollIntent)
+            node.removeEventListener('touchmove', onUserScrollIntent)
+            node.removeEventListener('pointermove', onFlowPointerMove)
+            node.removeEventListener('pointerleave', onFlowPointerLeave)
+          }
         }
         if (typeof ResizeObserver !== 'undefined') {
           const observer = new ResizeObserver(update)
@@ -1453,8 +1470,9 @@ export function createAiUnitView(deps) {
       return mountId
     }
     if (ds.liveReasoningOpenTurn > 0 && !(live && live.reasoning)) {
-      for (const row of derivedRows) {
-        if (!row) continue
+      for (let i = derivedRows.length - 1; i >= 0; i -= 1) {
+        const row = derivedRows[i]
+        if (!row || Number(row.turn) !== ds.liveReasoningOpenTurn) continue
         if (row.kind === 'process' || row.kind === 'tool-group') {
           const match = (row.rows || []).find(
             (member) =>
@@ -1661,7 +1679,11 @@ export function createAiUnitView(deps) {
               }
             }
           } else if (activePrependAnchor) {
-            const pinnedNow = Boolean(!hasSavedUnpinnedScroll && isFlowPinned && isFlowPinned(win.id))
+            const pinnedNow = Boolean(
+              !(hasSavedUnpinnedScroll && !initialBottomRef.current.restoredSaved) &&
+              isFlowPinned &&
+              isFlowPinned(win.id),
+            )
             if (activePrependAnchor.wasPinned && pinnedNow) {
               if ((flow.scrollHeight || 0) - (flow.scrollTop || 0) - (flow.clientHeight || 0) > 1) {
                 flow.scrollTop = flow.scrollHeight
@@ -1723,7 +1745,7 @@ export function createAiUnitView(deps) {
               }
             }
           } else if (
-            !hasSavedUnpinnedScroll &&
+            !(hasSavedUnpinnedScroll && !initialBottomRef.current.restoredSaved) &&
             isFlowPinned &&
             isFlowPinned(win.id) &&
             (flow.scrollHeight || 0) - (flow.scrollTop || 0) - (flow.clientHeight || 0) > 1
@@ -2634,7 +2656,10 @@ export function createAiUnitView(deps) {
       derivedRows,
       latestUserRowKey,
       compactMode,
+      effectiveCompactMode,
       foldLongUserPref,
+      pureFloatMode,
+      forkAtSeq,
       effectiveUserExpandedSeqs,
       effectiveUserFoldedSeqs,
       effectiveUserForcedSeqs,
@@ -2836,7 +2861,8 @@ export function createAiUnitView(deps) {
       (sessionPagingAnchor && sessionPagingAnchor.key) ||
       (!pagingAnchor && getPagingAnchorKey ? getPagingAnchorKey(win.id) : '')
     const bottomPinnedForWindow = Boolean(
-      !hasSavedUnpinnedScroll && (!initialBottomRef.current.settled || (isFlowPinned && isFlowPinned(win.id))),
+      !(hasSavedUnpinnedScroll && !initialBottomRef.current.restoredSaved) &&
+      (!initialBottomRef.current.settled || (isFlowPinned && isFlowPinned(win.id))),
     )
     const activeRestoreGuard =
       anchorGuardRef.current &&
@@ -3145,19 +3171,25 @@ export function createAiUnitView(deps) {
         changedMetaByTurn: chapterTurnMetaMap,
       })
 
-    const decoratedFlowRows = useMemoSafe(
-      () => decorateFlowRows(effectiveCollapsedPhaseIds),
-      [
-        visibleDerivedRows,
-        sessionPhases,
-        timelineTurns,
-        effectiveCollapsedPhaseIds,
-        effectiveInlineConfirm,
-        effectivePhaseChaptersEnabled,
-        chapterTurnMetaMap,
-        phaseTick,
-      ],
-    )
+    const decoratedFlowRows = useMemoSafe(() => {
+      const raw = decorateFlowRows(effectiveCollapsedPhaseIds)
+      if (decoratedRowMemoRef.current.sessionId !== sessionId) {
+        decoratedRowMemoRef.current = { sessionId, rows: [] }
+      }
+      const reconciled = reconcileRows(decoratedRowMemoRef.current.rows, raw)
+      decoratedRowMemoRef.current.rows = reconciled
+      return reconciled
+    }, [
+      visibleDerivedRows,
+      sessionId,
+      sessionPhases,
+      timelineTurns,
+      effectiveCollapsedPhaseIds,
+      effectiveInlineConfirm,
+      effectivePhaseChaptersEnabled,
+      chapterTurnMetaMap,
+      phaseTick,
+    ])
     decoratedFlowRowsRef.current = decoratedFlowRows
     // Center the virtual window directly on the saved session-switch anchor,
     // the bottom (when pinned), or the prepended paging anchor BEFORE paint so
@@ -4084,7 +4116,10 @@ export function createAiUnitView(deps) {
               typeof slotEl.getBoundingClientRect === 'function'
                 ? Math.max(0, Math.round(slotEl.getBoundingClientRect().height || 0))
                 : 0
-            const safeTop = effectivePhaseChaptersEnabled ? Math.max(54, slotH + 14) : 12
+            const isPhaseRow =
+              typeof pending.rowKey === 'string' &&
+              (pending.rowKey.startsWith('phase-header:') || pending.rowKey.startsWith('phase-collapsed:'))
+            const safeTop = isPhaseRow ? 12 : effectivePhaseChaptersEnabled ? Math.max(54, slotH + 14) : 12
             const measureAlignedTop = (el) => {
               const fRect = flow.getBoundingClientRect()
               const tRect = el.getBoundingClientRect()
@@ -4310,6 +4345,8 @@ export function createAiUnitView(deps) {
     const dragThumb = (event) => {
       event.preventDefault()
       event.stopPropagation()
+      if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return
+      if (typeof thumbDragCleanupRef.current === 'function') thumbDragCleanupRef.current()
       clearAnchorGuard()
       cancelSmoothGlide(true)
       initialBottomRef.current.restoredSaved = true
@@ -4327,6 +4364,7 @@ export function createAiUnitView(deps) {
       vscrollStateRef.current.dragging = true
       vscrollStateRef.current.visible = true
       syncVscrollClasses()
+      let ended = false
       const move = (moveEvent) => {
         const target = startTop + ((moveEvent.clientY - startY) / travel) * range
         if (setFlowPinned && target < range - 24) {
@@ -4336,14 +4374,18 @@ export function createAiUnitView(deps) {
         node.scrollTop = target
       }
       const up = () => {
+        if (ended) return
+        ended = true
         window.removeEventListener('pointermove', move)
         window.removeEventListener('pointerup', up)
         window.removeEventListener('pointercancel', up)
         window.removeEventListener('blur', up)
+        thumbDragCleanupRef.current = null
         vscrollStateRef.current.dragging = false
         syncVscrollClasses()
         armVscrollIdle()
       }
+      thumbDragCleanupRef.current = up
       window.addEventListener('pointermove', move)
       window.addEventListener('pointerup', up)
       window.addEventListener('pointercancel', up)
@@ -4355,7 +4397,8 @@ export function createAiUnitView(deps) {
       scrollInfo.scrollHeight > viewport + 1 &&
       (initialBottomRef.current.settled || hasSavedUnpinnedScroll)
     const isPinnedToBottom =
-      !hasSavedUnpinnedScroll && (!initialBottomRef.current.settled || Boolean(isFlowPinned && isFlowPinned(win.id)))
+      !(hasSavedUnpinnedScroll && !initialBottomRef.current.restoredSaved) &&
+      (!initialBottomRef.current.settled || Boolean(isFlowPinned && isFlowPinned(win.id)))
     const distanceFromBottom = scrollInfo.scrollHeight - scrollInfo.top - viewport
     const showJump = hasVerticalOverflow && !isPinnedToBottom && distanceFromBottom > 24
     const effectiveReturnJump =
@@ -4401,6 +4444,11 @@ export function createAiUnitView(deps) {
       if (!snap) return
       clearPreJumpReturn()
       if (snap.returnPinned) {
+        initialBottomRef.current.settled = true
+        initialBottomRef.current.restoredSaved = true
+        if (scrollMemory && flowScrollKeyRef.current) {
+          scrollMemory.set(flowScrollKeyRef.current, { top: 0, pinned: true })
+        }
         if (scrollToEnd) scrollToEnd(win.id, true)
         return
       }
@@ -4589,6 +4637,11 @@ export function createAiUnitView(deps) {
           keepTimelineOpen: true,
         })
         return
+      }
+      initialBottomRef.current.settled = true
+      initialBottomRef.current.restoredSaved = true
+      if (scrollMemory && flowScrollKeyRef.current) {
+        scrollMemory.set(flowScrollKeyRef.current, { top: 0, pinned: true })
       }
       if (scrollToEnd) scrollToEnd(win.id, true)
     }
@@ -5529,10 +5582,12 @@ export function createAiUnitView(deps) {
                         messageId: 'live:' + (live.turn || 'current'),
                         blockIndex: 0,
                         running: true,
-                        controlledOpen: ds.liveReasoningOpenTurn === (Number(live.turn) || activeTurn || 1),
+                        controlledOpen:
+                          (Number(live.turn) || activeTurn || 0) > 0 &&
+                          ds.liveReasoningOpenTurn === (Number(live.turn) || activeTurn || 0),
                         onUserOpenChange: (nextOpen) => {
-                          const liveTurnNum = Number(live.turn) || activeTurn || 1
-                          if (nextOpen) {
+                          const liveTurnNum = Number(live.turn) || activeTurn || 0
+                          if (nextOpen && liveTurnNum > 0) {
                             const existing = new Set()
                             for (const r of rows) {
                               if (hasReasoningBlock(r) && r.key) existing.add(r.key)
@@ -5617,6 +5672,9 @@ export function createAiUnitView(deps) {
                         initialBottomRef.current.settled = true
                         initialBottomRef.current.restoredSaved = true
                         applyTailCushionPx(0)
+                        if (scrollMemory && flowScrollKeyRef.current) {
+                          scrollMemory.set(flowScrollKeyRef.current, { top: 0, pinned: true })
+                        }
                         if (scrollToEnd) scrollToEnd(win.id, true)
                       },
                     },

@@ -389,8 +389,13 @@ export function assistantPreviewLines(processRows, answerText) {
 export function cardLiveContent(row, options) {
   const settings = options || {}
   const busy = settings.busy === undefined ? isBusy(row) : Boolean(settings.busy)
-  const localLive = settings.localLive && typeof settings.localLive === 'object' ? settings.localLive : null
-  const cachedProcess = Array.isArray(settings.cachedProcess) ? settings.cachedProcess : []
+  const rawLocalLive = settings.localLive && typeof settings.localLive === 'object' ? settings.localLive : null
+  const activeSid = activeSessionId(row)
+  const localLive =
+    rawLocalLive && rawLocalLive.sessionId && activeSid && String(rawLocalLive.sessionId) !== String(activeSid)
+      ? null
+      : rawLocalLive
+  const rawCachedProcess = Array.isArray(settings.cachedProcess) ? settings.cachedProcess : []
   const fixtureText = typeof settings.fixtureText === 'string' ? settings.fixtureText : ''
   const hostLive = hostLiveFor(row, busy)
   const metric = (row && row.metric) || {}
@@ -408,9 +413,11 @@ export function cardLiveContent(row, options) {
     // and the cached rows belong to an older attempt, so do not use any of them.
     return { text: String(committed), process: [] }
   }
-  const localText = localLiveTextFor(row, localLive, fixtureText)
-  const localProcess = localLiveProcessFor(localLive)
-  const ownsLocalContent = localLiveOwnsContent(localLive, cachedProcess, localText)
+  const activeLocalLive = localDone && hostIsNewer ? null : localLive
+  const cachedProcess = localDone && hostIsNewer ? [] : rawCachedProcess
+  const localText = localLiveTextFor(row, activeLocalLive, fixtureText)
+  const localProcess = localLiveProcessFor(activeLocalLive)
+  const ownsLocalContent = localLiveOwnsContent(activeLocalLive, cachedProcess, localText)
   const hostProcess = hostProcessRows(hostLive)
 
   let text = ownsLocalContent ? localText : hostLive && hostLive.text ? String(hostLive.text) : ''
@@ -703,6 +710,7 @@ export function groupSessionRows(sessions, pinnedIds) {
   const ids = new Set(list.map((session) => String(session.id)))
   const children = new Map()
   for (const session of list) {
+    if (!isSubagentSession(session)) continue
     const parent = session.parentSessionId ? String(session.parentSessionId) : ''
     if (!parent || !ids.has(parent) || parent === String(session.id)) continue
     if (!children.has(parent)) children.set(parent, [])
@@ -730,7 +738,7 @@ export function groupSessionRows(sessions, pinnedIds) {
   for (let index = 0; index < list.length; index += 1) {
     const session = list[index]
     const parent = session.parentSessionId ? String(session.parentSessionId) : ''
-    if (parent && ids.has(parent) && parent !== String(session.id)) continue
+    if (isSubagentSession(session) && parent && ids.has(parent) && parent !== String(session.id)) continue
     roots.push({ session, index, pinRank: sessionPinRank(session, pinnedIds) })
   }
   roots.sort((left, right) => {
@@ -1269,6 +1277,7 @@ export function sessionReference(session, workspaceId) {
     // subagent boundary even if a future caller bypasses the view planner.
     parentSessionId: session.parentSessionId ? String(session.parentSessionId) : null,
     origin: session.origin === 'subagent' ? 'subagent' : null,
+    workspaceMember: session.workspaceMember === true,
   }
 }
 

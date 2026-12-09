@@ -125,13 +125,39 @@ export function createWorkspacePanel(deps) {
       return () => observer.disconnect()
     }, [docked, items.length, hasCustomPos, props.x, props.y, open, height])
 
+    // Clean up any active floating dock drag if dock transitions or component unmounts.
+    React.useEffect(() => {
+      if ((docked || items.length === 0) && dragRef.current && typeof dragRef.current.cancel === 'function') {
+        dragRef.current.cancel()
+      }
+    }, [docked, items.length === 0])
+
+    React.useEffect(
+      () => () => {
+        if (dragRef.current && typeof dragRef.current.cancel === 'function') {
+          dragRef.current.cancel()
+        }
+      },
+      [],
+    )
+
     if (items.length === 0 || docked) return null
 
-    function clearListeners() {
-      window.removeEventListener('pointermove', onPointerMove, true)
-      window.removeEventListener('pointerup', finishDrag, true)
-      window.removeEventListener('pointercancel', finishDrag, true)
-      window.removeEventListener('blur', finishDrag)
+    function cancelDrag() {
+      const active = dragRef.current
+      if (!active) return
+      dragRef.current = null
+      shield.hide()
+      if (typeof active.cleanup === 'function') active.cleanup()
+      if (active.node) {
+        active.node.classList.remove('fm-ws-dragging')
+        if (active.origStyle) {
+          active.node.style.left = active.origStyle.left
+          active.node.style.top = active.origStyle.top
+          active.node.style.bottom = active.origStyle.bottom
+          active.node.style.height = active.origStyle.height
+        }
+      }
     }
 
     function finishDrag() {
@@ -139,7 +165,7 @@ export function createWorkspacePanel(deps) {
       if (!active) return
       dragRef.current = null
       shield.hide()
-      clearListeners()
+      if (typeof active.cleanup === 'function') active.cleanup()
       if (active.node) active.node.classList.remove('fm-ws-dragging')
       if (!active.moved) return
       if (active.kind === 'move') {
@@ -220,7 +246,7 @@ export function createWorkspacePanel(deps) {
     }
 
     function beginInteraction(event, kind) {
-      if (event.button !== 0) return
+      if (event.button !== 0 || typeof window === 'undefined') return
       if (
         kind === 'move' &&
         event.target &&
@@ -231,6 +257,9 @@ export function createWorkspacePanel(deps) {
       }
       event.stopPropagation()
       event.preventDefault()
+      if (dragRef.current && typeof dragRef.current.cancel === 'function') {
+        dragRef.current.cancel()
+      }
       const node = panelRef.current
       const canvas = node && node.parentElement
       if (!node || !canvas) return
@@ -240,6 +269,19 @@ export function createWorkspacePanel(deps) {
       const startTop = Math.max(0, Math.round(panelRect.top - canvasRect.top))
       const panelWidth = Math.round(panelRect.width) || WORKSPACE_DOCK_WIDTH
       const panelHeight = Math.round(panelRect.height) || (open ? height : 34)
+      const onKey = (keyEvent) => {
+        if (!keyEvent || keyEvent.key !== 'Escape') return
+        keyEvent.preventDefault()
+        keyEvent.stopPropagation()
+        cancelDrag()
+      }
+      const cleanup = () => {
+        window.removeEventListener('pointermove', onPointerMove, true)
+        window.removeEventListener('pointerup', finishDrag, true)
+        window.removeEventListener('pointercancel', finishDrag, true)
+        window.removeEventListener('blur', finishDrag)
+        window.removeEventListener('keydown', onKey, true)
+      }
       dragRef.current = {
         kind,
         node,
@@ -260,6 +302,14 @@ export function createWorkspacePanel(deps) {
         currentTop: startTop,
         currentHeight: height,
         moved: false,
+        origStyle: {
+          left: node.style.left,
+          top: node.style.top,
+          bottom: node.style.bottom,
+          height: node.style.height,
+        },
+        cleanup,
+        cancel: cancelDrag,
       }
       if (kind === 'move') node.classList.add('fm-ws-dragging')
       // Drag shield keeps pointer events inside the document when crossing PDF
@@ -269,6 +319,7 @@ export function createWorkspacePanel(deps) {
       window.addEventListener('pointerup', finishDrag, true)
       window.addEventListener('pointercancel', finishDrag, true)
       window.addEventListener('blur', finishDrag)
+      window.addEventListener('keydown', onKey, true)
     }
 
     const panelStyle = hasCustomPos
@@ -369,11 +420,27 @@ export function createWorkspacePanel(deps) {
     const undockDragRef = React.useRef(null)
     const resizeRef = React.useRef(null)
 
+    const abortActiveTopbarGestures = () => {
+      if (undockDragRef.current && typeof undockDragRef.current.cancel === 'function') {
+        undockDragRef.current.cancel()
+      }
+      if (resizeRef.current && typeof resizeRef.current.cancel === 'function') {
+        resizeRef.current.cancel()
+      }
+    }
+
     React.useEffect(() => {
       if (!docked || managerOpen || items.length === 0) {
+        abortActiveTopbarGestures()
         setPopoverOpen(false)
       }
     }, [docked, managerOpen, items.length])
+
+    React.useEffect(() => {
+      if (!popoverOpen) abortActiveTopbarGestures()
+    }, [popoverOpen])
+
+    React.useEffect(() => () => abortActiveTopbarGestures(), [])
 
     React.useEffect(() => {
       if (!popoverOpen || typeof document === 'undefined') return undefined
@@ -391,7 +458,9 @@ export function createWorkspacePanel(deps) {
       }
       const onKey = (event) => {
         if (event.key !== 'Escape') return
+        event.preventDefault()
         event.stopPropagation()
+        abortActiveTopbarGestures()
         setPopoverOpen(false)
       }
       document.addEventListener('pointerdown', onDown, true)
@@ -404,20 +473,33 @@ export function createWorkspacePanel(deps) {
 
     if (!docked || managerOpen || items.length === 0) return null
 
-    function clearUndockListeners() {
-      window.removeEventListener('pointermove', onUndockMove, true)
-      window.removeEventListener('pointerup', finishUndockDrag, true)
-      window.removeEventListener('pointercancel', finishUndockDrag, true)
-      window.removeEventListener('blur', finishUndockDrag)
+    function cancelUndockDrag() {
+      const active = undockDragRef.current
+      if (!active) return
+      undockDragRef.current = null
+      shield.hide()
+      if (typeof active.cleanup === 'function') active.cleanup()
+      if (active.node) {
+        active.node.classList.remove('fm-ws-dragging')
+        active.node.style.position = ''
+        active.node.style.zIndex = ''
+        active.node.style.width = ''
+        active.node.style.height = ''
+        active.node.style.right = ''
+        active.node.style.bottom = ''
+        active.node.style.left = ''
+        active.node.style.top = ''
+      }
     }
 
     function finishUndockDrag() {
       const active = undockDragRef.current
       if (!active) return
       undockDragRef.current = null
-      clearUndockListeners()
-      if (!active.detached) return
       shield.hide()
+      if (typeof active.cleanup === 'function') active.cleanup()
+      if (active.node) active.node.classList.remove('fm-ws-dragging')
+      if (!active.detached) return
       const canvas = typeof document !== 'undefined' ? document.querySelector('.fm-canvas') : null
       const canvasRect = canvas
         ? canvas.getBoundingClientRect()
@@ -464,10 +546,11 @@ export function createWorkspacePanel(deps) {
     }
 
     function onPopoverHeadDown(event) {
-      if (event.button !== 0) return
+      if (event.button !== 0 || typeof window === 'undefined') return
       if (event.target && typeof event.target.closest === 'function' && event.target.closest('button')) return
       event.stopPropagation()
       event.preventDefault()
+      abortActiveTopbarGestures()
       const node = popoverRef.current
       if (!node) return
       const rect = node.getBoundingClientRect()
@@ -477,6 +560,12 @@ export function createWorkspacePanel(deps) {
         : { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight }
       const panelWidth = Math.round(rect.width) || WORKSPACE_DOCK_WIDTH
       const panelHeight = Math.round(rect.height) || height
+      const cleanup = () => {
+        window.removeEventListener('pointermove', onUndockMove, true)
+        window.removeEventListener('pointerup', finishUndockDrag, true)
+        window.removeEventListener('pointercancel', finishUndockDrag, true)
+        window.removeEventListener('blur', cancelUndockDrag)
+      }
       undockDragRef.current = {
         node,
         pointer: event.pointerId,
@@ -493,18 +582,22 @@ export function createWorkspacePanel(deps) {
         minTop: Math.round(canvasRect.top),
         maxTop: Math.max(Math.round(canvasRect.top), Math.round(canvasRect.bottom - panelHeight)),
         detached: false,
+        cleanup,
+        cancel: cancelUndockDrag,
       }
       window.addEventListener('pointermove', onUndockMove, true)
       window.addEventListener('pointerup', finishUndockDrag, true)
       window.addEventListener('pointercancel', finishUndockDrag, true)
-      window.addEventListener('blur', finishUndockDrag)
+      window.addEventListener('blur', cancelUndockDrag)
     }
 
-    function clearResizeListeners() {
-      window.removeEventListener('pointermove', onPopoverResizeMove, true)
-      window.removeEventListener('pointerup', finishPopoverResize, true)
-      window.removeEventListener('pointercancel', finishPopoverResize, true)
-      window.removeEventListener('blur', finishPopoverResize)
+    function cancelPopoverResize() {
+      const active = resizeRef.current
+      if (!active) return
+      resizeRef.current = null
+      shield.hide()
+      if (typeof active.cleanup === 'function') active.cleanup()
+      if (active.node) active.node.style.height = active.origHeight || ''
     }
 
     function finishPopoverResize() {
@@ -512,7 +605,7 @@ export function createWorkspacePanel(deps) {
       if (!active) return
       resizeRef.current = null
       shield.hide()
-      clearResizeListeners()
+      if (typeof active.cleanup === 'function') active.cleanup()
       if (active.moved) commitDock({ height: active.currentHeight })
     }
 
@@ -534,23 +627,33 @@ export function createWorkspacePanel(deps) {
     }
 
     function onPopoverBottomDown(event) {
-      if (event.button !== 0) return
+      if (event.button !== 0 || typeof window === 'undefined') return
       event.stopPropagation()
       event.preventDefault()
+      abortActiveTopbarGestures()
       const node = popoverRef.current
       if (!node) return
       const rect = node.getBoundingClientRect()
       const startHeight = Math.round(rect.height) || height
       const viewportHeight = typeof window !== 'undefined' ? window.innerHeight : 0
+      const cleanup = () => {
+        window.removeEventListener('pointermove', onPopoverResizeMove, true)
+        window.removeEventListener('pointerup', finishPopoverResize, true)
+        window.removeEventListener('pointercancel', finishPopoverResize, true)
+        window.removeEventListener('blur', finishPopoverResize)
+      }
       resizeRef.current = {
         node,
         pointer: event.pointerId,
         startY: event.clientY,
         startTop: Math.max(0, Math.round(rect.top)),
         startHeight,
+        origHeight: node.style.height,
         maxBottom: viewportHeight > 0 ? Math.max(0, viewportHeight - 8) : undefined,
         currentHeight: startHeight,
         moved: false,
+        cleanup,
+        cancel: cancelPopoverResize,
       }
       shield.show('ns-resize')
       window.addEventListener('pointermove', onPopoverResizeMove, true)

@@ -408,6 +408,11 @@ export function bindPhaseUnitHandlers(rowHandlers, ctx) {
         }
         if (activeSessionRef.current !== reqSessionId) return
         hit = findHit()
+        if (!hit && res && res.ok !== false && Number(res.added) > 0) {
+          await new Promise((r) => setTimeout(r, 0))
+          if (activeSessionRef.current !== reqSessionId) return
+          hit = findHit()
+        }
         if (hit || !res || res.ok === false || !res.hasMore) break
       }
     }
@@ -483,8 +488,9 @@ export function bindPhaseUnitHandlers(rowHandlers, ctx) {
     const pid = phase.phaseId
     const targetTurn = Number(phase.startTurn) || 0
     const loadPage = async () => {
-      if (loadEarlier) await loadEarlier(win.id, { background: true })
-      else if (typeof requestEarlier === 'function') await requestEarlier()
+      if (loadEarlier) return loadEarlier(win.id, { background: true })
+      if (typeof requestEarlier === 'function') return requestEarlier()
+      return null
     }
     if (phase.loaded === false && phaseClient && typeof phaseClient.ensureChapterLoaded === 'function') {
       try {

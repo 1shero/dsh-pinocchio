@@ -295,19 +295,31 @@ export function createNativePendingCard(deps) {
 
   function NativePendingCard(props) {
     const pending = props.pending
-    const [status, setStatus] = React.useState({ status: 'pending', error: '' })
+    const pendingKey = (pending && pending.key) || 'native-pending'
+    const [status, setStatus] = React.useState({ key: pendingKey, status: 'pending', error: '' })
+    const [submitLock] = React.useState({ key: pendingKey, active: false })
+    if (submitLock.key !== pendingKey) {
+      submitLock.key = pendingKey
+      submitLock.active = false
+    }
+    const effectiveStatus =
+      status && status.key === pendingKey ? status : { key: pendingKey, status: 'pending', error: '' }
+    if (status && status.key !== pendingKey) {
+      setStatus(effectiveStatus)
+    }
     const questions = Array.isArray(pending && pending.questions) ? pending.questions : []
-    const busy = status.status === 'submitting'
+    const busy = effectiveStatus.status === 'submitting'
     const respond = (eventId, outcome) => {
-      if (busy) return Promise.resolve({ ok: false, code: 'BUSY', reason: '正在提交' })
-      setStatus({ status: 'submitting', error: '' })
+      if (submitLock.active || busy) return Promise.resolve({ ok: false, code: 'BUSY', reason: '正在提交' })
+      submitLock.active = true
+      setStatus({ key: pendingKey, status: 'submitting', error: '' })
       let action
       if (outcome && outcome.kind === 'result') {
-        action = pending.answer(outcome.value)
+        action = Promise.resolve().then(() => pending.answer(outcome.value))
       } else {
         action = Promise.reject(new Error('应答格式不正确'))
       }
-      return Promise.resolve(action)
+      return action
         .then(() => {
           if (typeof props.onAnswered === 'function') {
             const tid = setTimeout(() => {
@@ -322,16 +334,17 @@ export function createNativePendingCard(deps) {
           return { ok: true }
         })
         .catch((error) => {
+          if (submitLock.key === pendingKey) submitLock.active = false
           const reason = String((error && error.message) || error || '应答失败')
-          setStatus({ status: 'failed', error: reason })
+          setStatus({ key: pendingKey, status: 'failed', error: reason })
           return { ok: false, code: 'NATIVE_PENDING_ANSWER_FAILED', reason }
         })
     }
     const entry = {
-      eventId: pending.key || 'native-pending',
+      eventId: pendingKey,
       kind: pending.kind === 'approval' ? 'approval' : 'question',
-      status: status.status,
-      error: status.error,
+      status: effectiveStatus.status,
+      error: effectiveStatus.error,
       title:
         pending.kind === 'approval'
           ? pending.toolName || '审批请求'

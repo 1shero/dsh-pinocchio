@@ -868,6 +868,7 @@ export function applyTurnTails(rows, options) {
         continue
       }
       ensureRun(turn)
+      run.hasAssistant = true
       run.anchorIndex = index
       run.anchorKey = typeof row.key === 'string' ? row.key : ''
       if (Array.isArray(row.memberKeys)) {
@@ -878,6 +879,10 @@ export function applyTurnTails(rows, options) {
       continue
     }
     if (kind === 'tool' || kind === 'tool-group') {
+      if (turn) {
+        ensureRun(turn)
+        run.hasAssistant = true
+      }
       if (run) {
         run.anchorIndex = index
         run.anchorKey = typeof row.key === 'string' ? row.key : ''

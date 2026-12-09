@@ -54,6 +54,8 @@ export function createPhaseClient(deps = {}) {
   const sessions = new Map()
   const listeners = new Set()
   const pollTimers = new Map()
+  const pollGen = new Map()
+  const lastAnchorsBySession = new Map()
   const pollErrorCounts = new Map()
   const hydrateInflight = new Map()
   let disposed = false
@@ -179,6 +181,7 @@ export function createPhaseClient(deps = {}) {
 
   function stopPoll(sessionId) {
     const sid = String(sessionId || '').trim()
+    if (sid) pollGen.set(sid, (pollGen.get(sid) || 0) + 1)
     const tid = pollTimers.get(sid)
     if (tid) {
       clearTimeout(tid)
@@ -190,17 +193,21 @@ export function createPhaseClient(deps = {}) {
   function schedulePoll(sessionId, loadedTurnAnchors = null, delayMs = pollIntervalMs) {
     const sid = String(sessionId || '').trim()
     if (!sid || disposed || !rpc) return
+    const anchors = Array.isArray(loadedTurnAnchors) ? loadedTurnAnchors : lastAnchorsBySession.get(sid) || null
+    if (Array.isArray(loadedTurnAnchors)) lastAnchorsBySession.set(sid, loadedTurnAnchors)
     const existingTid = pollTimers.get(sid)
     if (existingTid) {
       clearTimeout(existingTid)
       pollTimers.delete(sid)
     }
+    const gen = (pollGen.get(sid) || 0) + 1
+    pollGen.set(sid, gen)
     const tid = setTimeout(async () => {
       pollTimers.delete(sid)
-      if (disposed) return
+      if (disposed || pollGen.get(sid) !== gen) return
       try {
         const res = await rpc('aiPhaseOrganizeStatus', { sessionId: sid })
-        if (disposed) return
+        if (disposed || pollGen.get(sid) !== gen) return
         pollErrorCounts.delete(sid)
         const job = res && res.job ? res.job : null
         const bucket = ensureBucket(sid)
@@ -209,13 +216,14 @@ export function createPhaseClient(deps = {}) {
           bucket.organizeJob = job
           syncRunningTask(sid, job)
           emit(sid)
-          schedulePoll(sid, loadedTurnAnchors, pollIntervalMs)
+          schedulePoll(sid, anchors, pollIntervalMs)
           return
         }
         bucket.organizeJob = null
         if (job && job.status === 'done') {
           if (job.includePhases !== false) {
-            await hydrate(sid, loadedTurnAnchors, { skipReattach: true })
+            await hydrate(sid, anchors, { skipReattach: true })
+            if (disposed || pollGen.get(sid) !== gen) return
           }
           const title = job.scope === 'incremental' ? '章节增量检测完成' : '章节整理完成'
           settleTaskNotice(
@@ -232,11 +240,11 @@ export function createPhaseClient(deps = {}) {
         }
         emit(sid)
       } catch {
-        if (disposed) return
+        if (disposed || pollGen.get(sid) !== gen) return
         const errs = (pollErrorCounts.get(sid) || 0) + 1
         pollErrorCounts.set(sid, errs)
         if (errs < maxPollErrors) {
-          schedulePoll(sid, loadedTurnAnchors, Math.min(pollIntervalMs * 2, 3000))
+          schedulePoll(sid, anchors, Math.min(pollIntervalMs * 2, 3000))
           return
         }
         pollErrorCounts.delete(sid)
@@ -275,6 +283,7 @@ export function createPhaseClient(deps = {}) {
   async function hydrate(sessionId, loadedTurnAnchors = null, opts = {}) {
     const sid = String(sessionId || '').trim()
     if (!sid || !rpc || disposed) return
+    if (Array.isArray(loadedTurnAnchors)) lastAnchorsBySession.set(sid, loadedTurnAnchors)
     const key = sid + '|' + (Array.isArray(loadedTurnAnchors) ? loadedTurnAnchors.length : 0)
     if (hydrateInflight.has(key)) return hydrateInflight.get(key)
 
@@ -317,11 +326,14 @@ export function createPhaseClient(deps = {}) {
     })
     const bucket = ensureBucket(sid)
     if (bucket && res && res.ok && res.job) {
+      const anchors = Array.isArray(opts.loadedTurnAnchors)
+        ? opts.loadedTurnAnchors
+        : lastAnchorsBySession.get(sid) || null
       bucket.organizeJob = res.job.status === 'running' ? res.job : null
       if (res.job.status === 'running') {
         syncRunningTask(sid, res.job)
         emit(sid)
-        schedulePoll(sid, opts.loadedTurnAnchors || null, pollIntervalMs)
+        schedulePoll(sid, anchors, pollIntervalMs)
       } else if (res.job.status === 'done') {
         const title = res.job.scope === 'incremental' ? '章节增量检测完成' : '章节整理完成'
         settleTaskNotice(
@@ -446,11 +458,21 @@ export function createPhaseClient(deps = {}) {
     for (let page = 0; page < maxPages; page += 1) {
       if (disposed) return false
       if (prevMin <= target) return true
-      await loadEarlier()
-      const nextMin = Number(getLoadedMinSeq()) || Infinity
-      if (nextMin <= target) return true
-      if (nextMin >= prevMin) return false
-      prevMin = nextMin
+      const res = await loadEarlier()
+      if (res && typeof res === 'object') {
+        if (res.ok === false) return (Number(getLoadedMinSeq()) || Infinity) <= target
+        const seqFromRes = Number(res.oldestSeq) > 0 ? Number(res.oldestSeq) : Infinity
+        const nextMin = Math.min(Number(getLoadedMinSeq()) || Infinity, seqFromRes)
+        if (nextMin <= target) return true
+        if (res.hasMore === false) return false
+        if (nextMin >= prevMin && !(Number(res.added) > 0)) return false
+        prevMin = nextMin
+      } else {
+        const nextMin = Number(getLoadedMinSeq()) || Infinity
+        if (nextMin <= target) return true
+        if (nextMin >= prevMin) return false
+        prevMin = nextMin
+      }
     }
     return (Number(getLoadedMinSeq()) || Infinity) <= target
   }
@@ -459,6 +481,8 @@ export function createPhaseClient(deps = {}) {
     disposed = true
     for (const tid of pollTimers.values()) clearTimeout(tid)
     pollTimers.clear()
+    pollGen.clear()
+    lastAnchorsBySession.clear()
     pollErrorCounts.clear()
     listeners.clear()
     sessions.clear()

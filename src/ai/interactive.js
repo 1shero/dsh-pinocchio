@@ -79,8 +79,18 @@ function normalizeSelected(value) {
 
 function isAlwaysAllowValue(value) {
   if (typeof value === 'string') {
-    const decision = value.trim().toLowerCase()
-    return decision === 'always-allow' || decision === 'allowed-always' || decision === 'always'
+    const decision = value
+      .trim()
+      .toLowerCase()
+      .replace(/[_\s-]+/g, '-')
+    return (
+      decision === 'always-allow' ||
+      decision === 'allowed-always' ||
+      decision === 'allow-always' ||
+      decision === 'alwaysallow' ||
+      decision === 'allowedalways' ||
+      decision === 'always'
+    )
   }
   return false
 }
@@ -178,7 +188,21 @@ function normalizeRejection(value) {
  * @returns normalized outcome or explicit blocked/invalid result
  */
 export function approvalOutcome(decision) {
-  if (isRecord(decision)) return normalizeOutcome(decision)
+  if (isRecord(decision)) {
+    const normalized = normalizeOutcome(decision)
+    if (!normalized.ok) return normalized
+    if (normalized.outcome.kind === 'next') return normalized
+    if (
+      normalized.outcome.kind === 'result' &&
+      (normalized.outcome.value === 'allowed-once' || normalized.outcome.value === 'rejected')
+    ) {
+      return normalized
+    }
+    return invalid(
+      'INVALID_APPROVAL_DECISION',
+      '审批决定必须是 ' + APPROVAL_DECISIONS.join(' / ') + '；收到 ' + JSON.stringify(decision),
+    )
+  }
   const value = nonEmptyString(decision)
   if (value === 'next' || value === 'delegate') {
     return { ok: true, outcome: { kind: 'next' } }

@@ -4829,11 +4829,28 @@ export default function factory(require) {
       }
     }
 
+    function isSessionDragEvent(event) {
+      const types = event && event.dataTransfer && event.dataTransfer.types
+      if (!types) return true
+      const length = typeof types.length === 'number' ? types.length : 0
+      if (length === 0) return true
+      if (typeof types.contains === 'function') return types.contains('application/x-fm-session')
+      return Array.from(types).includes('application/x-fm-session')
+    }
+
+    function onWindowKeyDown(event) {
+      if (event && event.key === 'Escape') cleanup()
+    }
+
     function cleanup() {
       if (listenersBound && typeof document !== 'undefined') {
         document.removeEventListener('dragover', onDocDragOver, true)
         document.removeEventListener('drop', onDocDrop, true)
         document.removeEventListener('dragend', onDocDragEnd, true)
+        if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+          window.removeEventListener('blur', cleanup)
+          window.removeEventListener('keydown', onWindowKeyDown, true)
+        }
         listenersBound = false
       }
       clearHighlight()
@@ -4842,7 +4859,7 @@ export default function factory(require) {
     }
 
     function onDocDragOver(event) {
-      if (!active) return
+      if (!active || !isSessionDragEvent(event)) return
       active.lastX = Number(event.clientX) || active.lastX
       active.lastY = Number(event.clientY) || active.lastY
       active.lastCtrl = Boolean(event.ctrlKey)
@@ -4898,7 +4915,7 @@ export default function factory(require) {
     }
 
     function onDocDrop(event) {
-      if (!active || active.handled) return
+      if (!active || active.handled || !isSessionDragEvent(event)) return
       const x = Number(event.clientX) || active.lastX
       const y = Number(event.clientY) || active.lastY
       const ctrlKey = Boolean(event.ctrlKey || active.lastCtrl)
@@ -4960,6 +4977,10 @@ export default function factory(require) {
         document.addEventListener('dragover', onDocDragOver, true)
         document.addEventListener('drop', onDocDrop, true)
         document.addEventListener('dragend', onDocDragEnd, true)
+        if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+          window.addEventListener('blur', cleanup)
+          window.addEventListener('keydown', onWindowKeyDown, true)
+        }
         listenersBound = true
       }
     }
@@ -5985,6 +6006,8 @@ export default function factory(require) {
     return ''
   }
 
+  const pendingResumeInflight = new Set()
+
   function syncNativePending() {
     const ui = nativeUiSession()
     if (!ui || !ui.sessionStatus || typeof ui.sessionStatus.getSnapshot !== 'function') return
@@ -6078,12 +6101,31 @@ export default function factory(require) {
       // Answering a native approval/question starts the next Host turn while
       // the panel's poll timer may already have stopped on pendingInput.
       // Re-arm the unit's direct follow so the reply streams in immediately.
-      if (wasNativePending && !next) {
-        sessionActions.followUnit(unit.id, { resume: true }).catch((error) => {
-          trace('native-pending-resume-failed', {
-            message: String((error && error.message) || error),
+      if (wasNativePending && !next && sessionId) {
+        const resumeKey = unit.id + ':' + sessionId
+        if (pendingResumeInflight.has(resumeKey)) continue
+        pendingResumeInflight.add(resumeKey)
+        const unitId = unit.id
+        const expectedSessionId = sessionId
+        Promise.resolve(rpc('sessionState', { sessionId: expectedSessionId }))
+          .then((snap) => {
+            const liveUnit = typeof panelRuntime.unitOf === 'function' ? panelRuntime.unitOf(unitId) : null
+            if (!liveUnit || String(liveUnit.sessionId || '') !== expectedSessionId) return
+            if (liveUnit.ai && liveUnit.ai.nativePending) return
+            if (snap && snap.running === true) {
+              return sessionActions.followUnit(unitId, { resume: true })
+            }
+            panelRuntime.patchAiUnit(unitId, { busy: false, pendingInput: [], idleRounds: 0 })
+            return polling.drain(unitId)
           })
-        })
+          .catch((error) => {
+            trace('native-pending-resume-failed', {
+              message: String((error && error.message) || error),
+            })
+          })
+          .finally(() => {
+            pendingResumeInflight.delete(resumeKey)
+          })
       }
     }
     const openFloats = Array.isArray(state.sidechatFloats) ? state.sidechatFloats : []
@@ -9597,6 +9639,7 @@ export default function factory(require) {
       onSendMessage: sendSidechatFloatMessage,
       onStopSession: stopSidechatFloatSession,
       onUpdateBounds: updateSidechatFloatBounds,
+      shield: dragShield,
     })
     return realSidechatFloatLayer
   }
@@ -11449,28 +11492,70 @@ export default function factory(require) {
               }
               return
             }
-            event.preventDefault()
-            event.stopPropagation()
             if (state.upstreamSelectionBar) {
               event.preventDefault()
+              event.stopPropagation()
               patch({ upstreamSelectionBar: null })
               return
             }
             if (state.upstreamDiag && state.upstreamDiag.open) {
               event.preventDefault()
+              event.stopPropagation()
               upstreamClient.closeDiagnostics()
               return
             }
             if (state.sidechatBubble) {
               event.preventDefault()
+              event.stopPropagation()
               patch({ sidechatBubble: null })
               return
             }
             if (state.sidechatHistoryMenu) {
               event.preventDefault()
+              event.stopPropagation()
               patch({ sidechatHistoryMenu: null })
               return
             }
+            if (state.prismPitch && state.prismPitch.open) {
+              event.preventDefault()
+              event.stopPropagation()
+              if (prismClient && !state.prismPitch.submitting) prismClient.closeGazettePitch()
+              return
+            }
+            if (state.prismPreflight && state.prismPreflight.open) {
+              event.preventDefault()
+              event.stopPropagation()
+              if (prismClient) prismClient.closePreflight()
+              return
+            }
+            if (state.aiUsageLedger && state.aiUsageLedger.open) {
+              event.preventDefault()
+              event.stopPropagation()
+              closeAiUsageLedger()
+              return
+            }
+            if (state.prismSettings && state.prismSettings.open) {
+              event.preventDefault()
+              event.stopPropagation()
+              if (prismClient) prismClient.closeSettings()
+              return
+            }
+            if (state.notifCenterOpen) {
+              // Let NotificationCenterDrawer close its inner settings or drawer.
+              return
+            }
+            if (
+              typeof document !== 'undefined' &&
+              typeof document.querySelector === 'function' &&
+              document.querySelector(
+                '[role="dialog"][aria-modal="true"], [data-gazette-lightbox], .fm-ai-lightbox-backdrop, .fm-balance-popover',
+              )
+            ) {
+              // Let active modal dialogs (orphan patrol, BalanceModals, BalanceWidget, lightboxes) handle Escape.
+              return
+            }
+            event.preventDefault()
+            event.stopPropagation()
             const consumed = workspaceManager.consumeEscape()
             if (!consumed) closeWorkspaceManager()
             return
@@ -11483,9 +11568,25 @@ export default function factory(require) {
           // use the session archive RPC, and a mixed selection does both.
           if (state.managerOpen && event.key === 'Delete' && !state.dialog && !state.menu) {
             if (
+              state.controlCenterOpen ||
+              state.wallpaperPanelOpen ||
+              state.notifCenterOpen ||
+              (state.aiUsageLedger && state.aiUsageLedger.open) ||
+              (state.prismPreflight && state.prismPreflight.open) ||
+              (state.prismPitch && state.prismPitch.open) ||
+              (state.prismSettings && state.prismSettings.open) ||
+              state.upstreamSelectionBar ||
+              (state.upstreamDiag && state.upstreamDiag.open) ||
+              state.sidechatBubble ||
+              state.sidechatHistoryMenu ||
               state.toasterPopover ||
               (state.toasterManager && state.toasterManager.open) ||
-              (state.toasterWizard && state.toasterWizard.open)
+              (state.toasterWizard && state.toasterWizard.open) ||
+              (typeof document !== 'undefined' &&
+                typeof document.querySelector === 'function' &&
+                document.querySelector(
+                  '[role="dialog"][aria-modal="true"], [data-gazette-lightbox], .fm-ai-lightbox-backdrop',
+                ))
             ) {
               return
             }
