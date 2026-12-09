@@ -80,6 +80,23 @@ export function buildLoadedTurnAnchors(turns) {
   }))
 }
 
+export function reconcilePhasesLoadedWithMinSeq(phases, liveMinSeq) {
+  if (!Array.isArray(phases) || phases.length === 0 || !Number.isFinite(liveMinSeq) || liveMinSeq <= 0) {
+    return phases
+  }
+  let changed = false
+  const out = phases.map((p) => {
+    if (!p || !(Number(p.endSeq) > 0)) return p
+    const shouldBeLoaded = Number(p.endSeq) >= liveMinSeq
+    if ((p.loaded !== false) !== shouldBeLoaded) {
+      changed = true
+      return Object.assign({}, p, { loaded: shouldBeLoaded })
+    }
+    return p
+  })
+  return changed ? out : phases
+}
+
 function togglePhaseCollapseOverride(prev, sid, pid) {
   const same = prev.sessionId === sid
   const allCollapsed = same ? Boolean(prev.allCollapsed) : false
@@ -120,8 +137,17 @@ export function bindPhaseUnitHandlers(rowHandlers, ctx) {
     actions,
     setters,
   } = ctx
-  const [stickyStateRef, decoratedRowsRef, heightsRef, flipRef, activeSessionRef, minSeqRef, earliestSeqRef, turnsRef] =
-    refs
+  const [
+    stickyStateRef,
+    decoratedRowsRef,
+    heightsRef,
+    flipRef,
+    activeSessionRef,
+    minSeqRef,
+    earliestSeqRef,
+    turnsRef,
+    collapsedIdsRef,
+  ] = refs
   const [
     applyCushion,
     prepareAnchor,
@@ -402,7 +428,7 @@ export function bindPhaseUnitHandlers(rowHandlers, ctx) {
         if (activeSessionRef.current !== reqSessionId) return
         let res = null
         try {
-          res = await loadEarlier(win.id, { background: true })
+          res = await loadEarlier(win.id, { background: true, preserveScroll: false })
         } catch {
           break
         }
@@ -487,27 +513,44 @@ export function bindPhaseUnitHandlers(rowHandlers, ctx) {
     const reqSessionId = sessionId
     const pid = phase.phaseId
     const targetTurn = Number(phase.startTurn) || 0
+    const targetStartSeq = Number(phase.startSeq) || 0
+    const curMinSeq = Math.min(minSeqRef.current, earliestSeqRef.current)
+    const needsEarlier =
+      phase.loaded === false || (targetStartSeq > 0 && Number.isFinite(curMinSeq) && curMinSeq > targetStartSeq)
+    let loadedAnyPage = false
     const loadPage = async () => {
-      if (loadEarlier) return loadEarlier(win.id, { background: true })
+      loadedAnyPage = true
+      if (loadEarlier) return loadEarlier(win.id, { background: true, preserveScroll: false })
       if (typeof requestEarlier === 'function') return requestEarlier()
       return null
     }
-    if (phase.loaded === false && phaseClient && typeof phaseClient.ensureChapterLoaded === 'function') {
+    if (needsEarlier && phaseClient && typeof phaseClient.ensureChapterLoaded === 'function') {
       try {
         await phaseClient.ensureChapterLoaded({
           sessionId: reqSessionId,
-          targetStartSeq: Number(phase.startSeq) || 0,
+          targetStartSeq,
           loadEarlier: loadPage,
           getLoadedMinSeq: () => Math.min(minSeqRef.current, earliestSeqRef.current),
         })
       } catch {}
-    } else if (phase.loaded === false) {
+    } else if (needsEarlier) {
       try {
         await loadPage()
       } catch {}
     }
     if (activeSessionRef.current !== reqSessionId) return
-    const nextCollapsedIds = new Set(collapsedIds)
+    if (loadedAnyPage && decoratedRowsRef && Array.isArray(decoratedRowsRef.current)) {
+      const hasHeaderNow = decoratedRowsRef.current.some(
+        (r) => r && (r.key === `phase-header:${pid}` || r.key === `phase-collapsed:${pid}`),
+      )
+      if (!hasHeaderNow) {
+        await new Promise((r) => setTimeout(r, 0))
+        if (activeSessionRef.current !== reqSessionId) return
+      }
+    }
+    const liveCollapsed =
+      collapsedIdsRef && collapsedIdsRef.current instanceof Set ? collapsedIdsRef.current : collapsedIds
+    const nextCollapsedIds = new Set(liveCollapsed)
     nextCollapsedIds.delete(pid)
     setCollapsed((prev) => expandPhaseInCollapseState(prev, reqSessionId, pid))
     if (timelineMode && !keepOpen) setTimeline(false)
@@ -515,8 +558,10 @@ export function bindPhaseUnitHandlers(rowHandlers, ctx) {
       align: 'start',
       smooth: true,
       turn: targetTurn,
+      ...(targetStartSeq > 0 ? { seq: targetStartSeq } : {}),
       nextCollapsedIds,
       keepTimelineOpen: keepOpen,
+      ...(needsEarlier ? { awaitRow: true } : {}),
     })
   }
 

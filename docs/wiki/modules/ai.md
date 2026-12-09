@@ -69,7 +69,7 @@ AI 面板是**可选组件**：`pinocchio-ai`（包导出 `dsh-pinocchio/ai`，�
 
 - **`ai/unit-view.js`**：渲染单个 AI 会话单元（同面板支持最多 `AI_MAX_CONCURRENT_UNITS = 4` 个单元并排，`onActivateUnit` 切换本窗输入焦点与 `.fm-ai-active` 高亮）。集成：
   - `ai/row-virtualizer.js`：阈值 30 行、overscan 4、测量型变高虚拟窗口；`AI_CONTENT_MAX_WIDTH = 800` 与 `computeReadingColumnWidth` 保证宽屏恒定 800px 排版测量宽度，宽度调整按比例缩放高度缓存并用 `useLayoutEffect` 同步 `scrollTop`；
-  - `ai/bookmark-drawer.js`：Scheme A 自适应书签大纲抽屉（`BOOKMARK_DOCK_BREAKPOINT = 660px` 自动在停靠与浮层模式间切换，默认宽 276px `[236..420]`）与折叠态悬浮书脊（停靠关闭 `t=0ms` 即刻预留 22px 避免二次重排，滑出后淡入防 Glass 重影）；`onPanelKeyDown` 中 `Escape` 关闭弹窗/搜索不受书签抽屉开关阻塞，组件卸载时同步清理平滑滑动定时器；
+  - `ai/bookmark-drawer.js`：Scheme A 自适应书签大纲抽屉（`BOOKMARK_DOCK_BREAKPOINT = 660px` 自动在停靠与浮层模式间切换，默认宽 276px `[236..420]`）与折叠态悬浮书脊（停靠关闭 `t=0ms` 即刻预留 22px 避免二次重排，滑出后淡入防 Glass 重影）；`unit-view.js` 结合已加载行最小 `seq` 经 `reconcilePhasesLoadedWithMinSeq` 实时同步章节 `loaded` 状态并重测高度，点击未加载或部分加载的较早章节色条时以 `preserveScroll: false` 向前翻页、清理旧 `pagingAnchorKey`、保持离底 `holdMs: 1200` 并通过 `await-row` 等待 `decoratedFlowRows`/`phaseTick` 提交后平滑定位；`onPanelKeyDown` 中 `Escape` 关闭弹窗/搜索不受书签抽屉开关阻塞，组件卸载时同步清理平滑滑动定时器；
   - `SCROLLBAR_SETTLE_MS = 280` 防开窗滚动条闪缩、离底「回到底部」胶囊与底部原生 pending 镜像卡。
 - **`ai/session-tabs.js` & `ai/session-menu.js`**：每窗按 `runtime.activeSessionOf(win.id)` 独立高亮；多并发场景自动将未打开会话收进「其他会话(N)」上拉栏；已归档会话独立收进「已归档(M)」上拉栏（只读浏览，输入区切换为 `.fm-cmd.is-archived` 禁用并提示「已归档会话无法发消息」）；非唯一标签支持拖出拆分为独立 AI 窗口，标签右侧悬浮 `×` 关闭单元/面板/窗口；右键菜单支持置顶、重命名、分叉、归档与移入会话回收站。
 
@@ -101,7 +101,7 @@ AI 面板是**可选组件**：`pinocchio-ai`（包导出 `dsh-pinocchio/ai`，�
   - 向 Agent 传入完整用户输入、首工具调用前的 `initialReasoning`、回复摘要、Git commit 提取结果、时间间隔与落盘 `raw/turn-NNN-*.md` 路径，不确定时允许主动 `read` 原文核实；并输出结构化分块依据 `rationale`（`cutSummary`、`confidence`、`clues` 与 Host 核实的 `inspectedTurns`）；
   - `session_phases` 表通过 `PHASE_SCHEMA_VERSION = 2` 自动忽略旧版 v1 错位章节。
 - **前端编排与防晕折叠**：
-  - `ai/phase-client.js`：协调 `aiPhaseGet` / `OrganizeHistory`（`incremental` / `all` 最多 50 轮 / `recent` 默认 20 轮 / `range`）与 850ms 轮询（容错 5 次瞬态错误），同步推送任务卡至通知中心；
+  - `ai/phase-client.js`：协调 `aiPhaseGet` / `OrganizeHistory`（`incremental` / `all` 最多 50 轮 / `recent` 默认 20 轮 / `range`）与 850ms 轮询（容错 5 次瞬态错误），同步推送任务卡至通知中心；通过 `rememberAnchors` 在轮询期间保留更早的全量锚点（不因旧尾页或空锚点覆盖）、在异步/同步 `done` 时以 `bypassInflight: true` 强制刷新并用按会话递增的 `hydrateGen` 防止较慢的旧 `aiPhaseGet` 响应回退最新章节状态；
   - `ai/phase-editor.js` & `ai/timeline-drag.js`：纯剪辑式边界编辑状态机与 WAAPI FLIP 磁吸分隔条拖拽（成对调用 `dragShield`）；
   - `ai/timeline-view.js` & `ai/phase-organize-modal.js` & `ai/phase-overlay.js`：均懒加载于 `client-ui-overlays.js`；时间线后台自动翻页上限 `TIMELINE_AUTO_SYNC_MAX_PAGES = 20`（`phase-unit-controller.js`），支持浏览态/编辑态切换（内联重命名同步维护 `undoStackRef` 撤销栈）与顶层右键/分块依据浮窗；
   - `ai/phase-sticky-collapse.js` & `ai/collapse-anchor.js`：Scheme B 绘制前同步锚点锁定（`sticky-top` / `header-exact` / `message-click` / `safe-top`）、动态尾部缓冲垫与方向性收起遮罩（`COLLAPSE_EASE = 'cubic-bezier(.32,.72,0,1)'`）；双击切换精简/原文全链路接入 [core/compact-diag.js](../../../src/core/compact-diag.js) 静默诊断探针与 [ui/error-boundary.js](../../../src/ui/error-boundary.js) 错误边界，异常时自动落盘 `localStorage['dsh-fm.compact-diag.v1']` 并可通过 `window.__FM_COMPACT_DIAG__.dump()` 导出。

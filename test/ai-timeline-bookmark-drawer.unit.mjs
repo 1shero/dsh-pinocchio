@@ -23,7 +23,11 @@ import { createTurnSearchBar } from '../src/ai/turn-search.js'
 import { createWindowViewState } from '../src/windows/view-state.js'
 import { createConversationReducer } from '../src/ai/conversation.js'
 import { bindWaterfallStickyHeader } from '../src/ai/phase-sticky-collapse.js'
-import { bindPhaseUnitHandlers, startTimelineHistoryAutoSync } from '../src/ai/phase-unit-controller.js'
+import {
+  bindPhaseUnitHandlers,
+  reconcilePhasesLoadedWithMinSeq,
+  startTimelineHistoryAutoSync,
+} from '../src/ai/phase-unit-controller.js'
 import { createSessionActions } from '../src/ai/session-actions.js'
 import { createAiUnitView } from '../src/ai/unit-view.js'
 import {
@@ -4946,5 +4950,218 @@ await run('Image 1 hint banner CSS & BookmarkSpine primary-turn alignment', () =
   const mainCallout = JSON.stringify(renderBookmarkSpineCallout(h, { tick: ticks[1], left: 24, top: 80 }))
   assert.ok(mainCallout.includes('1 轮 · '), 'loaded callout shows aligned primary turn count')
 })
+
+await run('reconcilePhasesLoadedWithMinSeq syncs loaded flags against live derivedRows min seq', () => {
+  const raw = [
+    { phaseId: 'p-early', startTurn: 1, endTurn: 2, startSeq: 10, endSeq: 80, loaded: false },
+    { phaseId: 'p-mid', startTurn: 3, endTurn: 4, startSeq: 90, endSeq: 160, loaded: false },
+    { phaseId: 'p-tail', startTurn: 5, endTurn: 6, startSeq: 170, endSeq: 240, loaded: true },
+    { phaseId: 'p-noseq', startTurn: 7, endTurn: 8, startSeq: 0, endSeq: 0, loaded: true },
+  ]
+  assert.equal(reconcilePhasesLoadedWithMinSeq(raw, Infinity), raw, 'Infinity minSeq leaves array untouched')
+
+  const afterLoadEarlier = reconcilePhasesLoadedWithMinSeq(raw, 10)
+  assert.equal(afterLoadEarlier[0].loaded, true, 'p-early flips to loaded:true once liveMinSeq <= endSeq')
+  assert.equal(afterLoadEarlier[1].loaded, true, 'p-mid flips to loaded:true once liveMinSeq <= endSeq')
+  assert.equal(afterLoadEarlier[2].loaded, true)
+
+  const partialWindow = reconcilePhasesLoadedWithMinSeq(afterLoadEarlier, 170)
+  assert.equal(partialWindow[0].loaded, false, 'downgrades stale loaded:true when endSeq < liveMinSeq')
+  assert.equal(partialWindow[1].loaded, false)
+  assert.equal(partialWindow[2].loaded, true)
+  assert.equal(partialWindow[3].loaded, true, 'seq-less fallback phase is preserved')
+  assert.equal(reconcilePhasesLoadedWithMinSeq(partialWindow, 170), partialWindow, 'no-op returns same reference')
+})
+
+await run(
+  'jumpChapter pages unloaded & partial chapters with preserveScroll:false, uses fresh scrollToRowKey ref & awaitRow',
+  async () => {
+    const loadCalls = []
+    const staleScrollCalls = []
+    const freshScrollCalls = []
+    const rowHandlers = {}
+    const minRef1 = { current: 300 }
+    const earliestRef1 = { current: 300 }
+    const collapsedIdsRef = { current: new Set(['p-unloaded']) }
+    const decoratedRowsRef = { current: [] }
+    const scrollToRowKeyRef = {
+      current: (...args) => staleScrollCalls.push(args),
+    }
+
+    const ctrl = bindPhaseUnitHandlers(rowHandlers, {
+      win: { id: 'w-spine' },
+      sessionId: 's-spine',
+      phaseClient: {
+        async ensureChapterLoaded({ targetStartSeq, loadEarlier, getLoadedMinSeq }) {
+          let guard = 0
+          while (getLoadedMinSeq() > targetStartSeq && guard < 10) {
+            guard += 1
+            await loadEarlier()
+          }
+          return getLoadedMinSeq() <= targetStartSeq
+        },
+      },
+      setTip: () => {},
+      flowNodes: new Map(),
+      isFlowPinned: () => false,
+      enabled: true,
+      collapsedIds: new Set(),
+      allCollapsed: false,
+      closedPhases: [],
+      phases: [],
+      turns: [],
+      minTurn: 1,
+      maxTurn: 10,
+      hasEarlier: true,
+      preserveBeforeSeq: 0,
+      inlineConfirm: null,
+      organizeModal: null,
+      timelineMode: false,
+      keepTimelineOnJump: true,
+      refs: [
+        { current: { phaseId: null } },
+        decoratedRowsRef,
+        { current: { map: new Map() } },
+        { current: null },
+        { current: 's-spine' },
+        minRef1,
+        earliestRef1,
+        { current: [] },
+        collapsedIdsRef,
+      ],
+      actions: [
+        () => {},
+        () => {},
+        (...args) => scrollToRowKeyRef.current(...args),
+        (n) => n,
+        () => [],
+        async (winId, opts) => {
+          loadCalls.push({ winId, opts })
+          minRef1.current = 50
+          earliestRef1.current = 50
+          // Simulate React updating scrollToRowKey & decoratedRowsRef after loadEarlier
+          scrollToRowKeyRef.current = (rowKey, callOpts) => freshScrollCalls.push({ rowKey, callOpts })
+          decoratedRowsRef.current = [{ kind: 'phase-header', key: 'phase-header:p-unloaded' }]
+          return { ok: true, hasMore: false, oldestSeq: 50, added: 4 }
+        },
+        null,
+      ],
+      setters: [() => {}, () => {}, () => {}, () => {}, () => {}, () => {}, () => {}],
+    })
+
+    // Replace ref-reading closure via refs above? Note getLoadedMinSeq inside jumpChapter reads minSeqRef/earliestSeqRef:
+    // keep them synced via loadEarlier side-effect so ensureChapterLoaded terminates cleanly.
+    const origLoadCall = ctrl.jumpChapter({
+      phaseId: 'p-unloaded',
+      startTurn: 1,
+      endTurn: 3,
+      startSeq: 50,
+      endSeq: 120,
+      loaded: false,
+    })
+    assert.equal(loadCalls.length, 1, 'loadEarlier invoked immediately before await')
+    assert.deepEqual(loadCalls[0], { winId: 'w-spine', opts: { background: true, preserveScroll: false } })
+    await origLoadCall
+    assert.equal(staleScrollCalls.length, 0, 'never invokes stale Render-0 scrollToRowKey closure')
+    assert.equal(freshScrollCalls.length, 1, 'invokes updated scrollToRowKeyRef after paging')
+    assert.equal(freshScrollCalls[0].rowKey, 'phase-header:p-unloaded')
+    assert.equal(freshScrollCalls[0].callOpts.awaitRow, true)
+    assert.equal(freshScrollCalls[0].callOpts.keepTimelineOpen, true)
+    assert.equal(freshScrollCalls[0].callOpts.nextCollapsedIds.has('p-unloaded'), false)
+
+    // Partial chapter (`loaded: true`, `startSeq: 100 < curMinSeq: 300`) still pages down to `startSeq: 100`
+    const partialLoadCalls = []
+    const partialScrolls = []
+    const minRef = { current: 300 }
+    const earliestRef = { current: 300 }
+    const partialCtrl = bindPhaseUnitHandlers(
+      {},
+      {
+        win: { id: 'w-partial' },
+        sessionId: 's-partial',
+        phaseClient: {
+          async ensureChapterLoaded({ targetStartSeq, loadEarlier, getLoadedMinSeq }) {
+            while (getLoadedMinSeq() > targetStartSeq) await loadEarlier()
+            return true
+          },
+        },
+        setTip: () => {},
+        flowNodes: new Map(),
+        isFlowPinned: () => false,
+        enabled: true,
+        collapsedIds: new Set(),
+        allCollapsed: false,
+        closedPhases: [],
+        phases: [],
+        turns: [],
+        minTurn: 5,
+        maxTurn: 10,
+        hasEarlier: true,
+        preserveBeforeSeq: 0,
+        inlineConfirm: null,
+        organizeModal: null,
+        timelineMode: false,
+        keepTimelineOnJump: true,
+        refs: [
+          { current: { phaseId: null } },
+          { current: [{ kind: 'phase-header', key: 'phase-header:p-partial' }] },
+          { current: { map: new Map() } },
+          { current: null },
+          { current: 's-partial' },
+          minRef,
+          earliestRef,
+          { current: [] },
+          { current: new Set() },
+        ],
+        actions: [
+          () => {},
+          () => {},
+          (rowKey, callOpts) => partialScrolls.push({ rowKey, callOpts }),
+          (n) => n,
+          () => [],
+          async (winId, opts) => {
+            partialLoadCalls.push({ winId, opts })
+            minRef.current = 80
+            earliestRef.current = 80
+            return { ok: true, hasMore: false, oldestSeq: 80, added: 2 }
+          },
+          null,
+        ],
+        setters: [() => {}, () => {}, () => {}, () => {}, () => {}, () => {}, () => {}],
+      },
+    )
+    await partialCtrl.jumpChapter(
+      { phaseId: 'p-partial', startTurn: 2, endTurn: 6, startSeq: 100, endSeq: 350, loaded: true },
+      { keepTimelineOpen: true },
+    )
+    assert.equal(
+      partialLoadCalls.length,
+      1,
+      'partial loaded chapter with startSeq < minSeq triggers ensureChapterLoaded',
+    )
+    assert.equal(partialScrolls[0].callOpts.awaitRow, true)
+
+    // Verify unit-view.js & app.js wiring guards
+    const unitViewSrc = fs.readFileSync(fileURLToPath(new URL('../src/ai/unit-view.js', import.meta.url)), 'utf8')
+    const appSrc = fs.readFileSync(fileURLToPath(new URL('../src/app.js', import.meta.url)), 'utf8')
+    assert.ok(appSrc.includes('setPagingAnchorKey: viewState.setPagingAnchorKey'), 'app.js passes setPagingAnchorKey')
+    assert.ok(
+      unitViewSrc.includes('reconcilePhasesLoadedWithMinSeq(rawSessionPhases, liveDerivedMinSeq)'),
+      'unit-view reconciles loaded state with live derived min seq',
+    )
+    assert.ok(
+      unitViewSrc.includes("stage: 'await-row'") && unitViewSrc.includes('decoratedFlowRows,\n        phaseTick,'),
+      'unit-view keeps pendingJump in await-row until decoratedFlowRows & phaseTick commit',
+    )
+    assert.ok(
+      unitViewSrc.includes("if (setPagingAnchorKey) setPagingAnchorKey(win.id, '')"),
+      'scrollToRowKey clears stale pagingAnchorKey',
+    )
+    assert.ok(
+      unitViewSrc.includes('if (setFlowPinned) setFlowPinned(win.id, false, { holdMs: 1200 })'),
+      'jump holds flow unpinned across layout passes',
+    )
+  },
+)
 
 console.log(`ai-timeline-bookmark-drawer.unit.mjs PASS (${passed} cases)`)

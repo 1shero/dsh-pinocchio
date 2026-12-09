@@ -6,6 +6,9 @@
 
 ### 修复（Fixed）
 
+- **AI 面板初次划分章节外观刷新与书脊跨分页跳转修复**：
+  - 修复初次划分章节完成后瀑布流未及时切换章节外观的问题：`phase-client` 轮询期间通过 `rememberAnchors` 保留更早全量锚点、补齐同步 `done` 分支的 `hydrate` 并在完成态绕过旧并发，引入 `hydrateGen` 世代守卫防止旧 `aiPhaseGet` 响应回退状态；`unit-view` 通过 `reconcilePhasesLoadedWithMinSeq` 按已加载最小 `seq` 实时同步章节 `loaded` 标记并触发高度重测。
+  - 修复点击书脊色条无法跳转到更早章节（含未加载及部分加载章节）的问题：`jumpChapter` / `jumpToTurn` 分页改用 `preserveScroll: false`，`scrollToRowKey` 清理残留 `pagingAnchorKey` 并保持离底 `holdMs: 1200`，经最新 ref 调用跳转并在目标行尚未提交时以 `await-row` 等待 `decoratedFlowRows` / `phaseTick` 渲染后平滑定位。
 - **工作区总管与 AI 面板三阶段全面审查与加固（P0 / P1 / P2 + `AI-C9`）**：
   - **组件门控与生命周期收口**：为工作区总管及 AI 面板专属 Host RPC（含跨组件 `aiUsageLogs`）补齐 `workspaceManagerActive()` / `aiActive()` 启用门控；`cacheClear` 同步重置 `cardSummaryService`、`supervisorBriefingService`、`replySummaryService` 与 `aiTurnSearchService` 并清空 `turn-summaries.db`（保留 `ai-usage-ledger.db`）；拆开文件/会话回收站 `trashHasItems` 探测，`orphanSessionPatrolScan` 增加基线就绪守卫，并修复多处组件卸载后的定时器、监听与 Canvas 显存清理问题。
   - **Host 存储一致性、路径安全与并发边界**：强化 `workspace-relocate` UNC/分段路径改写与重叠迁徙互斥、`supervisor-store` 串行写锁 / 原子写入重试 / 2 MB 日志轮转 / 16 MB 备份上限与 200 检查点裁剪、`ai-turn-summary-store` SQLite 批量事务 / `usageDirty` 安全清零与多级 Fork 区间重叠去重、`ai-phase-service` 非增量空结果保护、`ai-turn-diff` 严格路径匹配与回放上限保护，以及 `ai-turn-summary-service` / `ai-turn-search` / `shared-session-list` 并发请求去重与世代隔离。

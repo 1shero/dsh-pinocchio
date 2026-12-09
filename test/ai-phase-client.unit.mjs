@@ -243,6 +243,124 @@ await run('releaseLastClosed (0-token), commitInlinePhases & ensureChapterLoaded
   }
 })
 
+await run(
+  'schedulePoll keeps fresher hydrate anchors instead of clobbering with stale startOrganize anchors, bypasses inflight on done, and synchronous done hydrates',
+  async () => {
+    const staleAnchors = [{ seq: 3530, startSeq: 3520, endSeq: 3540, answerHash: 'h-tail' }]
+    const fullAnchors = [
+      { seq: 50, startSeq: 10, endSeq: 80, answerHash: 'h-early' },
+      { seq: 3530, startSeq: 3520, endSeq: 3540, answerHash: 'h-tail' },
+    ]
+    const phaseGetPayloads = []
+    let pollStep = 0
+    let resolvePreDoneGet = null
+    let syncDoneGetCount = 0
+
+    const client = createPhaseClient({
+      pollIntervalMs: 12,
+      async rpc(action, payload) {
+        if (action === 'aiPhaseOrganizeHistory') {
+          if (payload.sessionId === 's-sync') {
+            return {
+              ok: true,
+              job: {
+                sessionId: 's-sync',
+                scope: 'auto',
+                status: 'done',
+                addedCount: 1,
+                includePhases: true,
+              },
+            }
+          }
+          return {
+            ok: true,
+            job: { sessionId: payload.sessionId, scope: 'auto', status: 'running' },
+          }
+        }
+        if (action === 'aiPhaseOrganizeStatus') {
+          pollStep += 1
+          return {
+            ok: true,
+            job: {
+              sessionId: payload.sessionId,
+              scope: 'auto',
+              status: pollStep === 1 ? 'running' : 'done',
+              addedCount: pollStep === 1 ? 0 : 2,
+              includePhases: true,
+            },
+          }
+        }
+        if (action === 'aiPhaseGet') {
+          if (payload.sessionId === 's-sync') {
+            syncDoneGetCount += 1
+            return {
+              ok: true,
+              phases: [{ phaseId: 'p-sync', startTurn: 1, endTurn: 2, startSeq: 10, endSeq: 20, loaded: true }],
+              rejections: [],
+              inherited: false,
+            }
+          }
+          phaseGetPayloads.push(payload.loadedTurnAnchors)
+          // First call with fullAnchors stays in-flight until after poll #2 finishes
+          if (phaseGetPayloads.length === 1) {
+            return await new Promise((resolve) => {
+              resolvePreDoneGet = () =>
+                resolve({
+                  ok: true,
+                  phases: [],
+                  rejections: [],
+                  inherited: false,
+                })
+            })
+          }
+          return {
+            ok: true,
+            phases: [
+              { phaseId: 'p-early', startTurn: 1, endTurn: 2, startSeq: 10, endSeq: 80, loaded: true },
+              { phaseId: 'p-tail', startTurn: 3, endTurn: 4, startSeq: 3520, endSeq: 3540, loaded: true },
+            ],
+            rejections: [],
+            inherited: false,
+          }
+        }
+        return { ok: true }
+      },
+    })
+
+    try {
+      await client.startOrganize('s-race', { loadedTurnAnchors: staleAnchors })
+      // Wait for poll #1 (`running`) which used to clobber `lastAnchorsBySession` back to `staleAnchors`
+      await new Promise((r) => setTimeout(r, 20))
+
+      // Simulate `loadEarlier` delivering full anchors while organize is still running (and leaving an inflight `aiPhaseGet`)
+      const inflightHydrate = client.hydrate('s-race', fullAnchors)
+      // Simulate transient empty `hydrate('s-race', [])` which must NOT erase remembered `fullAnchors`
+      await client.hydrate('s-race', [])
+
+      // Let poll #2 run and see `status: 'done'`
+      await new Promise((r) => setTimeout(r, 40))
+      if (resolvePreDoneGet) resolvePreDoneGet()
+      await inflightHydrate
+
+      const lastPayload = phaseGetPayloads[phaseGetPayloads.length - 1]
+      assert.ok(phaseGetPayloads.length >= 2, 'post-done hydrate bypasses pre-done inflight rpc')
+      assert.deepEqual(
+        lastPayload,
+        fullAnchors,
+        'done hydrate uses fresher fullAnchors rather than stale initial anchors',
+      )
+      assert.equal(client.getSessionState('s-race').phases.length, 2)
+
+      // Synchronous `status: 'done'` in startOrganize also triggers hydrate
+      await client.startOrganize('s-sync', { loadedTurnAnchors: fullAnchors })
+      assert.equal(syncDoneGetCount, 1, 'synchronous done job triggers aiPhaseGet hydrate')
+      assert.equal(client.getSessionState('s-sync').phases[0].phaseId, 'p-sync')
+    } finally {
+      client.dispose()
+    }
+  },
+)
+
 if (failures.length > 0) {
   console.error(`ai-phase-client.unit.mjs FAILED (${passed} passed, ${failures.length} failed):`)
   for (const f of failures) console.error(' -', f)

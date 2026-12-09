@@ -61,6 +61,7 @@ import {
   buildLoadedTurnAnchors,
   expandPhaseInCollapseState,
   findCollapsedOwnerPhase,
+  reconcilePhasesLoadedWithMinSeq,
   startTimelineHistoryAutoSync,
 } from './phase-unit-controller.js'
 import {
@@ -101,6 +102,7 @@ export function createAiUnitView(deps) {
   const scrollMemory = deps.scrollMemory || null
   const setFlowPinned = typeof deps.setFlowPinned === 'function' ? deps.setFlowPinned : null
   const isFlowPinned = typeof deps.isFlowPinned === 'function' ? deps.isFlowPinned : null
+  const setPagingAnchorKey = typeof deps.setPagingAnchorKey === 'function' ? deps.setPagingAnchorKey : null
   const getPagingAnchorKey = typeof deps.getPagingAnchorKey === 'function' ? deps.getPagingAnchorKey : null
   const getPagingAnchor = typeof deps.getPagingAnchor === 'function' ? deps.getPagingAnchor : null
   const markPagingAnchorApplied =
@@ -495,6 +497,8 @@ export function createAiUnitView(deps) {
     const convHasMoreRef = React.useRef(false)
     const convEarliestSeqRef = React.useRef(Infinity)
     const decoratedFlowRowsRef = React.useRef([])
+    const scrollToRowKeyRef = React.useRef(null)
+    const effectiveCollapsedPhaseIdsRef = React.useRef(EMPTY_SET)
     const [inlineConfirmState, setInlineConfirmState] = React.useState({
       sessionId: null,
       confirm: null,
@@ -1828,6 +1832,9 @@ export function createAiUnitView(deps) {
         scrollInfo.height,
         foldKey,
         smoothPinKey,
+        phaseTick,
+        Boolean(!pureFloatMode && phaseChaptersEnabledPref),
+        collapsedPhasesState,
       ])
     }
     const toggleTurnProcess = (turn, open) => {
@@ -2740,10 +2747,29 @@ export function createAiUnitView(deps) {
       !pureFloatMode && sessionId && phaseClient && typeof phaseClient.getSessionState === 'function'
         ? phaseClient.getSessionState(sessionId)
         : null
-    const sessionPhases =
+    const rawSessionPhases =
       phaseSessionState && Array.isArray(phaseSessionState.phases) && phaseSessionState.phases.length > 0
         ? phaseSessionState.phases
         : EMPTY_ROWS
+    const liveDerivedMinSeq = useMemoSafe(() => {
+      let min = Infinity
+      for (const r of derivedRows) {
+        if (!r || r.kind === 'pending') continue
+        const s = Number(r.seq) || (r.kind === 'turn-tail' ? Number(r.forkSeq) : 0) || 0
+        if (s > 0 && s < min) min = s
+        if (Array.isArray(r.rows)) {
+          for (const c of r.rows) {
+            const cs = Number(c && c.seq) || 0
+            if (cs > 0 && cs < min) min = cs
+          }
+        }
+      }
+      return min
+    }, [derivedRows])
+    const sessionPhases = useMemoSafe(
+      () => reconcilePhasesLoadedWithMinSeq(rawSessionPhases, liveDerivedMinSeq),
+      [rawSessionPhases, liveDerivedMinSeq],
+    )
     const staleLegacyPhaseCount = Number(phaseSessionState && phaseSessionState.staleLegacyCount) || 0
     const sessionOrganizeJob = (phaseSessionState && phaseSessionState.organizeJob) || null
     const effectivePhaseChaptersEnabled = Boolean(!pureFloatMode && phaseChaptersEnabledPref)
@@ -2818,11 +2844,13 @@ export function createAiUnitView(deps) {
     const viewport = scrollInfo.height || 360
     const pendingJumpActive = Boolean(pendingJumpRef.current && pendingJumpRef.current.rowKey)
     const pendingJumpVirtualTop = pendingJumpActive
-      ? pendingJumpRef.current.stage === 'prewarm' && Number.isFinite(pendingJumpRef.current.prejumpTop)
-        ? Math.max(0, Number(pendingJumpRef.current.prejumpTop) || 0)
-        : pendingJumpRef.current.smooth !== true
-          ? Math.max(0, Number(pendingJumpRef.current.targetTop) || 0)
-          : null
+      ? pendingJumpRef.current.stage === 'await-row'
+        ? null
+        : pendingJumpRef.current.stage === 'prewarm' && Number.isFinite(pendingJumpRef.current.prejumpTop)
+          ? Math.max(0, Number(pendingJumpRef.current.prejumpTop) || 0)
+          : pendingJumpRef.current.smooth !== true
+            ? Math.max(0, Number(pendingJumpRef.current.targetTop) || 0)
+            : null
       : null
     const effectiveRowScrollTop =
       pendingJumpVirtualTop !== null
@@ -2915,6 +2943,7 @@ export function createAiUnitView(deps) {
       }
       return out
     }, [effectivePhaseChaptersEnabled, sessionPhases, phaseTick, sessionCollapseMode])
+    effectiveCollapsedPhaseIdsRef.current = effectiveCollapsedPhaseIds
     const allLoadedPhasesCollapsed =
       loadedClosedPhases.length > 0 && loadedClosedPhases.every((ph) => effectiveCollapsedPhaseIds.has(ph.phaseId))
     const effectiveInlineConfirm =
@@ -3140,11 +3169,12 @@ export function createAiUnitView(deps) {
         loadedMinSeqRef,
         convEarliestSeqRef,
         timelineTurnsRef,
+        effectiveCollapsedPhaseIdsRef,
       ],
       actions: [
         applyTailCushionPx,
         prepareCollapseAnchor,
-        (...args) => scrollToRowKey(...args),
+        (...args) => (scrollToRowKeyRef.current ? scrollToRowKeyRef.current(...args) : undefined),
         resolveCanonicalTurn,
         buildPhaseTurnInputs,
         effectiveLoadEarlier,
@@ -3920,11 +3950,33 @@ export function createAiUnitView(deps) {
         options && typeof options.keepTimelineOpen === 'boolean' ? !options.keepTimelineOpen : !bookmarkDrawerEnabled
       if (shouldCloseTimeline) setTimelineMode(false)
       clearAnchorGuard()
+      if (setPagingAnchorKey) setPagingAnchorKey(win.id, '')
       cancelSmoothGlide(false)
-      if (setFlowPinned) setFlowPinned(win.id, false)
+      if (setFlowPinned) setFlowPinned(win.id, false, { holdMs: 1200 })
       initialBottomRef.current.settled = true
       initialBottomRef.current.restoredSaved = true
       hasSavedUnpinnedScrollRef.current = true
+      if (!offset && options && options.awaitRow === true) {
+        updatePendingJump({
+          rowKey: targetKey,
+          targetTop: 0,
+          prejumpTop: null,
+          glideMode: 'await',
+          direction: 0,
+          glidePx: 0,
+          durationMs: 0,
+          stage: 'await-row',
+          align,
+          smooth,
+          highlight: shouldHighlight,
+          awaitingRow: true,
+          awaitUntil: Date.now() + 2000,
+          token: pendingJumpRef.current.token + 1,
+          attempts: 0,
+        })
+        setSmoothPinKey(targetKey)
+        return
+      }
       const flow = flowNodes.get(win.id)
       const currentTop = flow ? Math.max(0, Number(flow.scrollTop) || 0) : Math.max(0, Number(scrollInfo.top) || 0)
       const totalEstimatedH = Math.max(
@@ -3985,6 +4037,7 @@ export function createAiUnitView(deps) {
         if (shouldHighlight) triggerJumpHighlight(targetKey)
       }
     }
+    scrollToRowKeyRef.current = scrollToRowKey
 
     if (useLayoutEffectSafe) {
       // Scheme B pre-paint synchronous anchor-lock + Dynamic Tail Cushion + Retracting Veil
@@ -4104,7 +4157,7 @@ export function createAiUnitView(deps) {
           })
         }
         if (targetEl && !targetEl.hidden) {
-          if (setFlowPinned) setFlowPinned(win.id, false)
+          if (setFlowPinned) setFlowPinned(win.id, false, { holdMs: 1200 })
           if (
             typeof targetEl.getBoundingClientRect === 'function' &&
             typeof flow.getBoundingClientRect === 'function'
@@ -4272,17 +4325,56 @@ export function createAiUnitView(deps) {
               alignMode === 'start'
                 ? Math.max(0, Math.round(offset.top - 12))
                 : Math.max(0, Math.round(offset.top - Math.max(0, (viewport - offset.height) / 2)))
-            updatePendingJump(
-              Object.assign({}, pending, {
-                targetTop: nextTop,
-                prejumpTop: pending.glideMode === 'glide' ? nextTop : pending.prejumpTop,
-                attempts: pending.attempts + 1,
-              }),
-            )
-            if (!isSmooth) {
-              flow.scrollTop = nextTop
-              setScrollInfo((prev) => Object.assign({}, prev, { top: nextTop }))
+            if (pending.stage === 'await-row') {
+              const currentTopNow = Math.max(0, Number(flow.scrollTop) || 0)
+              const totalEstimatedH = Math.max(Number(offset.totalHeight) || 0, Number(flow.scrollHeight) || 0)
+              const maxScrollEst = Math.max(0, totalEstimatedH - (flow.clientHeight || viewport))
+              const plan = isSmooth
+                ? planSmoothScroll({
+                    currentTop: currentTopNow,
+                    targetTop: nextTop,
+                    viewportHeight: flow.clientHeight || viewport,
+                    maxScrollTop: maxScrollEst,
+                    reducedMotion: isReducedMotionActive(),
+                  })
+                : { mode: 'instant', prejumpTop: nextTop, destTop: nextTop, direction: 0, glidePx: 0, durationMs: 0 }
+              const effectiveSmooth = plan.mode !== 'instant'
+              if (scrollMemory && flowScrollKeyRef.current) {
+                scrollMemory.set(flowScrollKeyRef.current, { top: plan.destTop, pinned: false })
+              }
+              updatePendingJump(
+                Object.assign({}, pending, {
+                  targetTop: plan.destTop,
+                  prejumpTop: plan.prejumpTop,
+                  glideMode: plan.mode,
+                  direction: plan.direction,
+                  glidePx: plan.glidePx,
+                  durationMs: plan.durationMs,
+                  stage: plan.mode === 'glide' ? 'prewarm' : effectiveSmooth ? 'direct' : 'instant',
+                  smooth: effectiveSmooth,
+                  awaitingRow: false,
+                  attempts: pending.attempts + 1,
+                }),
+              )
+              if (!effectiveSmooth) {
+                flow.scrollTop = plan.destTop
+                setScrollInfo((prev) => Object.assign({}, prev, { top: plan.destTop }))
+              }
+            } else {
+              updatePendingJump(
+                Object.assign({}, pending, {
+                  targetTop: nextTop,
+                  prejumpTop: pending.glideMode === 'glide' ? nextTop : pending.prejumpTop,
+                  attempts: pending.attempts + 1,
+                }),
+              )
+              if (!isSmooth) {
+                flow.scrollTop = nextTop
+                setScrollInfo((prev) => Object.assign({}, prev, { top: nextTop }))
+              }
             }
+          } else if (pending.awaitingRow && Date.now() < (Number(pending.awaitUntil) || 0)) {
+            return
           } else {
             cancelSmoothGlide(true)
             updatePendingJump({
@@ -4313,6 +4405,8 @@ export function createAiUnitView(deps) {
         rowWindow.mounted.end,
         measureEpoch,
         summaryTick,
+        decoratedFlowRows,
+        phaseTick,
       ])
     }
     // Native ChatView `.runningDivider`: show the 0.5px divider above running

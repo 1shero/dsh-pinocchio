@@ -9522,6 +9522,7 @@ export default function factory(require) {
     scrollMemory,
     setFlowPinned: viewState.setFlowPinned,
     isFlowPinned: viewState.isFlowPinned,
+    setPagingAnchorKey: viewState.setPagingAnchorKey,
     getPagingAnchorKey: viewState.getPagingAnchorKey,
     getPagingAnchor: viewState.getPagingAnchor,
     markPagingAnchorApplied: viewState.markPagingAnchorApplied,

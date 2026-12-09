@@ -37,6 +37,19 @@ function formatElapsed(startedAt, nowMs) {
   return `${m}m ${s}s`
 }
 
+function anchorMinSeq(anchors) {
+  if (!Array.isArray(anchors) || anchors.length === 0) return Infinity
+  let min = Infinity
+  for (const item of anchors) {
+    if (!item || typeof item !== 'object') continue
+    for (const raw of [item.startSeq, item.seq, item.endSeq]) {
+      const n = Number(raw)
+      if (Number.isFinite(n) && n > 0 && n < min) min = n
+    }
+  }
+  return min
+}
+
 export function createPhaseClient(deps = {}) {
   const rpc = typeof deps.rpc === 'function' ? deps.rpc : null
   const now = typeof deps.now === 'function' ? deps.now : () => Date.now()
@@ -55,10 +68,17 @@ export function createPhaseClient(deps = {}) {
   const listeners = new Set()
   const pollTimers = new Map()
   const pollGen = new Map()
+  const hydrateGen = new Map()
   const lastAnchorsBySession = new Map()
   const pollErrorCounts = new Map()
   const hydrateInflight = new Map()
   let disposed = false
+
+  function bumpHydrateGen(sid) {
+    const next = (hydrateGen.get(sid) || 0) + 1
+    hydrateGen.set(sid, next)
+    return next
+  }
 
   function taskIdFor(sessionId) {
     return `phase-org:${sessionId}`
@@ -73,6 +93,24 @@ export function createPhaseClient(deps = {}) {
       sessions.set(sid, bucket)
     }
     return bucket
+  }
+
+  function rememberAnchors(sid, anchors, { preferFresher = false } = {}) {
+    if (!sid || !Array.isArray(anchors) || anchors.length === 0) {
+      return lastAnchorsBySession.get(sid) || null
+    }
+    if (preferFresher) {
+      const prev = lastAnchorsBySession.get(sid)
+      if (Array.isArray(prev) && prev.length > 0) {
+        const prevMin = anchorMinSeq(prev)
+        const nextMin = anchorMinSeq(anchors)
+        if (prevMin < nextMin || (prevMin === nextMin && prev.length > anchors.length)) {
+          return prev
+        }
+      }
+    }
+    lastAnchorsBySession.set(sid, anchors)
+    return anchors
   }
 
   function emit(sessionId) {
@@ -193,8 +231,7 @@ export function createPhaseClient(deps = {}) {
   function schedulePoll(sessionId, loadedTurnAnchors = null, delayMs = pollIntervalMs) {
     const sid = String(sessionId || '').trim()
     if (!sid || disposed || !rpc) return
-    const anchors = Array.isArray(loadedTurnAnchors) ? loadedTurnAnchors : lastAnchorsBySession.get(sid) || null
-    if (Array.isArray(loadedTurnAnchors)) lastAnchorsBySession.set(sid, loadedTurnAnchors)
+    rememberAnchors(sid, loadedTurnAnchors, { preferFresher: true })
     const existingTid = pollTimers.get(sid)
     if (existingTid) {
       clearTimeout(existingTid)
@@ -216,13 +253,16 @@ export function createPhaseClient(deps = {}) {
           bucket.organizeJob = job
           syncRunningTask(sid, job)
           emit(sid)
-          schedulePoll(sid, anchors, pollIntervalMs)
+          schedulePoll(sid, null, pollIntervalMs)
           return
         }
         bucket.organizeJob = null
         if (job && job.status === 'done') {
           if (job.includePhases !== false) {
-            await hydrate(sid, anchors, { skipReattach: true })
+            const latestAnchors =
+              lastAnchorsBySession.get(sid) ||
+              (Array.isArray(loadedTurnAnchors) && loadedTurnAnchors.length > 0 ? loadedTurnAnchors : null)
+            await hydrate(sid, latestAnchors, { skipReattach: true, bypassInflight: true })
             if (disposed || pollGen.get(sid) !== gen) return
           }
           const title = job.scope === 'incremental' ? '章节增量检测完成' : '章节整理完成'
@@ -244,7 +284,7 @@ export function createPhaseClient(deps = {}) {
         const errs = (pollErrorCounts.get(sid) || 0) + 1
         pollErrorCounts.set(sid, errs)
         if (errs < maxPollErrors) {
-          schedulePoll(sid, anchors, Math.min(pollIntervalMs * 2, 3000))
+          schedulePoll(sid, null, Math.min(pollIntervalMs * 2, 3000))
           return
         }
         pollErrorCounts.delete(sid)
@@ -269,10 +309,11 @@ export function createPhaseClient(deps = {}) {
       if (disposed || !job || job.status !== 'running') return null
       const bucket = ensureBucket(sid)
       if (bucket) {
+        rememberAnchors(sid, loadedTurnAnchors, { preferFresher: true })
         bucket.organizeJob = job
         syncRunningTask(sid, job)
         emit(sid)
-        schedulePoll(sid, loadedTurnAnchors, pollIntervalMs)
+        schedulePoll(sid, null, pollIntervalMs)
       }
       return job
     } catch {
@@ -283,14 +324,17 @@ export function createPhaseClient(deps = {}) {
   async function hydrate(sessionId, loadedTurnAnchors = null, opts = {}) {
     const sid = String(sessionId || '').trim()
     if (!sid || !rpc || disposed) return
-    if (Array.isArray(loadedTurnAnchors)) lastAnchorsBySession.set(sid, loadedTurnAnchors)
+    if (Array.isArray(loadedTurnAnchors) && loadedTurnAnchors.length > 0) {
+      rememberAnchors(sid, loadedTurnAnchors)
+    }
     const key = sid + '|' + (Array.isArray(loadedTurnAnchors) ? loadedTurnAnchors.length : 0)
-    if (hydrateInflight.has(key)) return hydrateInflight.get(key)
+    if (opts.bypassInflight !== true && hydrateInflight.has(key)) return hydrateInflight.get(key)
 
+    const hGen = bumpHydrateGen(sid)
     const task = (async () => {
       try {
         const res = await rpc('aiPhaseGet', { sessionId: sid, loadedTurnAnchors })
-        if (disposed || !res || !res.ok) return
+        if (disposed || !res || !res.ok || hydrateGen.get(sid) !== hGen) return
         const bucket = ensureBucket(sid)
         if (!bucket) return
         bucket.phases = Array.isArray(res.phases) ? res.phases : []
@@ -305,7 +349,7 @@ export function createPhaseClient(deps = {}) {
       } catch {
         /* keep existing cache on transient failure */
       } finally {
-        hydrateInflight.delete(key)
+        if (hydrateInflight.get(key) === task) hydrateInflight.delete(key)
       }
     })()
     hydrateInflight.set(key, task)
@@ -326,15 +370,20 @@ export function createPhaseClient(deps = {}) {
     })
     const bucket = ensureBucket(sid)
     if (bucket && res && res.ok && res.job) {
-      const anchors = Array.isArray(opts.loadedTurnAnchors)
-        ? opts.loadedTurnAnchors
-        : lastAnchorsBySession.get(sid) || null
+      const anchors = rememberAnchors(sid, opts.loadedTurnAnchors, { preferFresher: true })
       bucket.organizeJob = res.job.status === 'running' ? res.job : null
       if (res.job.status === 'running') {
         syncRunningTask(sid, res.job)
         emit(sid)
-        schedulePoll(sid, anchors, pollIntervalMs)
+        schedulePoll(sid, null, pollIntervalMs)
       } else if (res.job.status === 'done') {
+        if (res.job.includePhases !== false) {
+          await hydrate(sid, lastAnchorsBySession.get(sid) || anchors || null, {
+            skipReattach: true,
+            bypassInflight: true,
+          })
+          if (disposed) return res
+        }
         const title = res.job.scope === 'incremental' ? '章节增量检测完成' : '章节整理完成'
         settleTaskNotice(
           sid,
@@ -381,6 +430,7 @@ export function createPhaseClient(deps = {}) {
       preserveUnloadedBeforeSeq,
     })
     if (res && res.ok) {
+      bumpHydrateGen(sid)
       bucket.phases = Array.isArray(res.phases) ? res.phases : nextPhases
       emit(sid)
     }
@@ -412,6 +462,7 @@ export function createPhaseClient(deps = {}) {
         turns,
       })
       if (sumRes && sumRes.ok && Array.isArray(sumRes.phases)) {
+        bumpHydrateGen(sid)
         const byId = new Map(sumRes.phases.map((p) => [p.phaseId, p]))
         bucket.phases = phases
           .map((p) => (byId.has(p.phaseId) ? Object.assign({}, p, byId.get(p.phaseId), { loaded: true }) : p))
@@ -427,6 +478,7 @@ export function createPhaseClient(deps = {}) {
       preserveUnloadedBeforeSeq,
     })
     if (res && res.ok) {
+      bumpHydrateGen(sid)
       bucket.phases = Array.isArray(res.phases) ? res.phases : phases
       emit(sid)
     }
@@ -482,6 +534,7 @@ export function createPhaseClient(deps = {}) {
     for (const tid of pollTimers.values()) clearTimeout(tid)
     pollTimers.clear()
     pollGen.clear()
+    hydrateGen.clear()
     lastAnchorsBySession.clear()
     pollErrorCounts.clear()
     listeners.clear()
