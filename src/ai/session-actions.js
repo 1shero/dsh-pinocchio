@@ -10,7 +10,14 @@
 import { guardAsync } from '../core/errors.js'
 import { emptyAiState } from '../windows/panel-state.js'
 import { earliestTurnOf, minRecordSeq, reindexTools } from './conversation.js'
-import { createDrafts, draftKey, draftSnapshot, isBlankDraft, normalizeReferences, windowDraftKey } from './drafts.js'
+import {
+  createDrafts,
+  draftKey,
+  draftSnapshot,
+  isBlankDraft,
+  mergeDraftReferences,
+  normalizeReferences,
+} from './drafts.js'
 import { rowText } from './rows.js'
 import { USER_AUTO_FOLD_CHARS, normalizeTurnText, turnAnswerHash } from './turn-summary-client.js'
 import { aiOfWindow } from '../windows/window-ai.js'
@@ -49,6 +56,7 @@ export function createSessionActions(deps) {
   const onNewSession = typeof deps.onNewSession === 'function' ? deps.onNewSession : null
   const onSessionSwitched = typeof deps.onSessionSwitched === 'function' ? deps.onSessionSwitched : null
   const resolveInitialOptions = typeof deps.resolveInitialOptions === 'function' ? deps.resolveInitialOptions : null
+  const isRegisteredWorkspace = typeof deps.isRegisteredWorkspace === 'function' ? deps.isRegisteredWorkspace : null
   const getTurnSummaryClient =
     typeof deps.getTurnSummaryClient === 'function'
       ? deps.getTurnSummaryClient
@@ -139,57 +147,42 @@ export function createSessionActions(deps) {
     return stateWindow ? stateWindow.workspaceKey : ''
   }
 
-  /** File the composer under `key` (or the window's current session key). */
-  function saveComposerDraft(win, key) {
-    if (!win) return ''
-    const target = key || windowDraftKey(win)
+  function newSessionDraftKey(workspacePath) {
+    const target = String(workspacePath || '').trim()
     if (!target) return ''
+    if (isRegisteredWorkspace && !isRegisteredWorkspace(target)) return ''
+    return draftKey({ newSession: true, workspacePath: target })
+  }
+
+  /** File the composer under `key` (only when `key` is persistable). */
+  function saveComposerDraft(win, key) {
+    if (!win || !key) return ''
     const snapshot = draftSnapshot(win)
-    if (!isBlankDraft(snapshot)) drafts.save(target, snapshot)
-    return target
+    if (!isBlankDraft(snapshot)) drafts.save(key, snapshot)
+    return key
   }
 
   /** Paint a draft (or the empty composer for null) onto the window. */
-  function applyDraft(id, draft) {
+  function applyDraft(id, draft, options) {
     const win = windowById(id)
     if (!win) return
+    const opts = options || {}
     if (typeof patchWindow === 'function') {
       patchWindow(id, { input: draft ? String(draft.text || '') : '' })
     }
-    patchWindowAi(id, {
-      references: draft ? draft.references : [],
-      attachments: [],
+    const patchAi = {
+      references: draft ? normalizeReferences(draft.references) : [],
+      autoFolderRef: '',
+      attachments: Array.isArray(opts.attachments) ? opts.attachments.slice() : [],
       sendMode: draft && draft.sendMode === 'steer' ? 'steer' : 'queue',
-    })
-  }
-
-  /**
-   * Restore the draft for `key`. A window that had no session when the user
-   * started typing has its text under the folder key: adopt it into the first
-   * session it binds, then drop the folder copy so it cannot leak into the next
-   * session of the same folder.
-   */
-  function restoreComposerDraft(id, key, fallbackKey, applyWhenMissing) {
-    if (!key) return
-    let draft = drafts.load(key)
-    if (!draft && fallbackKey && fallbackKey !== key) {
-      const fallback = drafts.load(fallbackKey)
-      if (fallback && !isBlankDraft(fallback)) {
-        if (drafts.save(key, fallback)) drafts.clear(fallbackKey)
-        draft = fallback
-      }
     }
-    if (!draft && applyWhenMissing === false) return
-    applyDraft(id, draft)
-  }
-
-  /** The window's key changed (navigation, session drop): repaint from the new one. */
-  function restoreDraftForCurrentKey(id, previousKey) {
-    const win = windowById(id)
-    if (!win) return
-    const key = windowDraftKey(win)
-    if (!key || key === previousKey) return
-    applyDraft(id, drafts.load(key))
+    if (!draft || opts.clearTransient === true) {
+      patchAi.dismissedAutoFolderRef = ''
+      patchAi.mentions = null
+      patchAi.slash = null
+      patchAi.slashCaret = -1
+    }
+    patchWindowAi(id, patchAi)
   }
 
   function clearBinding(winId, unit, win) {
@@ -209,15 +202,15 @@ export function createSessionActions(deps) {
     const targetFolder = mountedFolderOf(id, win.path)
     const hasRuntimeState = Boolean(runtime && typeof runtime.stateWindow === 'function' && runtime.stateWindow(id))
     const unit = primaryUnit(id)
-    const currentSession = unit ? String(unit.sessionId || '') : ''
     const previousFolder = unit && unit.ai ? String(unit.ai.folderPath || '') : ''
-    let previousKey = saveComposerDraft(
-      win,
-      draftKey({
-        sessionId: currentSession,
-        folderPath: previousFolder || targetFolder,
-      }),
-    )
+    const wasNewSession = isNewSessionForFolder(id, previousFolder || targetFolder)
+    const currentSession = wasNewSession ? '' : unit ? String(unit.sessionId || '') : ''
+    const outgoingKey = currentSession
+      ? draftKey({ sessionId: currentSession })
+      : wasNewSession
+        ? newSessionDraftKey(previousFolder || targetFolder)
+        : ''
+    if (outgoingKey) saveComposerDraft(win, outgoingKey)
 
     if (currentSession && samePath(previousFolder, targetFolder)) return
     // Fallback for standalone unit tests without panelRuntime: keep conversation inside folder.
@@ -261,6 +254,9 @@ export function createSessionActions(deps) {
     }
     if (!samePath(previousFolder, targetAfterWs)) {
       markNewSessionMode(id, false, '')
+      if (!currentSession && wasNewSession && outgoingKey) {
+        applyDraft(id, null, { clearTransient: true })
+      }
     }
 
     if (currentSession && !samePath(previousFolder, targetAfterWs)) {
@@ -270,9 +266,7 @@ export function createSessionActions(deps) {
         rpc('sessionStop', { sessionId: currentSession }).catch(() => {})
       }
       clearBinding(id, unit, winAfterWs)
-      restoreDraftForCurrentKey(id, previousKey)
-      const rebound = windowById(id)
-      if (rebound) previousKey = windowDraftKey(rebound)
+      applyDraft(id, null, { clearTransient: true })
     } else if (unit) {
       patchWindowAi(unit.id, { folderPath: targetAfterWs })
     }
@@ -304,20 +298,15 @@ export function createSessionActions(deps) {
 
     if (isDeletedWorkspacePath(targetNow)) {
       if (unit) patchWindowAi(unit.id, { folderPath: targetNow })
-      restoreDraftForCurrentKey(id, previousKey)
       debugLog('ai-session-skip-deleted-workspace', { path: targetNow })
       return
     }
 
     const latest = sessionMeta.folderSessions(targetNow)[0]
     if (!latest) {
-      const key = windowDraftKey(winNow)
-      if (key && key !== previousKey) {
-        restoreComposerDraft(id, key)
-      } else {
-        const draft = drafts.load(key)
-        if (draft) applyDraft(id, draft)
-      }
+      // Cold-start / plain folders do not load or persist folder-level drafts;
+      // any live cross-folder text, manual chips and attachments stay in memory
+      // until sent, adopted by a bound session, or cleared on window close.
       debugLog('ai-session-none', {
         path: targetNow,
         total: (list || []).length,
@@ -325,8 +314,6 @@ export function createSessionActions(deps) {
       })
       return
     }
-    // Put the folder draft back before the switch files the box again.
-    restoreDraftForCurrentKey(id, previousKey)
     await switchWindowSession(id, latest.sessionId)
     debugLog('ai-session-attached', { path: targetNow, sessionId: latest.sessionId })
   }
@@ -335,9 +322,10 @@ export function createSessionActions(deps) {
     const ai = (win && aiOfWindow(win)) || {}
     const composer = (win && win.composer && typeof win.composer === 'object' ? win.composer : {}) || {}
     const text = win && win.input !== undefined && win.input !== null ? String(win.input) : ''
-    const references = normalizeReferences(
-      Array.isArray(composer.references) ? composer.references : ai.references || [],
-    )
+    const autoRef = String(composer.autoFolderRef || ai.autoFolderRef || '').trim()
+    const rawRefs = Array.isArray(composer.references) ? composer.references : ai.references || []
+    const manualRefs = autoRef ? rawRefs.filter((item) => item && !samePath(item.path, autoRef)) : rawRefs
+    const references = normalizeReferences(manualRefs)
     const attachments = Array.isArray(composer.attachments)
       ? composer.attachments.slice()
       : Array.isArray(ai.attachments)
@@ -374,38 +362,72 @@ export function createSessionActions(deps) {
 
   /**
    * Reconcile composer state when `winId` switches onto `sessionId`.
-   * If other windows already display `sessionId`, synchronize inputs across them,
-   * preserving only the draft belonging to the earliest-appeared window when
-   * multiple conflicting drafts exist.
+   *
+   * - From an existing session or workspace "+" mode: restore `sessionId`'s own
+   *   draft (or sync with sibling windows on `sessionId`), clearing if empty.
+   * - From a cold-start / session-less window (`fromColdStart`): carry over
+   *   in-memory text/chips/attachments when `sessionId` has no draft, or keep
+   *   `sessionId`'s draft and merge the carried-over manual reference chips in.
    */
-  function reconcileSiblingComposerDraft(winId, sessionId, previousSessionId, folderPath) {
+  function reconcileSiblingComposerDraft(winId, sessionId, previousSessionId, folderPath, options) {
+    const opts = options || {}
+    const fromColdStart = opts.fromColdStart === true
+    const sessKey = draftKey({ sessionId })
+    const winNow = windowById(winId)
+    const incoming = fromColdStart && winNow ? composerStateOfWindow(winNow, null) : null
     const siblings = sessionId ? siblingWindowsOnSession(sessionId, winId) : []
     if (!siblings || siblings.length === 0) {
-      restoreComposerDraft(
-        winId,
-        draftKey({ sessionId }),
-        previousSessionId ? '' : draftKey({ folderPath }),
-        Boolean(previousSessionId),
-      )
+      const savedDraft = sessKey ? drafts.load(sessKey) : null
+      if (fromColdStart && incoming && hasAnyComposerContent(incoming)) {
+        if (!savedDraft) {
+          applyDraft(
+            winId,
+            { text: incoming.text, references: incoming.references, sendMode: incoming.sendMode },
+            { attachments: incoming.attachments },
+          )
+          if (sessKey && !isBlankDraft(incoming)) {
+            drafts.save(sessKey, { text: incoming.text, references: incoming.references, sendMode: incoming.sendMode })
+          }
+          return
+        }
+        const mergedRefs = mergeDraftReferences(savedDraft.references, incoming.references)
+        const merged = {
+          text: savedDraft.text,
+          references: mergedRefs,
+          sendMode: savedDraft.sendMode,
+        }
+        applyDraft(winId, merged, { attachments: incoming.attachments })
+        if (sessKey && incoming.references.length > 0) {
+          drafts.save(sessKey, merged)
+        }
+        return
+      }
+      applyDraft(winId, savedDraft)
       return
     }
-    const winNow = windowById(winId)
-    const folderDraftKey = !previousSessionId ? draftKey({ folderPath }) : ''
-    const folderDraft = folderDraftKey ? drafts.load(folderDraftKey) : null
-    const candidates = siblings.map((sib) => ({
-      order: windowOrder(sib),
-      snapshot: composerStateOfWindow(sib, null),
-    }))
-    if (!previousSessionId && winNow) {
-      candidates.push({
-        order: windowOrder(winNow),
-        snapshot: composerStateOfWindow(winNow, folderDraft),
-      })
+    const siblingCandidates = siblings
+      .map((sib) => ({
+        order: windowOrder(sib),
+        snapshot: composerStateOfWindow(sib, null),
+      }))
+      .sort((a, b) => a.order - b.order)
+    const siblingWinner =
+      siblingCandidates.find((entry) => hasAnyComposerContent(entry.snapshot)) || siblingCandidates[0]
+    let winner = siblingWinner
+      ? Object.assign({}, siblingWinner.snapshot)
+      : { text: '', references: [], attachments: [], sendMode: 'queue' }
+    if (fromColdStart && incoming && hasAnyComposerContent(incoming)) {
+      if (hasAnyComposerContent(winner)) {
+        winner = {
+          text: winner.text,
+          references: mergeDraftReferences(winner.references, incoming.references),
+          attachments: winner.attachments.length > 0 ? winner.attachments : incoming.attachments,
+          sendMode: winner.sendMode,
+        }
+      } else {
+        winner = incoming
+      }
     }
-    candidates.sort((a, b) => a.order - b.order)
-    const winnerEntry = candidates.find((entry) => hasAnyComposerContent(entry.snapshot)) || candidates[0]
-    const winner = winnerEntry ? winnerEntry.snapshot : { text: '', references: [], attachments: [], sendMode: 'queue' }
-    if (folderDraftKey) drafts.clear(folderDraftKey)
     const targetIds = [winId].concat(siblings.map((sib) => sib.id))
     if (applySyncedComposer) {
       applySyncedComposer(targetIds, winner)
@@ -419,7 +441,6 @@ export function createSessionActions(deps) {
         })
       }
     }
-    const sessKey = draftKey({ sessionId })
     if (sessKey) {
       if (isBlankDraft(winner)) drafts.clear(sessKey)
       else drafts.save(sessKey, { text: winner.text, references: winner.references, sendMode: winner.sendMode })
@@ -438,17 +459,23 @@ export function createSessionActions(deps) {
       const wanted = sessionId ? String(sessionId) : ''
       const key = workspaceKey(id)
       const currentView = aiOfWindow(win) || {}
-      const previousSessionId = String(runtime.activeSessionOf(id) || primarySession(id) || '')
-      const sameSession =
-        Boolean(wanted) &&
-        previousSessionId === wanted &&
-        !(runtime && typeof runtime.isNewSessionMode === 'function' && runtime.isNewSessionMode(id))
-      if (!sameSession) saveComposerDraft(win)
+      const mountedFolder = mountedFolderOf(id, win.path)
+      const wasNewSession = isNewSessionForFolder(id, mountedFolder)
+      const previousSessionId = wasNewSession ? '' : String(runtime.activeSessionOf(id) || primarySession(id) || '')
+      const sameSession = Boolean(wanted) && previousSessionId === wanted && !wasNewSession
+      if (!sameSession) {
+        const outgoingKey = previousSessionId
+          ? draftKey({ sessionId: previousSessionId })
+          : wasNewSession
+            ? newSessionDraftKey(mountedFolder)
+            : ''
+        if (outgoingKey) saveComposerDraft(win, outgoingKey)
+      }
       if (!wanted) {
         // "New session" tab: keep the panel and the primary unit, clear this
         // window's active session so the composer starts a fresh bind.
         setActiveForWindow(id, key, '')
-        markNewSessionMode(id, true, mountedFolderOf(id, win.path))
+        markNewSessionMode(id, true, mountedFolder)
         const ensured = runtime.ensureUnitForSession(id, '')
         const unit = ensured && ensured.unit
         if (unit) {
@@ -461,11 +488,16 @@ export function createSessionActions(deps) {
           clearBinding(id, unit, win)
         }
         showAiPanel(id)
-        patchWindow(id, { input: '' })
-        restoreComposerDraft(id, windowDraftKey(windowById(id)))
+        const newKey = newSessionDraftKey(mountedFolder)
+        if (newKey) {
+          applyDraft(id, drafts.load(newKey))
+        } else if (previousSessionId) {
+          applyDraft(id, null, { clearTransient: true })
+        }
         if (onSessionSwitched) onSessionSwitched(id, '')
         return
       }
+      const fromColdStart = !previousSessionId && !wasNewSession
       markNewSessionMode(id, false, '')
       showAiPanel(id)
       setActiveForWindow(id, key, wanted)
@@ -528,7 +560,10 @@ export function createSessionActions(deps) {
         }
         viewState.focusInput(id)
         if (!sameSession) {
-          reconcileSiblingComposerDraft(id, wanted, previousSessionId, mountedFolderOf(id, win.path))
+          reconcileSiblingComposerDraft(id, wanted, previousSessionId, mountedFolder, {
+            fromColdStart,
+            wasNewSession,
+          })
         }
         if (onSessionSwitched) onSessionSwitched(id, wanted)
         return
@@ -598,7 +633,10 @@ export function createSessionActions(deps) {
         rpc('sessionStop', { sessionId: replacedSessionId }).catch(() => {})
       }
       if (!sameSession) {
-        reconcileSiblingComposerDraft(id, wanted, previousSessionId, mountedFolderOf(id, win.path))
+        reconcileSiblingComposerDraft(id, wanted, previousSessionId, mountedFolder, {
+          fromColdStart,
+          wasNewSession,
+        })
       }
       if (onSessionSwitched) onSessionSwitched(id, wanted)
       try {
@@ -637,6 +675,53 @@ export function createSessionActions(deps) {
     }
   }
 
+  /** Snapshot current composer owner before a unit/session switch mutates active session state. */
+  function captureSwitchContext(winId) {
+    const win = windowById(winId)
+    if (!win || win.kind === 'trash') return null
+    const mountedFolder = mountedFolderOf(winId, win.path)
+    const wasNewSession = isNewSessionForFolder(winId, mountedFolder)
+    const previousSessionId = wasNewSession ? '' : String(runtime.activeSessionOf(winId) || primarySession(winId) || '')
+    const outgoingKey = previousSessionId
+      ? draftKey({ sessionId: previousSessionId })
+      : wasNewSession
+        ? newSessionDraftKey(mountedFolder)
+        : ''
+    return {
+      win,
+      mountedFolder,
+      wasNewSession,
+      previousSessionId,
+      outgoingKey,
+    }
+  }
+
+  /** Persist outgoing composer draft and load/reconcile incoming draft after a unit switch. */
+  function applySwitchContext(winId, prevCtx, nextSessionId) {
+    const ctx = prevCtx || captureSwitchContext(winId)
+    if (!ctx) return false
+    const nextSid = String(nextSessionId || '')
+    if (ctx.outgoingKey) saveComposerDraft(ctx.win, ctx.outgoingKey)
+    markNewSessionMode(winId, !nextSid, ctx.mountedFolder)
+    setActiveForWindow(winId, workspaceKey(winId), nextSid)
+    if (nextSid) {
+      reconcileSiblingComposerDraft(winId, nextSid, ctx.previousSessionId, ctx.mountedFolder, {
+        fromColdStart: !ctx.previousSessionId && !ctx.wasNewSession,
+        wasNewSession: ctx.wasNewSession,
+      })
+    } else {
+      const newKey = newSessionDraftKey(ctx.mountedFolder)
+      if (newKey) {
+        applyDraft(winId, drafts.load(newKey))
+      } else if (ctx.previousSessionId) {
+        applyDraft(winId, null, { clearTransient: true })
+      }
+      if (onNewSession) onNewSession(winId)
+    }
+    if (onSessionSwitched) onSessionSwitched(winId, nextSid)
+    return true
+  }
+
   /** Switch the active unit/session within a multi-unit window on unit click. */
   function activateWindowUnit(winId, unitId) {
     const win = windowById(winId)
@@ -644,22 +729,17 @@ export function createSessionActions(deps) {
     const found = typeof runtime.unitOf === 'function' ? runtime.unitOf(unitId) : null
     if (!found || found.windowId !== winId || !found.unit) return false
     const nextSessionId = String(found.unit.sessionId || '')
-    const previousSessionId = String(runtime.activeSessionOf(winId) || primarySession(winId) || '')
+    const ctx = captureSwitchContext(winId)
+    if (!ctx) return false
     const mw = runtime.stateWindow(winId)
     const alreadyActive =
-      nextSessionId === previousSessionId && mw && mw.activeAiSessionId !== null && mw.activeAiSessionId !== undefined
+      nextSessionId === ctx.previousSessionId &&
+      Boolean(nextSessionId) !== ctx.wasNewSession &&
+      mw &&
+      mw.activeAiSessionId !== null &&
+      mw.activeAiSessionId !== undefined
     if (alreadyActive) return false
-    saveComposerDraft(win)
-    markNewSessionMode(winId, !nextSessionId, mountedFolderOf(winId, win.path))
-    setActiveForWindow(winId, workspaceKey(winId), nextSessionId)
-    if (nextSessionId) {
-      reconcileSiblingComposerDraft(winId, nextSessionId, previousSessionId, mountedFolderOf(winId, win.path))
-    } else {
-      patchWindow(winId, { input: '' })
-      restoreComposerDraft(winId, windowDraftKey(windowById(winId)))
-    }
-    if (onSessionSwitched) onSessionSwitched(winId, nextSessionId)
-    return true
+    return applySwitchContext(winId, ctx, nextSessionId)
   }
 
   /**
@@ -1135,6 +1215,8 @@ export function createSessionActions(deps) {
     attachFolderSession: (...args) => guardAsync('ai.session.attach', () => attachFolderSession(...args), null),
     switchWindowSession: (...args) => guardAsync('ai.session.switch', () => switchWindowSession(...args), null),
     activateWindowUnit: (winId, unitId) => activateWindowUnit(winId, unitId),
+    captureSwitchContext: (winId) => captureSwitchContext(winId),
+    applySwitchContext: (winId, prevCtx, nextSessionId) => applySwitchContext(winId, prevCtx, nextSessionId),
     followUnit: (...args) => guardAsync('ai.session.followUnit', () => followUnit(...args), null),
     startNewSession: (...args) => guardAsync('ai.session.new', () => startNewSession(...args), null),
     loadEarlier: (...args) => guardAsync('ai.session.loadEarlier', () => loadEarlier(...args), null),

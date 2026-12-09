@@ -60,6 +60,10 @@ export function createSessionTabs(deps) {
   const convCache = deps.convCache
   const switchWindowSession = deps.switchWindowSession
   const startNewSession = typeof deps.startNewSession === 'function' ? deps.startNewSession : null
+  const openConcurrentSession = typeof deps.openConcurrentSession === 'function' ? deps.openConcurrentSession : null
+  const openConcurrentNewSession =
+    typeof deps.openConcurrentNewSession === 'function' ? deps.openConcurrentNewSession : null
+  const onActivateUnit = typeof deps.onActivateUnit === 'function' ? deps.onActivateUnit : null
   const focusWindow = typeof deps.focusWindow === 'function' ? deps.focusWindow : null
   const detachTab = typeof deps.detachTab === 'function' ? deps.detachTab : null
   const sessionDrag = deps.sessionDrag || null
@@ -178,6 +182,8 @@ export function createSessionTabs(deps) {
           return samePath(itemFolder, tabFolder)
         })
     const isConcurrent = units.length >= 2 || wsWindows.length >= 2
+    const blankUnit =
+      aiPanelVisible && isConcurrent ? units.find((unit) => unit && !String(unit.sessionId || '')) || null : null
 
     const bySessionId = new Map()
     for (const item of everything) {
@@ -250,6 +256,7 @@ export function createSessionTabs(deps) {
       deleted ||
       (everything.length === 0 &&
         barSessions.length === 0 &&
+        !blankUnit &&
         otherSessions.length === 0 &&
         archivedCount === 0 &&
         !currentSession &&
@@ -411,14 +418,21 @@ export function createSessionTabs(deps) {
           'button',
           {
             type: 'button',
-            className: 'fm-tab fm-tab-new' + (newSessionMode || (aiPanelVisible && !currentSession) ? ' active' : ''),
-            title: '在此文件夹开始新会话',
+            className:
+              'fm-tab fm-tab-new' +
+              (!blankUnit && (newSessionMode || (aiPanelVisible && !currentSession)) ? ' active' : ''),
+            title: isConcurrent ? '并发新建会话' : '在此文件夹开始新会话',
             onClick: (event) => {
               event.stopPropagation()
               setOpenMenu(null)
               if (focusWindow) focusWindow(win.id)
-              if (startNewSession) startNewSession(win.id).catch(() => {})
-              else switchWindowSession(win.id, '').catch(() => {})
+              if (isConcurrent && openConcurrentNewSession) {
+                Promise.resolve(openConcurrentNewSession(win.id)).catch(() => {})
+              } else if (startNewSession) {
+                startNewSession(win.id).catch(() => {})
+              } else {
+                switchWindowSession(win.id, '').catch(() => {})
+              }
             },
           },
           '＋',
@@ -525,6 +539,62 @@ export function createSessionTabs(deps) {
             ],
           )
         }),
+        blankUnit
+          ? h(
+              'div',
+              {
+                key: 'blank-' + blankUnit.id,
+                role: 'button',
+                tabIndex: 0,
+                className: 'fm-tab' + (newSessionMode || !currentSession ? ' active' : ''),
+                'data-fm-tab-blank': blankUnit.id,
+                title: '新建并发会话',
+                onClick: (event) => {
+                  event.stopPropagation()
+                  setOpenMenu(null)
+                  if (focusWindow) focusWindow(win.id)
+                  if (onActivateUnit) onActivateUnit(win.id, blankUnit.id)
+                  else if (openConcurrentNewSession) Promise.resolve(openConcurrentNewSession(win.id)).catch(() => {})
+                },
+                onKeyDown: (event) => {
+                  if (event.key === 'Enter' || event.key === ' ') {
+                    event.preventDefault()
+                    event.stopPropagation()
+                    setOpenMenu(null)
+                    if (focusWindow) focusWindow(win.id)
+                    if (onActivateUnit) onActivateUnit(win.id, blankUnit.id)
+                    else if (openConcurrentNewSession) Promise.resolve(openConcurrentNewSession(win.id)).catch(() => {})
+                  }
+                },
+              },
+              [
+                h('span', { key: 'label', className: 'fm-tab-label' }, '新会话'),
+                onCloseTab
+                  ? h(
+                      'button',
+                      {
+                        key: 'close',
+                        type: 'button',
+                        className: 'fm-tab-close',
+                        'data-fm-tab-close': blankUnit.id,
+                        title: '关闭新会话',
+                        'aria-label': '关闭新会话',
+                        draggable: false,
+                        onPointerDown: (event) => event.stopPropagation(),
+                        onMouseDown: (event) => event.stopPropagation(),
+                        onClick: (event) => {
+                          event.stopPropagation()
+                          setOpenMenu(null)
+                          if (focusWindow) focusWindow(win.id)
+                          onCloseTab(win.id, blankUnit.id, '')
+                        },
+                      },
+                      '×',
+                    )
+                  : null,
+              ],
+            )
+          : null,
         isConcurrent && otherSessions.length > 0
           ? h(
               'button',
@@ -587,8 +657,12 @@ export function createSessionTabs(deps) {
                   title:
                     sessionMeta.sessionLabel(item) +
                     (isOther
-                      ? ' · 可拖出窗口并发打开，或拖到其他窗口移动/拖到回收站删除'
-                      : ' · 可拖到其他窗口移动（恢复为活跃会话）或拖到回收站删除'),
+                      ? isConcurrent && openConcurrentSession
+                        ? ' · 点击新建并发打开，或拖出窗口并发打开'
+                        : ' · 可拖出窗口并发打开，或拖到其他窗口移动/拖到回收站删除'
+                      : isConcurrent && openConcurrentSession
+                        ? ' · 点击新建并发打开，或拖到其他窗口移动（恢复为活跃会话）'
+                        : ' · 可拖到其他窗口移动（恢复为活跃会话）或拖到回收站删除'),
                   draggable: true,
                   onMouseEnter: () => {
                     convCache.prefetch(item.sessionId).catch(() => {})
@@ -602,7 +676,11 @@ export function createSessionTabs(deps) {
                     event.stopPropagation()
                     setOpenMenu(null)
                     if (focusWindow) focusWindow(win.id)
-                    switchWindowSession(win.id, item.sessionId).catch(() => {})
+                    if (isConcurrent && openConcurrentSession) {
+                      Promise.resolve(openConcurrentSession(win.id, item.sessionId)).catch(() => {})
+                    } else {
+                      switchWindowSession(win.id, item.sessionId).catch(() => {})
+                    }
                   },
                   onKeyDown: (event) => {
                     if (event.key === 'Enter' || event.key === ' ') {
@@ -610,7 +688,11 @@ export function createSessionTabs(deps) {
                       event.stopPropagation()
                       setOpenMenu(null)
                       if (focusWindow) focusWindow(win.id)
-                      switchWindowSession(win.id, item.sessionId).catch(() => {})
+                      if (isConcurrent && openConcurrentSession) {
+                        Promise.resolve(openConcurrentSession(win.id, item.sessionId)).catch(() => {})
+                      } else {
+                        switchWindowSession(win.id, item.sessionId).catch(() => {})
+                      }
                     }
                   },
                   onContextMenu: (event) => openItemMenu(event, item),

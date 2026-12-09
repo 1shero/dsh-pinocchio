@@ -889,4 +889,173 @@ await test('SessionTabs shows close button only on displayed tabs and closes uni
   assert.deepEqual(closedWindows, ['w1'])
 })
 
+/* -------------------------------------------------------------------------- */
+/* 9. Concurrent SessionTabs dropups & blank '+' unit lifecycle               */
+/* -------------------------------------------------------------------------- */
+await test('Concurrent SessionTabs opens 其他会话/已归档/＋ as concurrent units and caps blank unit at 1', () => {
+  let state = {
+    windows: [{ id: 'w1', kind: 'folder', path: 'D:\\Repo', title: 'Repo', x: 0, y: 0, w: 1100, h: 600 }],
+    sessions: [
+      { sessionId: 's1', title: 'One', cwd: 'D:\\Repo', updatedAt: 10 },
+      { sessionId: 's2', title: 'Two', cwd: 'D:\\Repo', updatedAt: 20 },
+      { sessionId: 's3', title: 'Three', cwd: 'D:\\Repo', updatedAt: 30 },
+      { sessionId: 's4', title: 'Four', cwd: 'D:\\Repo', updatedAt: 40 },
+    ],
+    archivedIds: ['s4'],
+    pinnedIds: [],
+    panelState: null,
+  }
+  const patch = (next) => {
+    state = Object.assign({}, state, next)
+  }
+  const runtime = createPanelRuntime({
+    getState: () => state,
+    patch,
+    maxAiUnits: () => 4,
+    previewAvailable: () => false,
+  })
+  runtime.reconcile()
+  runtime.activateSessionForWindow('w1', 's1')
+  runtime.showPanel('w1', 'ai')
+  runtime.addAiUnit('w1', 's2')
+  assert.equal(runtime.unitsOfWindow('w1').length, 2)
+
+  // Blank concurrent unit: allowBlank creates at most 1 blank unit, focuses it, and ensureUnitForSession('',) targets it.
+  const blankAdd1 = runtime.addAiUnit('w1', '', { allowBlank: true })
+  assert.equal(blankAdd1.ok, true)
+  assert.equal(runtime.unitsOfWindow('w1').length, 3)
+  assert.equal(runtime.isNewSessionMode('w1'), true)
+  assert.equal(runtime.activeUnitOf('w1').id, blankAdd1.unit.id)
+
+  const blankAdd2 = runtime.addAiUnit('w1', '', { allowBlank: true })
+  assert.equal(blankAdd2.ok, false)
+  assert.equal(blankAdd2.reason, 'already-blank')
+  assert.equal(blankAdd2.unit.id, blankAdd1.unit.id)
+
+  // ensureUnitForSession(w1, '') when blank unit exists returns blank unit without overwriting s1.
+  const ensuredBlank = runtime.ensureUnitForSession('w1', '')
+  assert.equal(ensuredBlank.unit.id, blankAdd1.unit.id)
+  assert.equal(ensuredBlank.rebound, false)
+  assert.equal(runtime.unitsOfWindow('w1')[0].sessionId, 's1')
+
+  // Switching back to s1 leaves blank unit open in window; removing blank unit restores active session and clears newSessionMode.
+  runtime.setWindowActiveSession('w1', 's1')
+  assert.equal(runtime.isNewSessionMode('w1'), false)
+  assert.equal(runtime.unitsOfWindow('w1').length, 3)
+  runtime.setWindowActiveSession('w1', '')
+  runtime.setNewSessionMode('w1', true)
+  const removedBlank = runtime.removeAiUnit(blankAdd1.unit.id)
+  assert.equal(removedBlank.ok, true)
+  assert.equal(removedBlank.remaining, 2)
+  assert.equal(runtime.isNewSessionMode('w1'), false)
+  assert.equal(runtime.activeSessionOf('w1'), 's1')
+
+  // SessionTabs in concurrent mode dispatches openConcurrentSession / openConcurrentNewSession.
+  const switched = []
+  const openedConcurrent = []
+  let newConcurrentCount = 0
+  const closedTabs = []
+  const activatedUnits = []
+  const fakeReact = createFakeReact()
+  const sessionMeta = createSessionMeta({
+    getState: () => state,
+    samePath,
+    isSubagentSession: () => false,
+  })
+  const blankStub = runtime.addAiUnit('w1', '', { allowBlank: true }).unit
+  const makeTabs = () =>
+    createSessionTabs({
+      h,
+      React: fakeReact,
+      getState: () => state,
+      patch: () => {},
+      samePath,
+      sessionMeta,
+      convCache: { prefetch: () => Promise.resolve() },
+      switchWindowSession: (wId, sid) => {
+        switched.push([wId, sid])
+        return Promise.resolve()
+      },
+      openConcurrentSession: (wId, sid) => {
+        openedConcurrent.push([wId, sid])
+        return 'new-unit'
+      },
+      openConcurrentNewSession: () => {
+        newConcurrentCount += 1
+        return blankStub.id
+      },
+      onActivateUnit: (wId, uId) => {
+        activatedUnits.push([wId, uId])
+      },
+      onCloseTab: (wId, uId, sid) => {
+        closedTabs.push([wId, uId, sid])
+      },
+      sessionMenuItems: () => [],
+      isDeletedWorkspacePath: () => false,
+      isSubagentSession: () => false,
+      runtime,
+    }).SessionTabs
+
+  const Tabs = makeTabs()
+  fakeReact.reset()
+  let tree = Tabs({ win: state.windows[0] })
+
+  // Blank tab renders with close button and activates blank unit on click.
+  const blankTab = findElements(tree, (el) => el.props && el.props['data-fm-tab-blank'] === blankStub.id)[0]
+  assert.ok(blankTab, 'concurrent blank unit renders 新会话 tab')
+  blankTab.props.onClick(makeFakeEvent())
+  assert.deepEqual(activatedUnits, [['w1', blankStub.id]])
+  const blankClose = findElements(blankTab, (el) => el.props && el.props['data-fm-tab-close'] === blankStub.id)[0]
+  assert.ok(blankClose)
+  blankClose.props.onClick(makeFakeEvent())
+  assert.deepEqual(closedTabs, [['w1', blankStub.id, '']])
+
+  // '+' button calls openConcurrentNewSession in concurrent mode.
+  const plusBtn = findElements(tree, (el) => el.props && String(el.props.className || '').includes('fm-tab-new'))[0]
+  plusBtn.props.onClick(makeFakeEvent())
+  assert.equal(newConcurrentCount, 1)
+  assert.equal(switched.length, 0)
+
+  // Clicking 其他会话(1) item calls openConcurrentSession instead of switchWindowSession.
+  const otherBtn = findElements(tree, (el) => el.props && el.props['data-fm-tab-dropup'] === 'other')[0]
+  otherBtn.props.onClick(makeFakeEvent())
+  fakeReact.reset()
+  tree = Tabs({ win: state.windows[0] })
+  const otherItem = findElements(tree, (el) => el.props && el.props['data-fm-dropup-session'] === 's3')[0]
+  otherItem.props.onClick(makeFakeEvent())
+  assert.deepEqual(openedConcurrent, [['w1', 's3']])
+  assert.equal(switched.length, 0)
+
+  // Clicking 已归档(1) item in concurrent mode also calls openConcurrentSession.
+  const archBtn = findElements(tree, (el) => el.props && el.props['data-fm-tab-dropup'] === 'archived')[0]
+  archBtn.props.onClick(makeFakeEvent())
+  fakeReact.reset()
+  tree = Tabs({ win: state.windows[0] })
+  const archItem = findElements(tree, (el) => el.props && el.props['data-fm-dropup-session'] === 's4')[0]
+  archItem.props.onClick(makeFakeEvent())
+  assert.deepEqual(openedConcurrent, [
+    ['w1', 's3'],
+    ['w1', 's4'],
+  ])
+  assert.equal(switched.length, 0)
+
+  // At maxConcurrentUnits (4), adding another unit refuses replacement and keeps focused session intact.
+  const fourth = runtime.addAiUnit('w1', 's3')
+  assert.equal(fourth.ok, true)
+  const tips = []
+  const pActionsLimit = createPanelActions({
+    getState: () => state,
+    patch,
+    patchWindow: () => {},
+    runtime,
+    windowById: (id) => state.windows.find((w) => w.id === id) || null,
+    setTip: (msg) => tips.push(msg),
+  })
+  const over = pActionsLimit.addConcurrentUnit('w1', 's4')
+  assert.equal(over.ok, false)
+  assert.equal(over.reason, 'limit')
+  assert.equal(runtime.activeSessionOf('w1'), 's3')
+  assert.ok(tips.some((t) => t.includes('上限')))
+})
+
 console.log('[test] concurrent-session-tabs ok (' + passed + ' cases)')

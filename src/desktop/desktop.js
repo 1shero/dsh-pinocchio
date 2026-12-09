@@ -39,6 +39,7 @@ export function createDesktop(deps) {
   const trace = deps.trace
   const boot = deps.boot
   const t = deps.t
+  const setTip = typeof deps.setTip === 'function' ? deps.setTip : () => {}
   const textCommands = deps.textCommands
   const menus = deps.menus
   const contextMenu = deps.contextMenu || null
@@ -564,6 +565,7 @@ export function createDesktop(deps) {
           {
             key: 'desktop-drives',
             className: 'fm-drives',
+            onContextMenu: suppressContextMenu,
           },
           h(
             'div',
@@ -575,6 +577,7 @@ export function createDesktop(deps) {
                 event.stopPropagation()
                 openTrashWindow()
               },
+              onContextMenu: suppressContextMenu,
               onDragEnter: (event) => {
                 if (!drag || drag.isEmpty()) return
                 if (typeof drag.isToasterDragging === 'function' && drag.isToasterDragging()) return
@@ -642,6 +645,7 @@ export function createDesktop(deps) {
                   event.stopPropagation()
                   openWindow(drive.path)
                 },
+                onContextMenu: (event) => openDriveMenu(event, drive),
               },
               iconNode,
               h('span', null, drive.name),
@@ -1106,6 +1110,73 @@ export function createDesktop(deps) {
     const inlineMinimized = minimizedWins.slice(0, 3)
     const overflowMinimized = minimizedWins.slice(3)
 
+    function suppressContextMenu(event) {
+      if (event) {
+        if (typeof event.preventDefault === 'function') event.preventDefault()
+        if (typeof event.stopPropagation === 'function') event.stopPropagation()
+      }
+      patch({ menu: null })
+    }
+
+    function copyPathWithTip(targetPath) {
+      Promise.resolve(copyText(targetPath))
+        .then((ok) => {
+          setTip(ok === false ? '复制路径失败' : '已复制路径')
+        })
+        .catch(() => setTip('复制路径失败'))
+    }
+
+    function openDriveMenu(event, drive) {
+      if (event) {
+        if (typeof event.preventDefault === 'function') event.preventDefault()
+        if (typeof event.stopPropagation === 'function') event.stopPropagation()
+      }
+      if (!drive || !drive.path) {
+        patch({ menu: null })
+        return
+      }
+      const items = [
+        {
+          id: 'drive.open',
+          label: (t && t('openFile')) || '打开',
+          onClick: () => {
+            if (openWindow) openWindow(drive.path)
+          },
+        },
+      ]
+      if (copyText) {
+        items.push({
+          id: 'drive.copy-path',
+          label: '复制路径',
+          onClick: () => copyPathWithTip(drive.path),
+        })
+      }
+      const sysItems = []
+      if (menus && typeof menus.openDirectoryInFileManager === 'function') {
+        sysItems.push({
+          id: 'drive.reveal-os',
+          label: '在系统文件管理器中显示',
+          onClick: () => menus.openDirectoryInFileManager(drive.path, ''),
+        })
+      }
+      if (menus && typeof menus.openTerminalHere === 'function') {
+        sysItems.push({
+          id: 'drive.terminal',
+          label: '在此处打开 PowerShell',
+          onClick: () => menus.openTerminalHere(drive.path),
+        })
+      }
+      if (sysItems.length > 0) items.push({ separator: true }, ...sysItems)
+      patch({
+        menu: {
+          x: Number(event && event.clientX) || 12,
+          y: Number(event && event.clientY) || 40,
+          items,
+          surfaceKind: 'desktop-drives',
+        },
+      })
+    }
+
     function openMinCapMenu(event, win) {
       if (!event || !win) return
       event.preventDefault()
@@ -1190,6 +1261,7 @@ export function createDesktop(deps) {
               deps.onPinToasterToTopbar(dragged.toasterId)
             }
           },
+          onContextMenu: suppressContextMenu,
         },
         h(
           'button',

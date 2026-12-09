@@ -40,6 +40,7 @@ import { rowTime } from '../core/format.js'
 import { createMarkdownProvider } from '../markdown/provider.js'
 import {
   PHASE_TYPES,
+  countPhasePrimaryTurns,
   createPhaseEditDraft,
   mergeDraftAt,
   releaseDraftLastClosed,
@@ -391,7 +392,10 @@ export function decorateRowsWithPhaseChapters(options = {}) {
       const isAlt = altByPhaseId.get(ph.phaseId) === true
       const ordinal = ordByPhaseId.get(ph.phaseId) || pIdx + 1
       const nextOrdinal = nextPh ? ordByPhaseId.get(nextPh.phaseId) || pIdx + 2 : 0
-      const turnCount = Math.max(1, Number(ph.endTurn) - Number(ph.startTurn) + 1)
+      const turnCount =
+        turnList.length > 0
+          ? countPhasePrimaryTurns(ph, turnList)
+          : Math.max(1, Number(ph.endTurn) - Number(ph.startTurn) + 1)
       const phaseEntries = rowsByPhaseId.get(ph.phaseId) || []
       const phaseRows = phaseEntries.map((e) => e.row)
       const turnNumbers = []
@@ -3553,7 +3557,11 @@ export function createRowsView(deps) {
               }
             },
           },
-          h('span', null, `共 ${row.turnCount || 1} 轮`),
+          (() => {
+            const count = Number(row.turnCount)
+            const expandLabel = Number.isFinite(count) && count > 0 ? `共 ${count} 轮` : '展开本章'
+            return h('span', null, expandLabel)
+          })(),
         ),
       ),
     )

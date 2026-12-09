@@ -4,7 +4,7 @@
  *
  * Layer 2 (ai): zero module-level mutable state.
  */
-import { PHASE_TYPES } from './phase-editor.js'
+import { PHASE_TYPES, countPhasePrimaryTurns, countPrimaryDisplayTurns } from './phase-editor.js'
 
 export const BOOKMARK_DOCK_BREAKPOINT = 660
 export const BOOKMARK_DRAWER_DEFAULT_W = 276
@@ -30,23 +30,26 @@ function phasesHaveSeqRanges(phaseList) {
 }
 
 function getOngoingTailInfo(phaseList, turnList) {
-  if (phaseList.length === 0) return { count: 0, lastTurn: 0, lastClosedEnd: 0, lastClosedEndSeq: 0 }
+  if (phaseList.length === 0) return { count: 0, rawCount: 0, lastTurn: 0, lastClosedEnd: 0, lastClosedEndSeq: 0 }
   const lastClosedEnd = phaseList.reduce((m, p) => Math.max(m, Number(p && p.endTurn) || 0), 0)
   const lastClosedEndSeq = phaseList.reduce((m, p) => Math.max(m, Number(p && p.endSeq) || 0), 0)
   const useSeq = phasesHaveSeqRanges(phaseList) && turnList.some((t) => Number(t && (t.endSeq || t.seq)) > 0)
   let maxTurn = 0
-  let seqTailCount = 0
+  const tailTurns = []
   for (const t of turnList) {
     const tn = Number(t && t.turn) || 0
     if (tn > maxTurn) maxTurn = tn
     if (useSeq) {
       const ts = Number(t && (t.endSeq || t.seq)) || 0
-      if (ts > lastClosedEndSeq) seqTailCount += 1
+      if (ts > lastClosedEndSeq) tailTurns.push(t)
+    } else if (tn > lastClosedEnd) {
+      tailTurns.push(t)
     }
   }
   const turnDiff = maxTurn > lastClosedEnd ? maxTurn - lastClosedEnd : 0
-  const count = useSeq ? Math.max(seqTailCount, turnDiff) : turnDiff
-  return { count, lastTurn: maxTurn, lastClosedEnd, lastClosedEndSeq }
+  const rawCount = Math.max(tailTurns.length, turnDiff)
+  const count = tailTurns.length > 0 ? countPrimaryDisplayTurns(tailTurns) : turnDiff
+  return { count, rawCount, lastTurn: maxTurn, lastClosedEnd, lastClosedEndSeq }
 }
 
 export function clampBookmarkDrawerWidth(rawWidth, workspaceWidth) {
@@ -110,22 +113,27 @@ export function computeSpineTicks(phases, turns, activePhaseId, phaseChaptersEna
   const activeId = String(activePhaseId || '')
   const tailInfo = getOngoingTailInfo(phaseList, turnList)
   const ongoingCount = tailInfo.count
-  const hasOngoing = ongoingCount > 0
+  const hasOngoing = tailInfo.rawCount > 0
 
   if (phaseList.length === 0) {
     return { ticks: [], hasOngoing: false }
   }
 
   let totalChapterTurns = 0
-  const counts = phaseList.map((p) => {
+  const displayCounts = []
+  const heightWeights = phaseList.map((p) => {
     const start = Math.max(1, Number(p.startTurn) || 1)
     const end = Math.max(start, Number(p.endTurn) || start)
-    const count = Math.max(1, end - start + 1)
-    totalChapterTurns += count
-    return count
+    const spanCount = Math.max(1, end - start + 1)
+    const isLoaded = p.loaded !== false
+    const displayCount = !isLoaded ? 0 : turnList.length > 0 ? countPhasePrimaryTurns(p, turnList) : spanCount
+    const weight = isLoaded && turnList.length > 0 ? Math.max(1, displayCount) : spanCount
+    displayCounts.push(displayCount)
+    totalChapterTurns += weight
+    return weight
   })
 
-  const rawHeights = counts.map((count) => {
+  const rawHeights = heightWeights.map((count) => {
     const ratio = totalChapterTurns > 0 ? count / totalChapterTurns : 1 / phaseList.length
     const scaled = Math.round(SPINE_TICK_MIN_H + ratio * (SPINE_TICK_MAX_H - SPINE_TICK_MIN_H) * 2.2)
     return Math.max(SPINE_TICK_MIN_H, Math.min(SPINE_TICK_MAX_H, scaled))
@@ -144,7 +152,7 @@ export function computeSpineTicks(phases, turns, activePhaseId, phaseChaptersEna
       oneLine36: String(phase.oneLine36 || ''),
       phaseType: meta.key,
       typeLabel: meta.label,
-      turnCount: counts[idx],
+      turnCount: displayCounts[idx],
       loaded: phase.loaded !== false,
       isReading: activeId === String(phase.phaseId),
       isOngoing: false,
@@ -158,7 +166,7 @@ export function computeSpineTicks(phases, turns, activePhaseId, phaseChaptersEna
       id: BOOKMARK_SPINE_ONGOING_ID,
       ordinal: 0,
       title18: '进行中',
-      oneLine36: `最近 ${ongoingCount} 轮未闭合对话`,
+      oneLine36: ongoingCount > 0 ? `最近 ${ongoingCount} 轮未闭合对话` : '未闭合活跃对话',
       phaseType: 'ongoing',
       typeLabel: '进行中',
       turnCount: ongoingCount,
@@ -180,7 +188,7 @@ export function resolveReadingAnchor({ stickyPhaseId, visibleRows, phases, turns
   const tailInfo = getOngoingTailInfo(phaseList, turnList)
 
   if (atBottom === true && phaseList.length > 0) {
-    if (tailInfo.count > 0) {
+    if (tailInfo.rawCount > 0) {
       return { activePhaseId: BOOKMARK_SPINE_ONGOING_ID, activeTurn: tailInfo.lastTurn }
     }
     const lastPhase = phaseList[phaseList.length - 1]
@@ -295,7 +303,7 @@ export function renderBookmarkSpineCallout(h, hoverState) {
       h(
         'span',
         null,
-        `${tick.turnCount} 轮 · ` +
+        (tick.loaded !== false && tick.turnCount > 0 ? `${tick.turnCount} 轮 · ` : '') +
           (tick.isOngoing ? '点击直达最新（点顶部书签展开大纲）' : '点击直达本章（点顶部书签展开大纲）'),
       ),
     ),
@@ -406,8 +414,12 @@ export function createBookmarkSpine({ h }) {
                 (tick.isReading ? ' is-reading' : '') +
                 (hydratingPhaseId && hydratingPhaseId === tick.id ? ' is-hydrating' : '')
               const label = tick.isOngoing
-                ? `进行中 · ${tick.turnCount} 轮（点击直达最新）`
-                : `${String(tick.ordinal).padStart(2, '0')} · ${tick.title18}（${tick.turnCount} 轮，点击直达本章）`
+                ? tick.turnCount > 0
+                  ? `进行中 · ${tick.turnCount} 轮（点击直达最新）`
+                  : '进行中（点击直达最新）'
+                : tick.loaded !== false && tick.turnCount > 0
+                  ? `${String(tick.ordinal).padStart(2, '0')} · ${tick.title18}（${tick.turnCount} 轮，点击直达本章）`
+                  : `${String(tick.ordinal).padStart(2, '0')} · ${tick.title18}（点击直达本章）`
               return h('button', {
                 key: tick.id,
                 type: 'button',

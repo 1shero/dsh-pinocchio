@@ -21,7 +21,9 @@ import {
   SETTLED_SESSION_GRACE_MS,
 } from '../src/ai/sessions.js'
 import { createSessionTabs } from '../src/ai/session-tabs.js'
+import { createAiUnitView } from '../src/ai/unit-view.js'
 import { createWorkspaceActions } from '../src/desktop/workspace-actions.js'
+import { createWindowFrame } from '../src/windows/frame.js'
 import { createPanelActions } from '../src/windows/panel-actions.js'
 import { createPanelRuntime } from '../src/windows/panel-runtime.js'
 import { emptyAiState } from '../src/windows/panel-state.js'
@@ -1928,6 +1930,280 @@ await test('Bug 5c: defense-in-depth blocks drive root workspace/session creatio
   assert.ok(
     hostSrc.includes('isDriveRootPath(body.cwd)'),
     'Host sessionCreate RPC in index.js must reject bare drive-root cwd',
+  )
+
+  // 5) Drive-root UI behavior: WindowFrame hides bottom composer/tabs and titlebar AI controls,
+  //    while allowing manual AI panel toggle to display the cold-start drive-root prompt.
+  const vh = (type, props, ...children) => {
+    const flat = []
+    const push = (c) => {
+      if (Array.isArray(c)) c.forEach(push)
+      else if (c !== null && c !== undefined && c !== false && c !== true) flat.push(c)
+    }
+    push(children)
+    return { type, props: props || {}, children: flat }
+  }
+  const makeReact = () => {
+    const states = []
+    const refs = []
+    let si = 0
+    let ri = 0
+    return {
+      reset() {
+        si = 0
+        ri = 0
+      },
+      api: {
+        createElement: vh,
+        Fragment: Symbol.for('react.fragment'),
+        memo: (fn) => fn,
+        useState(init) {
+          const i = si++
+          if (!(i in states)) states[i] = typeof init === 'function' ? init() : init
+          return [
+            states[i],
+            (v) => {
+              states[i] = typeof v === 'function' ? v(states[i]) : v
+            },
+          ]
+        },
+        useRef(init) {
+          const i = ri++
+          if (!(i in refs)) refs[i] = { current: init }
+          return refs[i]
+        },
+        useEffect() {},
+        useLayoutEffect() {},
+        useMemo: (fn) => fn(),
+        useCallback: (fn) => fn,
+      },
+    }
+  }
+  const walkTree = (node, out = []) => {
+    if (!node || typeof node !== 'object') return out
+    if (Array.isArray(node)) {
+      node.forEach((n) => walkTree(n, out))
+      return out
+    }
+    out.push(node)
+    if (node.children) walkTree(node.children, out)
+    if (node.props && node.props.children) walkTree(node.props.children, out)
+    return out
+  }
+  const renderExpanded = (node) => {
+    if (!node || typeof node !== 'object') return node
+    if (Array.isArray(node)) return node.map(renderExpanded)
+    if (typeof node.type === 'function') {
+      const p = Object.assign({}, node.props)
+      if (node.children && node.children.length > 0 && p.children === undefined) {
+        p.children = node.children.length === 1 ? node.children[0] : node.children
+      }
+      return renderExpanded(node.type(p))
+    }
+    return Object.assign({}, node, {
+      children: (node.children || []).map(renderExpanded),
+    })
+  }
+
+  // Test AiUnitView cold-start message at drive root vs normal folder
+  const unitReact = makeReact()
+  const { AiUnitView } = createAiUnitView({
+    h: vh,
+    React: unitReact.api,
+    rpc: async () => ({}),
+    baseName,
+    getState: () => ({ settings: { ai: {} } }),
+    getSettings: () => ({ ai: {} }),
+    getDragSelection: () => [],
+    setDropTarget: () => {},
+    clearDropTarget: () => {},
+    flowNodes: new Map(),
+    viewState: { isFlowPinned: () => true, setFlowPinned: () => {} },
+    references: { add: () => {} },
+    setTip: () => {},
+    openInHost: () => {},
+  })
+  unitReact.reset()
+  const driveUnitTree = renderExpanded(
+    vh(AiUnitView, {
+      win: {
+        id: 'w-drv:ai-1',
+        path: 'D:\\',
+        folderPath: 'D:\\',
+        ai: { sessionId: '', folderPath: 'D:\\', conv: null },
+      },
+      panelWidth: 420,
+      isPrimaryUnit: true,
+    }),
+  )
+  const driveUnitText = JSON.stringify(driveUnitTree)
+  assert.ok(
+    driveUnitText.includes('盘符无法作为工作区，请在文件夹中开始会话。'),
+    'drive-root cold-start AI panel must display drive-root guidance message',
+  )
+  unitReact.reset()
+  const folderUnitTree = renderExpanded(
+    vh(AiUnitView, {
+      win: {
+        id: 'w-fld:ai-1',
+        path: 'D:\\Work',
+        folderPath: 'D:\\Work',
+        ai: { sessionId: '', folderPath: 'D:\\Work', conv: null },
+      },
+      panelWidth: 420,
+      isPrimaryUnit: true,
+    }),
+  )
+  assert.ok(
+    JSON.stringify(folderUnitTree).includes('在这个文件夹里开始对话'),
+    'normal folder cold-start AI panel keeps standard prompt',
+  )
+
+  // Test WindowFrame hides ComposerBar, SessionTabs, and titlebar AI controls at drive root while keeping AI panel toggle
+  const frameReact = makeReact()
+  let frameState = {
+    windows: [
+      { id: 'w-drv', kind: 'folder', path: 'D:\\', title: 'D:\\', x: 0, y: 0, w: 900, h: 600, entries: [], input: '' },
+      {
+        id: 'w-sub',
+        kind: 'folder',
+        path: 'D:\\Proj',
+        title: 'Proj',
+        x: 0,
+        y: 0,
+        w: 900,
+        h: 600,
+        entries: [],
+        input: '',
+      },
+    ],
+    info: { preview: false, ai: true },
+    sessions: [],
+    archivedIds: [],
+    pinnedIds: [],
+    panelState: null,
+  }
+  const fRuntime = createPanelRuntime({
+    getState: () => frameState,
+    patch: (next) => {
+      frameState = Object.assign({}, frameState, next)
+    },
+    availablePanels: () => ({ ai: true, files: true, preview: false }),
+  })
+  fRuntime.reconcile()
+  const fPanelActions = createPanelActions({
+    getState: () => frameState,
+    patch: (next) => {
+      frameState = Object.assign({}, frameState, next)
+    },
+    patchWindow: () => {},
+    runtime: fRuntime,
+    windowById: (id) => frameState.windows.find((w) => w.id === id) || null,
+    availablePanels: () => ({ ai: true, files: true, preview: false }),
+    setTip: () => {},
+  })
+  const renderFrameFor = (winObj) => {
+    let tabsCalls = 0
+    const { WindowFrame } = createWindowFrame({
+      h: vh,
+      React: frameReact.api,
+      getState: () => frameState,
+      patch: () => {},
+      patchWindow: () => {},
+      patchWindowAi: () => {},
+      runtime: fRuntime,
+      panelActions: fPanelActions,
+      windowById: (id) => frameState.windows.find((w) => w.id === id) || null,
+      t: (k) => k,
+      bodyNodes: new Map(),
+      inputNodes: new Map(),
+      scrollMemory: new Map(),
+      textCommands: {},
+      loadTrash: () => {},
+      menus: { openEntry: () => {}, entryMenuItems: () => [], blankMenuItems: () => [] },
+      bringToFront: () => {},
+      drag: { blocked: () => true, isEmpty: () => true, clearTarget: () => {}, hideTip: () => {} },
+      windowDrag: { onHeadDown: () => {}, onGripDown: () => {} },
+      aiOptions: {
+        effectiveModelValue: () => 'deepseek-chat',
+        modelLabelOf: (m) => m || 'Chat',
+        effortLabelOf: () => '中',
+        permissionLabelOf: () => '工作区修改',
+        modelMenuItems: () => [],
+        effortMenuItems: () => [],
+        permissionMenuItems: () => [],
+      },
+      canStep: () => false,
+      stepHistory: () => {},
+      navigateWindow: () => {},
+      loadWindow: () => {},
+      togglePreview: () => {},
+      toggleMaximize: () => {},
+      closeWindow: () => {},
+      trashBody: { TrashBody: () => null },
+      aiUnitView: { AiUnitView },
+      startSplit: { startPanelSplit: () => {}, startUnitSplit: () => {} },
+      marquee: { start: () => {}, consumeSuppressedClick: () => false },
+      mutations: { commitRename: async () => {} },
+      selection: { getSelection: () => [], clearSelection: () => {} },
+      entryItem: { EntryItem: () => null },
+      fileList: { sortEntries: (e) => e, sortOptions: [], ListView: () => null },
+      previewPanel: { PreviewPanel: () => null, isPreviewWrapped: () => false },
+      sessionTabs: {
+        SessionTabs: () => {
+          tabsCalls += 1
+          return vh('div', { 'data-test-tabs': '1' })
+        },
+      },
+      icons: { paintChipIcon: () => {} },
+      references: { add: () => {}, remove: () => {}, clear: () => {} },
+      viewState: { focusInput: () => {} },
+      setTip: () => {},
+      setWindowInput: () => {},
+      submitWindowInput: () => {},
+    })
+    frameReact.reset()
+    const tree = renderExpanded(vh(WindowFrame, { win: winObj, zIndex: 1 }))
+    return { tree, nodes: walkTree(tree), tabsCalls }
+  }
+
+  const drvBefore = renderFrameFor(frameState.windows[0])
+  assert.equal(drvBefore.tabsCalls, 0, 'drive-root window hides SessionTabs')
+  assert.equal(
+    drvBefore.nodes.filter((n) => n.props && String(n.props.className || '').includes('fm-cmd')).length,
+    0,
+    'drive-root window hides bottom ComposerBar',
+  )
+  assert.equal(
+    drvBefore.nodes.filter((n) => n.props && String(n.props.className || '').includes('fm-head-btn')).length,
+    0,
+    'drive-root window hides titlebar AI model/effort/permission buttons',
+  )
+  const aiToggleBtn = drvBefore.nodes.find((n) => n.props && n.props['data-fm-panel-toggle'] === 'ai')
+  assert.ok(aiToggleBtn, 'drive-root window keeps top-right AI panel toggle button')
+
+  // Manually open AI panel on drive root -> displays cold-start prompt inside AI panel while keeping bottom chrome hidden
+  fPanelActions.togglePanel('w-drv', 'ai')
+  const drvAfter = renderFrameFor(frameState.windows[0])
+  assert.ok(
+    JSON.stringify(drvAfter.tree).includes('盘符无法作为工作区，请在文件夹中开始会话。'),
+    'manually opening AI panel at drive root renders the drive-root guidance prompt',
+  )
+  assert.equal(
+    drvAfter.nodes.filter((n) => n.props && String(n.props.className || '').includes('fm-cmd')).length,
+    0,
+    'bottom ComposerBar stays hidden even when drive-root AI panel is manually opened',
+  )
+
+  // Contrast with normal folder window: bottom ComposerBar & titlebar AI controls render normally
+  const subFrame = renderFrameFor(frameState.windows[1])
+  assert.ok(
+    subFrame.nodes.filter((n) => n.props && String(n.props.className || '').includes('fm-cmd')).length >= 1,
+    'normal folder window renders bottom ComposerBar',
+  )
+  assert.ok(
+    subFrame.nodes.filter((n) => n.props && String(n.props.className || '').includes('fm-head-btn')).length >= 1,
+    'normal folder window renders titlebar AI controls',
   )
 })
 

@@ -217,6 +217,15 @@ export function closeFileTab(win, tabId) {
   return { win: nextWin, closedWindow: false, changed: true }
 }
 
+/** Close every file tab except `keepTabId` and focus the kept tab. */
+export function closeOtherFileTabs(win, keepTabId) {
+  const synced = syncActiveTabFromWindow(win)
+  const keep = synced.tabs.find((t) => t.id === keepTabId)
+  if (!keep || synced.tabs.length <= 1) return { win: synced, changed: false }
+  const nextWin = projectActiveTabToWindow(Object.assign({}, synced, { tabs: [keep], activeTabId: keep.id }))
+  return { win: nextWin, changed: true }
+}
+
 export function reorderFileTabs(win, tabId, toIndex) {
   const synced = syncActiveTabFromWindow(win)
   const fromIdx = synced.tabs.findIndex((t) => t.id === tabId)

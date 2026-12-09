@@ -1026,4 +1026,74 @@ function makeSamplePhases() {
   assert.equal(findAll(singleCommit, (n) => n.props && n.props['data-commit-sha'] === '7a3337c').length, 1)
 }
 
-console.log('ai-phase-flow-ui.unit.mjs PASS (9 cases)')
+// ---------------------------------------------------------------------------
+// Case 10: Waterfall collapsed chapter turnCount excludes steer/subagent/job turns
+// ---------------------------------------------------------------------------
+{
+  const phases = [
+    {
+      phaseId: 'p-1',
+      ordinal: 1,
+      phaseType: 'implement',
+      title18: '主轮对齐',
+      startTurn: 1,
+      endTurn: 4,
+      startSeq: 10,
+      endSeq: 49,
+    },
+    {
+      phaseId: 'p-0',
+      ordinal: 2,
+      phaseType: 'debug',
+      title18: '纯插话',
+      startTurn: 5,
+      endTurn: 6,
+      startSeq: 50,
+      endSeq: 69,
+    },
+  ]
+  const turns = [
+    { turn: 1, seq: 10, displayBadgeKind: 'turn', displayTurn: 1 },
+    { turn: 2, seq: 20, displayBadgeKind: 'steer', displayTurn: 0 },
+    { turn: 3, seq: 30, displayBadgeKind: 'subagent', displayTurn: 0 },
+    { turn: 4, seq: 40, displayBadgeKind: 'job', displayTurn: 0 },
+    { turn: 5, seq: 50, displayBadgeKind: 'steer', displayTurn: 0 },
+    { turn: 6, seq: 60, displayBadgeKind: 'subagent', displayTurn: 0 },
+  ]
+  const rows = [
+    { kind: 'user', key: 'u1', seq: 10, turn: 1, text: '主问题' },
+    { kind: 'user', key: 'u2', seq: 20, turn: 2, text: '插话' },
+    { kind: 'turn-trigger', key: 'u3', seq: 30, turn: 3, text: '子智能体' },
+    { kind: 'turn-trigger', key: 'u4', seq: 40, turn: 4, text: '后台任务' },
+    { kind: 'user', key: 'u5', seq: 50, turn: 5, text: '纯插话' },
+    { kind: 'turn-trigger', key: 'u6', seq: 60, turn: 6, text: '纯子智能体' },
+  ]
+  const decorated = decorateRowsWithPhaseChapters({
+    rows,
+    phases,
+    turns,
+    collapsedPhaseIds: new Set(['p-1', 'p-0']),
+    phaseChaptersEnabled: true,
+  })
+  const colMain = decorated.find((r) => r.key === 'phase-collapsed:p-1')
+  const colZero = decorated.find((r) => r.key === 'phase-collapsed:p-0')
+  assert.equal(
+    colMain.turnCount,
+    1,
+    'collapsed chapter turnCount must count only primary user turns (excluding steer/subagent/job)',
+  )
+  assert.equal(colZero.turnCount, 0, 'chapter with zero primary turns must preserve turnCount === 0')
+
+  const React = makeReactStub()
+  const rowsView = createRowsView({ h, React, rpc: async () => ({}), renderMarkdown: (text) => h('p', null, text) })
+  const zeroTree = renderTree(
+    h(rowsView.ConversationRow, {
+      row: colZero,
+    }),
+  )
+  const zeroJson = JSON.stringify(zeroTree)
+  assert.equal(zeroJson.includes('共 1 轮'), false, 'zero-primary-turn collapsed card must not claim 共 1 轮')
+  assert.ok(zeroJson.includes('展开本章'), 'zero-primary-turn collapsed card must display 展开本章')
+}
+
+console.log('ai-phase-flow-ui.unit.mjs PASS (10 cases)')

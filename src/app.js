@@ -159,9 +159,11 @@ import {
   toggleSidebarStar,
 } from './files/sidebar-prefs.js'
 import { createFileList } from './files/list-view.js'
+import { nextFileSortDir } from './files/file-info.js'
 import { createColumnView } from './files/column-view.js'
 import {
   closeFileTab,
+  closeOtherFileTabs,
   createFileTab,
   ensureWindowTabs,
   mergeAllTabsBetweenWindows,
@@ -680,7 +682,22 @@ export default function factory(require) {
     setTip,
     availablePanels: () => panelAvailability(state.info),
     openIndependentWindow: (sourceId, unit, options) => openIndependentWindow(sourceId, unit, options),
-    onUnitRemoved: (unit) => polling.stopDirect(unit.id),
+    onUnitRemoved: (unit, removed) => {
+      polling.stopDirect(unit.id)
+      if (removed && removed.remaining > 0 && removed.windowId && removed.switchedToSession !== undefined) {
+        sessionActions.applySwitchContext(
+          removed.windowId,
+          {
+            win: windowById(removed.windowId),
+            mountedFolder: mountedFolderOfWindow(removed.windowId),
+            wasNewSession: !String(unit && unit.sessionId),
+            previousSessionId: String((unit && unit.sessionId) || ''),
+            outgoingKey: '',
+          },
+          removed.switchedToSession,
+        )
+      }
+    },
     onPanelShown: (winId, panelId) => {
       if (panelId === 'preview') syncPreviewOnShow(winId)
     },
@@ -2701,7 +2718,7 @@ export default function factory(require) {
     setFlow: (flow) => updateDesktopLayout(rearrangeDesktopLayout(state.desktopLayout, { flow })),
     setSort: (key) => {
       const current = sanitizeDesktopLayout(state.desktopLayout)
-      const nextDir = key === current.sortKey && current.sortDir === 'asc' ? 'desc' : 'asc'
+      const nextDir = nextFileSortDir(current.sortKey, current.sortDir, key)
       return updateDesktopLayout(rearrangeDesktopLayout(current, { sortKey: key, sortDir: nextDir }))
     },
     toggleDirsFirst: () => {
@@ -4366,9 +4383,15 @@ export default function factory(require) {
    * Returns the panel action result; `__FM_TEST__.addAiUnit` exposes that
    * shape, so both callers share this one implementation.
    */
-  function addConcurrentUnit(sourceWinId, sessionId) {
-    const added = panelActions.addConcurrentUnit(sourceWinId, sessionId)
-    if (added && added.ok !== false) sessionActions.followUnit(added.unit.id).catch(() => {})
+  function addConcurrentUnit(sourceWinId, sessionId, options) {
+    const prevCtx = sessionActions.captureSwitchContext(sourceWinId)
+    const added = panelActions.addConcurrentUnit(sourceWinId, sessionId, options)
+    if (added && added.ok !== false) {
+      const nextSid = added.unit && added.unit.sessionId ? String(added.unit.sessionId) : ''
+      sessionActions.applySwitchContext(sourceWinId, prevCtx, nextSid)
+      if (nextSid) sessionActions.followUnit(added.unit.id).catch(() => {})
+      viewState.focusInput(sourceWinId)
+    }
     return added
   }
 
@@ -4376,7 +4399,35 @@ export default function factory(require) {
     const source = rawWindow(sourceWinId)
     if (!source) return ''
     const added = addConcurrentUnit(sourceWinId, sessionId)
-    if (!added || added.ok === false) return ''
+    if (!added || added.ok === false) {
+      if (added && added.reason === 'already-visible' && added.windowId === sourceWinId && added.unit) {
+        sessionActions.activateWindowUnit(sourceWinId, added.unit.id)
+        viewState.focusInput(sourceWinId)
+        return added.unit.id
+      }
+      return ''
+    }
+    return added.unit.id
+  }
+
+  function openConcurrentNewSession(sourceWinId) {
+    const source = rawWindow(sourceWinId)
+    if (!source || source.kind === 'trash') return ''
+    const existingBlank = panelRuntime.unitsOfWindow(sourceWinId).find((u) => u && !String(u.sessionId || '')) || null
+    if (existingBlank) {
+      sessionActions.activateWindowUnit(sourceWinId, existingBlank.id)
+      viewState.focusInput(sourceWinId)
+      return existingBlank.id
+    }
+    const added = addConcurrentUnit(sourceWinId, '', { allowBlank: true })
+    if (!added || added.ok === false) {
+      if (added && added.reason === 'already-blank' && added.unit) {
+        sessionActions.activateWindowUnit(sourceWinId, added.unit.id)
+        viewState.focusInput(sourceWinId)
+        return added.unit.id
+      }
+      return ''
+    }
     return added.unit.id
   }
 
@@ -6352,6 +6403,16 @@ export default function factory(require) {
       const nextWin = applyTabComposerTransition(winId, res.win)
       replaceWindowRecord(winId, nextWin)
       afterTabActivated(winId, nextWin)
+    },
+    closeOtherTabs(winId, keepTabId) {
+      const win = rawWindow(winId)
+      if (!win || win.kind === 'trash') return
+      const prevActiveId = win.activeTabId
+      const res = closeOtherFileTabs(win, keepTabId || win.activeTabId)
+      if (!res.changed) return
+      const nextWin = applyTabComposerTransition(winId, res.win)
+      replaceWindowRecord(winId, nextWin)
+      if (prevActiveId !== nextWin.activeTabId) afterTabActivated(winId, nextWin)
     },
     switchTab(winId, tabId) {
       const win = rawWindow(winId)
@@ -9339,6 +9400,9 @@ export default function factory(require) {
     convCache,
     switchWindowSession: sessionActions.switchWindowSession,
     startNewSession: sessionActions.startNewSession,
+    openConcurrentSession,
+    openConcurrentNewSession,
+    onActivateUnit: sessionActions.activateWindowUnit,
     focusWindow: bringToFront,
     detachTab: detachSessionTab,
     sessionDrag,
@@ -10174,6 +10238,7 @@ export default function factory(require) {
     trace,
     boot,
     t,
+    setTip,
     textCommands,
     menus,
     contextMenu,

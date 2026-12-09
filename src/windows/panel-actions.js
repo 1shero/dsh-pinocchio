@@ -333,14 +333,14 @@ export function createPanelActions(deps) {
    * Add a concurrent AI unit (§5.1) and grow the host window via the unified
    * slack-absorption + outward-growth + canvas-clamping planner.
    */
-  function addConcurrentUnit(winId, sessionId) {
+  function addConcurrentUnit(winId, sessionId, options) {
     const win = windowById(winId)
     const beforeW = Number(win && win.w) || 0
     const beforeX = Number(win && win.x) || 0
     const beforeLayout = runtime.layoutOf(winId)
     const beforePanel = beforeLayout ? beforeLayout.widths.ai : 0
     const growEpoch = Number(win && win.sizeEpoch) || 0
-    const added = runtime.addAiUnit(winId, sessionId)
+    const added = runtime.addAiUnit(winId, sessionId, options)
     if (!added || added.ok === false) {
       if (added && added.reason === 'limit') {
         setTip('已达到本工作区 ' + added.max + ' 个可见 AI 单元上限')

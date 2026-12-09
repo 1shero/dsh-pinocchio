@@ -9,7 +9,13 @@ import { approvalOutcome, legacyAnswerBatch, normalizeAnswers } from './interact
 import { createInteractiveCard, createNativePendingCard } from './interactive-card.js'
 import { infoCircleSvg } from '../ui/chrome-icons.js'
 import { usePresence } from '../ui/presence.js'
-import { OVERLAY_SCROLL_HOT_ZONE_PX, OVERLAY_SCROLL_IDLE_MS } from '../ui/overlay-scrollbar.js'
+import {
+  OVERLAY_SCROLL_HOT_ZONE_PX,
+  OVERLAY_SCROLL_IDLE_MS,
+  notifyOverlayScrollbarHide,
+  notifyOverlayScrollbarSync,
+} from '../ui/overlay-scrollbar.js'
+import { isRootPath } from '../core/paths.js'
 import {
   BOOKMARK_DRAWER_DEFAULT_W,
   clampBookmarkDrawerWidth,
@@ -287,6 +293,7 @@ export function createAiUnitView(deps) {
     const onBringToMainProp = typeof props.onBringToMain === 'function' ? props.onBringToMain : null
     const effectiveLoadEarlier = typeof props.onLoadEarlier === 'function' ? props.onLoadEarlier : loadEarlier
     const onPopOut = !hideWindowChrome && typeof props.onPopOut === 'function' ? props.onPopOut : null
+    const onCloseUnit = !hideWindowChrome && typeof props.onCloseUnit === 'function' ? props.onCloseUnit : null
     const mathReady = Number(props.mathReady) || 0
     const ai = win.ai || {}
     const conv = ai.conv || null
@@ -298,6 +305,8 @@ export function createAiUnitView(deps) {
     const rowCount = rows.length
     const orderedRows = useMemoSafe(() => chronologicalRows(rows), [rows, rowCount])
     const sessionId = conv ? conv.sessionId : null
+    const effectiveFolderPath = String((ai && ai.folderPath) || (win && (win.folderPath || win.path)) || '')
+    const isDriveRootColdStart = Boolean(!sessionId && !pureFloatMode && isRootPath(effectiveFolderPath))
     const [inheritedFoldState, setInheritedFoldState] = React.useState({
       sessionId: null,
       forkAtSeq: 0,
@@ -420,7 +429,11 @@ export function createAiUnitView(deps) {
     }
     const setTimelineMode = (next) => {
       dockMotionRef.current.baseline = drawerModeRef.current === 'docked' ? captureDockBaseline() : null
-      setTimelineModeRaw(next)
+      setTimelineModeRaw((prev) => {
+        const resolved = typeof next === 'function' ? Boolean(next(prev)) : Boolean(next)
+        if (!resolved && drawerElRef.current) notifyOverlayScrollbarHide(drawerElRef.current)
+        return resolved
+      })
     }
     const sessionPhasesRef = React.useRef([])
     const timelineTurnsRef = React.useRef([])
@@ -3062,6 +3075,13 @@ export function createAiUnitView(deps) {
     const keepTimelineOnJump = Boolean(bookmarkDrawerEnabled && !(drawerLayout.mode === 'overlay' && autoCloseOnJump))
     sessionPhasesRef.current = sessionPhases
     timelineTurnsRef.current = timelineTurns
+    if (useLayoutEffectSafe) {
+      useLayoutEffectSafe(() => {
+        if (bookmarkDrawerEnabled && !drawerLayout.visible && drawerElRef.current) {
+          notifyOverlayScrollbarHide(drawerElRef.current)
+        }
+      }, [bookmarkDrawerEnabled, drawerLayout.visible])
+    }
 
     const phaseCtrl = bindPhaseUnitHandlers(rowHandlersRef.current, {
       win,
@@ -4514,10 +4534,12 @@ export function createAiUnitView(deps) {
             stickyRaf = requestAnimationFrame(() => {
               stickyRaf = 0
               if (typeof syncStickyRef.current === 'function') syncStickyRef.current()
+              if (drawerElRef.current) notifyOverlayScrollbarSync(drawerElRef.current)
             })
           }
-        } else if (typeof syncStickyRef.current === 'function') {
-          syncStickyRef.current()
+        } else {
+          if (typeof syncStickyRef.current === 'function') syncStickyRef.current()
+          if (drawerElRef.current) notifyOverlayScrollbarSync(drawerElRef.current)
         }
       }
       const finish = () => {
@@ -4538,6 +4560,7 @@ export function createAiUnitView(deps) {
         if (shield && typeof shield.hide === 'function') shield.hide()
         if (typeof flowUpdateRef.current === 'function') flowUpdateRef.current()
         if (typeof syncStickyRef.current === 'function') syncStickyRef.current()
+        if (drawerElRef.current) notifyOverlayScrollbarSync(drawerElRef.current)
       }
       splitterCleanupRef.current = finish
       if (typeof window !== 'undefined') {
@@ -4627,7 +4650,7 @@ export function createAiUnitView(deps) {
         onKeyDown: onPanelKeyDown,
         onPointerDown: typeof props.onActivateUnit === 'function' ? () => props.onActivateUnit() : undefined,
         onDragOver: (event) => {
-          if (dragSelection.length === 0) return
+          if (isDriveRootColdStart || dragSelection.length === 0) return
           // Reference, not move: this drop never touches the file system.
           event.preventDefault()
           event.stopPropagation()
@@ -4640,7 +4663,7 @@ export function createAiUnitView(deps) {
           clearDropTarget()
         },
         onDrop: (event) => {
-          if (dragSelection.length === 0) return
+          if (isDriveRootColdStart || dragSelection.length === 0) return
           event.preventDefault()
           event.stopPropagation()
           clearDropTarget()
@@ -4654,7 +4677,15 @@ export function createAiUnitView(deps) {
         ? null
         : h(
             'div',
-            { className: 'fm-ai-head' },
+            {
+              className: 'fm-ai-head',
+              onContextMenu: (ev) => {
+                if (ev) {
+                  if (typeof ev.preventDefault === 'function') ev.preventDefault()
+                  if (typeof ev.stopPropagation === 'function') ev.stopPropagation()
+                }
+              },
+            },
             h('span', { className: 'fm-ai-dot' + (ai.busy ? ' busy' : '') }),
             h('span', { className: 'fm-ai-title', title: win.path }, projection.title || baseName(win.path)),
             h(
@@ -4987,6 +5018,24 @@ export function createAiUnitView(deps) {
                   '↗',
                 )
               : null,
+            onCloseUnit
+              ? h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'fm-icon-btn',
+                    'data-fm-icon': 'close',
+                    title: '关闭此并发单元',
+                    'aria-label': '关闭此并发单元',
+                    onPointerDown: (event) => event.stopPropagation(),
+                    onClick: (event) => {
+                      event.stopPropagation()
+                      onCloseUnit()
+                    },
+                  },
+                  '×',
+                )
+              : null,
           ),
       !hideWindowChrome && searchOpen && sessionId
         ? h(TurnSearchBar, {
@@ -5231,7 +5280,9 @@ export function createAiUnitView(deps) {
                     ? '正在加载会话…'
                     : pureFloatMode
                       ? '正在连接顺便提问…'
-                      : '在这个文件夹里开始对话',
+                      : isDriveRootColdStart
+                        ? '盘符无法作为工作区，请在文件夹中开始会话。'
+                        : '在这个文件夹里开始对话',
                 )
               : null,
             rowWindow.spacer.top > 0

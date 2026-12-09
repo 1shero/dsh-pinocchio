@@ -1,9 +1,12 @@
 // Per-session composer drafts, persisted in localStorage.
 //
-// Wave 5 contract: the composer keeps one draft per session; while no session is
-// bound the window's folder path is the fallback key. Only the typed text, the
-// reference chips and the queue/steer preference are stored — the rest of the
-// composer lives on the window object and never comes back from storage.
+// Persistence contract:
+// - Bound sessions persist under `session:<sessionId>`.
+// - Explicit "+" new-session drafts inside a registered workspace persist under
+//   `new-session:<normalizedWorkspacePath>` (workspace-root scoped).
+// - Cold-start / session-less plain folders never persist to localStorage;
+//   their text, manual reference chips and attachments live in window memory
+//   until sent, adopted by an attached session, or cleared on window close.
 //
 // Storage is a best-effort cache, not a source of truth. Quota errors, a
 // disabled/private localStorage or corrupt JSON must leave the composer fully
@@ -12,11 +15,23 @@ import { baseName } from '../core/paths.js'
 import { aiOfWindow } from '../windows/window-ai.js'
 
 export const DRAFT_STORAGE_PREFIX = 'dsh-file-manager.ai-draft.'
+export const SESSION_DRAFT_PREFIX = DRAFT_STORAGE_PREFIX + 'session:'
+export const NEW_SESSION_DRAFT_PREFIX = DRAFT_STORAGE_PREFIX + 'new-session:'
+export const LEGACY_FOLDER_DRAFT_PREFIX = DRAFT_STORAGE_PREFIX + 'folder:'
 export const DRAFT_VERSION = 1
 /** Hard cap so stale sessions cannot fill the origin's quota forever. */
 export const MAX_DRAFTS = 100
 /** Prune cadence in writes: scanning every keystroke would synchronously walk all keys. */
 const PRUNE_EVERY = 20
+
+function normalizeWorkspaceDraftPath(value) {
+  if (value === undefined || value === null) return ''
+  return String(value)
+    .trim()
+    .replace(/[\\/]+/g, '\\')
+    .replace(/\\+$/, '')
+    .toLowerCase()
+}
 
 /**
  * Reference chips restored from storage: drop entries without a path, dedupe by
@@ -40,24 +55,49 @@ export function normalizeReferences(list) {
 }
 
 /**
- * localStorage key for a draft. The session id wins; the folder path is only the
- * fallback for a window that has no session bound yet.
+ * Merge carried-over manual reference chips onto a target session's existing
+ * reference list, preserving order and deduping case-insensitively.
+ */
+export function mergeDraftReferences(baseList, extraList) {
+  const base = Array.isArray(baseList) ? baseList : []
+  const extra = Array.isArray(extraList) ? extraList : []
+  if (base.length === 0 && extra.length === 0) return []
+  return normalizeReferences(base.concat(extra))
+}
+
+/**
+ * localStorage key for a draft.
+ * - A non-empty `sessionId` always wins (`session:<id>`).
+ * - Explicit `+` new-session mode (`newSession: true`) uses `new-session:<workspacePath>`.
+ * - Plain session-less / cold-start folders return `''` (never persisted).
  */
 export function draftKey(input) {
   const options = input || {}
   const sessionId =
     options.sessionId === undefined || options.sessionId === null ? '' : String(options.sessionId).trim()
-  if (sessionId) return DRAFT_STORAGE_PREFIX + 'session:' + sessionId
-  const folderPath =
-    options.folderPath === undefined || options.folderPath === null ? '' : String(options.folderPath).trim()
-  if (!folderPath) return ''
-  return DRAFT_STORAGE_PREFIX + 'folder:' + folderPath
+  if (sessionId) return SESSION_DRAFT_PREFIX + sessionId
+  const isNewSession = options.newSession === true || options.newSessionMode === true
+  if (!isNewSession) return ''
+  const rawWorkspace =
+    options.workspacePath !== undefined && options.workspacePath !== null ? options.workspacePath : options.folderPath
+  const workspacePath = normalizeWorkspaceDraftPath(rawWorkspace)
+  if (!workspacePath) return ''
+  return NEW_SESSION_DRAFT_PREFIX + workspacePath
 }
 
-/** The key the composer currently writes for `win`. */
-export function windowDraftKey(win) {
-  const ai = (win && aiOfWindow(win)) || {}
-  return draftKey({ sessionId: ai.sessionId, folderPath: win && win.path })
+/** The key the composer currently writes for `win` (empty when not persistable). */
+export function windowDraftKey(win, options) {
+  if (!win) return ''
+  const opts = options || {}
+  const ai = aiOfWindow(win) || {}
+  const isNewSession = opts.newSession === true || opts.newSessionMode === true || win.newSessionMode === true
+  const rawSessionId = opts.sessionId !== undefined ? opts.sessionId : isNewSession ? '' : ai.sessionId
+  const sessionId = rawSessionId === undefined || rawSessionId === null ? '' : String(rawSessionId).trim()
+  if (sessionId) return draftKey({ sessionId })
+  if (!isNewSession) return ''
+  const workspacePath =
+    opts.workspacePath !== undefined ? opts.workspacePath : win.workspacePath || ai.workspacePath || win.path
+  return draftKey({ newSession: true, workspacePath })
 }
 
 /** Plain draft data for a window, with per-call overrides (e.g. the text being sent). */
@@ -231,6 +271,29 @@ export function createDrafts(options) {
     }
   }
 
+  /** Remove legacy `dsh-file-manager.ai-draft.folder:*` entries left by older builds. */
+  function clearLegacyFolderDrafts() {
+    if (!storage) return 0
+    try {
+      if (typeof storage.length !== 'number' || typeof storage.key !== 'function') return 0
+      const staleKeys = []
+      for (let index = 0; index < storage.length; index += 1) {
+        const key = storage.key(index)
+        if (key && String(key).startsWith(LEGACY_FOLDER_DRAFT_PREFIX)) {
+          staleKeys.push(String(key))
+        }
+      }
+      let removed = 0
+      for (const key of staleKeys) {
+        storage.removeItem(key)
+        removed += 1
+      }
+      return removed
+    } catch (error) {
+      return 0
+    }
+  }
+
   return {
     get enabled() {
       return Boolean(storage)
@@ -239,5 +302,6 @@ export function createDrafts(options) {
     load,
     clear,
     prune,
+    clearLegacyFolderDrafts,
   }
 }

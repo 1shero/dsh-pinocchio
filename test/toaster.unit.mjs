@@ -777,7 +777,7 @@ try {
     'combinedDockItems deduplicates case-insensitively',
   )
 
-  // Context menu gating: `固定到停放区` only appears when info.toaster === true
+  // Context menu gating: `固定到停放区` is nested under `file.toaster-drop` and only appears when info.toaster === true
   eq(capabilitiesOf({ toaster: true }).toaster, true, 'capabilitiesOf exposes toaster=true')
   eq(capabilitiesOf({ toaster: false }).toaster, false, 'capabilitiesOf exposes toaster=false')
   let menuState = { info: { toaster: false, preview: true, ai: true }, selection: [], clipboard: null }
@@ -811,12 +811,21 @@ try {
     onPinToDock: () => {},
   })
   const itemsDisabled = menus.entryMenuItems({ path: p1, name: 'attention.pdf', dir: false }, { id: 'w1', path: wsDir })
-  ok('file.pin-to-dock hidden when toaster disabled', !itemsDisabled.some((it) => it && it.id === 'file.pin-to-dock'))
+  ok(
+    'file.toaster-drop and pin-to-dock hidden when toaster disabled',
+    !itemsDisabled.some((it) => it && (it.id === 'file.pin-to-dock' || it.id === 'file.toaster-drop')),
+  )
   menuState = Object.assign({}, menuState, { info: { toaster: true, preview: true, ai: true } })
   const itemsEnabled = menus.entryMenuItems({ path: p1, name: 'attention.pdf', dir: false }, { id: 'w1', path: wsDir })
+  const toasterParent = itemsEnabled.find((it) => it && it.id === 'file.toaster-drop')
   ok(
-    'file.pin-to-dock shown when toaster enabled',
-    itemsEnabled.some((it) => it && it.id === 'file.pin-to-dock'),
+    'file.pin-to-dock nested under file.toaster-drop when toaster enabled (and not top-level)',
+    !itemsEnabled.some((it) => it && it.id === 'file.pin-to-dock') &&
+      Boolean(
+        toasterParent &&
+        Array.isArray(toasterParent.children) &&
+        toasterParent.children.some((c) => c && c.id === 'file.pin-to-dock'),
+      ),
   )
 
   // Fake-React UI contract checks

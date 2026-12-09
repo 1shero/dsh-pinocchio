@@ -4884,4 +4884,67 @@ await run('Bookmark drawer zero-hitch open & medium-width (660..1096px) lockstep
   )
 })
 
+await run('Image 1 hint banner CSS & BookmarkSpine primary-turn alignment', () => {
+  assert.ok(
+    OVERLAYS_CSS.includes(
+      '.fm-tl-org-banner.is-hint{flex-direction:column;align-items:flex-start;justify-content:flex-start;',
+    ),
+    'hint organize banner must stack button below text left-aligned',
+  )
+  assert.ok(
+    OVERLAYS_CSS.includes('.fm-tl-org-banner.is-hint .fm-tl-org-text{flex:0 0 auto;width:100%}'),
+    'hint organize banner text must take full width above button',
+  )
+  assert.ok(
+    OVERLAYS_CSS.includes(
+      '.fm-tl-org-banner{flex:0 0 auto;display:flex;align-items:center;justify-content:space-between;',
+    ),
+    'running organize banner keeps horizontal layout for Stop button',
+  )
+
+  const phases = [
+    {
+      phaseId: 'ph-unloaded',
+      ordinal: 1,
+      title18: '早期',
+      phaseType: 'research',
+      startTurn: 1,
+      endTurn: 2,
+      startSeq: 10,
+      endSeq: 29,
+      loaded: false,
+    },
+    {
+      phaseId: 'ph-main',
+      ordinal: 2,
+      title18: '实现',
+      phaseType: 'implement',
+      startTurn: 3,
+      endTurn: 6,
+      startSeq: 30,
+      endSeq: 69,
+      loaded: true,
+    },
+  ]
+  const turns = [
+    { turn: 3, seq: 30, displayBadgeKind: 'turn', displayTurn: 1 },
+    { turn: 4, seq: 40, displayBadgeKind: 'steer', displayTurn: 0 },
+    { turn: 5, seq: 50, displayBadgeKind: 'subagent', displayTurn: 0 },
+    { turn: 6, seq: 60, displayBadgeKind: 'job', displayTurn: 0 },
+    { turn: 7, seq: 70, displayBadgeKind: 'turn', displayTurn: 2 },
+    { turn: 8, seq: 80, displayBadgeKind: 'steer', displayTurn: 0 },
+  ]
+  const { ticks, hasOngoing } = computeSpineTicks(phases, turns, 'ph-main', true)
+  assert.equal(hasOngoing, true)
+  assert.equal(ticks[0].turnCount, 0, 'unloaded phase hides turnCount until hydrated')
+  assert.equal(ticks[1].turnCount, 1, 'loaded phase counts only primary user turns')
+  assert.equal(ticks[2].isOngoing, true)
+  assert.equal(ticks[2].turnCount, 1, 'ongoing tail counts only primary user turns')
+
+  const unloadedCallout = JSON.stringify(renderBookmarkSpineCallout(h, { tick: ticks[0], left: 24, top: 40 }))
+  assert.equal(unloadedCallout.includes('0 轮'), false, 'unloaded callout omits 0 轮 prefix')
+  const mainCallout = JSON.stringify(renderBookmarkSpineCallout(h, { tick: ticks[1], left: 24, top: 80 }))
+  assert.ok(mainCallout.includes('1 轮 · '), 'loaded callout shows aligned primary turn count')
+})
+
 console.log(`ai-timeline-bookmark-drawer.unit.mjs PASS (${passed} cases)`)

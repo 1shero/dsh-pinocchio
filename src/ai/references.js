@@ -19,6 +19,7 @@ export function createReferences(deps) {
       : (left, right) => String(left || '').toLowerCase() === String(right || '').toLowerCase()
   const isAiPanelVisible = typeof deps.isAiPanelVisible === 'function' ? deps.isAiPanelVisible : null
   const isNewSessionMode = typeof deps.isNewSessionMode === 'function' ? deps.isNewSessionMode : null
+  const onReferencesChanged = typeof deps.onReferencesChanged === 'function' ? deps.onReferencesChanged : null
 
   /** Drop every reference and close the column only when panel isn't kept open. */
   function clear(id) {
@@ -33,6 +34,7 @@ export function createReferences(deps) {
         prevAuto ? { dismissedAutoFolderRef: String(win.path || prevAuto) } : {},
       ),
     )
+    if (onReferencesChanged) onReferencesChanged(id)
     if (!ai.sessionId && !(isAiPanelVisible && isAiPanelVisible(id)) && !(isNewSessionMode && isNewSessionMode(id))) {
       resetWindowAi(id)
     }
@@ -51,6 +53,7 @@ export function createReferences(deps) {
     }
     if (next.length === existing.length) return
     patchWindowAi(id, { active: true, references: next })
+    if (onReferencesChanged) onReferencesChanged(id)
   }
 
   function remove(id, path) {
@@ -59,13 +62,16 @@ export function createReferences(deps) {
     const ai = aiOfWindow(win)
     const prevAuto = String(ai.autoFolderRef || '')
     const removingAuto = Boolean(prevAuto && samePath(prevAuto, path))
-    const next = (ai.references || []).filter((item) => item && !samePath(item.path, path))
+    const prevRefs = ai.references || []
+    const next = prevRefs.filter((item) => item && !samePath(item.path, path))
+    if (next.length === prevRefs.length && !removingAuto) return
     patchWindowAi(
       id,
       removingAuto
         ? { references: next, autoFolderRef: '', dismissedAutoFolderRef: String(win.path || path || '') }
         : { references: next },
     )
+    if (onReferencesChanged) onReferencesChanged(id)
     if (
       next.length === 0 &&
       !ai.sessionId &&

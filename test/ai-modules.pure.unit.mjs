@@ -49,11 +49,14 @@ import {
 import {
   DRAFT_STORAGE_PREFIX,
   DRAFT_VERSION,
+  LEGACY_FOLDER_DRAFT_PREFIX,
   MAX_DRAFTS,
+  NEW_SESSION_DRAFT_PREFIX,
   createDrafts,
   draftKey,
   draftSnapshot,
   isBlankDraft,
+  mergeDraftReferences,
   normalizeDraft,
   normalizeReferences,
   sameDraft,
@@ -760,15 +763,38 @@ eq(
 eq(draftKey({ sessionId: 5 }), DRAFT_STORAGE_PREFIX + 'session:5', 'a numeric session id is stringified')
 eq(
   draftKey({ sessionId: '  ', folderPath: ' D:\\work ' }),
-  DRAFT_STORAGE_PREFIX + 'folder:D:\\work',
-  'a blank session falls back to the trimmed folder',
+  '',
+  'a blank session without newSessionMode has no persistent key',
 )
-eq(draftKey({ folderPath: 5 }), DRAFT_STORAGE_PREFIX + 'folder:5', 'a numeric folder path is stringified')
-eq(draftKey({ folderPath: '   ' }), '', 'a blank folder path has no key')
+eq(draftKey({ folderPath: 5 }), '', 'a plain folder without newSessionMode has no persistent key')
+eq(
+  draftKey({ sessionId: '  ', folderPath: ' D:\\Work\\ ', newSession: true }),
+  NEW_SESSION_DRAFT_PREFIX + 'd:\\work',
+  'newSessionMode uses a normalized new-session workspace key',
+)
+eq(
+  draftKey({ workspacePath: 'D:/Work/', newSessionMode: true }),
+  NEW_SESSION_DRAFT_PREFIX + 'd:\\work',
+  'workspacePath normalizes slashes and trailing separators for new-session keys',
+)
+eq(draftKey({ folderPath: '   ', newSession: true }), '', 'a blank folder path has no key even in newSessionMode')
 eq(
   windowDraftKey({ path: 'D:\\work', ai: { sessionId: '  ' } }),
-  DRAFT_STORAGE_PREFIX + 'folder:D:\\work',
-  'a blank window session falls back to the window path',
+  '',
+  'a blank window session without newSessionMode does not persist',
+)
+eq(
+  windowDraftKey({ path: 'D:\\Work\\src', workspacePath: 'D:\\Work', newSessionMode: true, ai: { sessionId: 's1' } }),
+  NEW_SESSION_DRAFT_PREFIX + 'd:\\work',
+  'newSessionMode overrides a stale unit sessionId and keys by workspacePath',
+)
+eq(
+  mergeDraftReferences([{ path: 'D:\\a.txt', name: 'a.txt' }], [{ path: 'd:\\A.txt' }, { path: 'D:\\b.txt' }]),
+  [
+    { path: 'D:\\a.txt', name: 'a.txt' },
+    { path: 'D:\\b.txt', name: 'b.txt' },
+  ],
+  'mergeDraftReferences appends new chips and dedupes case-insensitively',
 )
 eq(
   draftSnapshot({ input: 5, ai: { references: [{ path: 'a' }], sendMode: 'steer' } }),
@@ -879,6 +905,38 @@ eq(
   'a storage read failure inside prune is swallowed',
 )
 eq(createDrafts().enabled, false, 'Node without localStorage runs with a disabled store')
+
+const legacyStorage = createMemoryStorage()
+legacyStorage.setItem(LEGACY_FOLDER_DRAFT_PREFIX + 'D:\\old1', JSON.stringify({ version: 1, text: 'old1' }))
+legacyStorage.setItem(LEGACY_FOLDER_DRAFT_PREFIX + 'D:\\old2', JSON.stringify({ version: 1, text: 'old2' }))
+legacyStorage.setItem(DRAFT_STORAGE_PREFIX + 'session:s1', JSON.stringify({ version: 1, text: 'keep-session' }))
+legacyStorage.setItem(NEW_SESSION_DRAFT_PREFIX + 'd:\\work', JSON.stringify({ version: 1, text: 'keep-new' }))
+legacyStorage.setItem('unrelated', 'keep')
+const legacyDrafts = createDrafts({ storage: legacyStorage })
+eq(legacyDrafts.clearLegacyFolderDrafts(), 2, 'clearLegacyFolderDrafts removes all legacy folder:* keys')
+eq(legacyStorage.getItem(LEGACY_FOLDER_DRAFT_PREFIX + 'D:\\old1'), null, 'legacy folder key 1 removed')
+eq(legacyStorage.getItem(LEGACY_FOLDER_DRAFT_PREFIX + 'D:\\old2'), null, 'legacy folder key 2 removed')
+ok('session draft survives legacy folder cleanup', legacyDrafts.load(DRAFT_STORAGE_PREFIX + 'session:s1') !== null)
+ok(
+  'new-session draft survives legacy folder cleanup',
+  legacyDrafts.load(NEW_SESSION_DRAFT_PREFIX + 'd:\\work') !== null,
+)
+eq(legacyStorage.getItem('unrelated'), 'keep', 'unrelated localStorage keys survive legacy cleanup')
+eq(
+  createDrafts({
+    storage: {
+      get length() {
+        throw new Error('denied')
+      },
+      key() {
+        return null
+      },
+      removeItem() {},
+    },
+  }).clearLegacyFolderDrafts(),
+  0,
+  'clearLegacyFolderDrafts swallows hostile storage errors',
+)
 
 /* ------------------------------------------------------------------ */
 /* mentions                                                            */

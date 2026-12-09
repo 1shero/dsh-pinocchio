@@ -13,14 +13,21 @@ import { guard } from '../core/errors.js'
 /** Standard menu groups ordered from primary actions to metadata. */
 export const MENU_GROUPS = Object.freeze({
   primary: 100,
+  blankCreate: 110,
   ai: 200,
+  blankEdit: 210,
   history: 300,
+  blankView: 310,
   clipboard: 400,
+  blankWorkbench: 410,
   create: 500,
+  blankSystem: 510,
   locate: 600,
   mutate: 700,
+  workbench: 750,
   system: 800,
   view: 900,
+  danger: 950,
   select: 1000,
   meta: 1100,
 })
@@ -274,12 +281,24 @@ export function detectSurfaceFromDom(event, state) {
     if (safeClosest(target, '.fm-search-strip')) {
       return { kind: 'window-search', windowId: win ? win.id : winId || null, window: win, viewMode: '' }
     }
+    if (safeClosest(target, '.fm-file-tabs')) {
+      return { kind: 'window-tabs', windowId: win ? win.id : winId || null, window: win, viewMode: '' }
+    }
+    if (safeClosest(target, '.fm-split, .fm-win-grip')) {
+      return { kind: 'window-chrome', windowId: win ? win.id : winId || null, window: win, viewMode: '' }
+    }
     return {
       kind: 'files-panel',
       windowId: win ? win.id : winId || null,
       window: win,
       viewMode: (win && win.viewMode) || '',
     }
+  }
+  if (safeClosest(target, '.fm-topbar')) {
+    return { kind: 'desktop-topbar', windowId: null, window: null, viewMode: '' }
+  }
+  if (safeClosest(target, '.fm-drives')) {
+    return { kind: 'desktop-drives', windowId: null, window: null, viewMode: '' }
   }
   return { kind: 'desktop', windowId: null, window: null, viewMode: '' }
 }

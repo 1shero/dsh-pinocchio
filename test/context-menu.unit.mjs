@@ -340,10 +340,10 @@ registerImageContextMenus(registry, {
 // 3. Blank area menus across all surfaces
 // ---------------------------------------------------------------------------
 {
-  // File panel blank: "在文件管理器中显示" directly above "在此处打开 PowerShell"
+  // File panel blank: "在系统文件管理器中显示" directly above "在此处打开 PowerShell"
   const winBlank = menus.blankMenuItems('D:\\work', { window: state.windows[0] })
   const winBlankLabels = labelsOf(winBlank)
-  const revealIdx = winBlankLabels.indexOf('在文件管理器中显示')
+  const revealIdx = winBlankLabels.indexOf('在系统文件管理器中显示')
   const termIdx = winBlankLabels.indexOf('在此处打开 PowerShell')
   check('file-panel-blank-reveal-above-powershell', revealIdx >= 0 && termIdx === revealIdx + 1, winBlankLabels)
   rpcCalls.length = 0
@@ -1144,6 +1144,157 @@ registerImageContextMenus(registry, {
   )
   // Keep reference to prismMenus used
   check('prismMenus-helper-available', typeof prismMenus.entryMenuItems === 'function')
+}
+
+// ---------------------------------------------------------------------------
+// 11. Polished file-panel / desktop grouping, archive extract submenu & multi-only group-into-folder
+// ---------------------------------------------------------------------------
+{
+  const extractCalls = []
+  const groupedCalls = []
+  const dupCalls = []
+  const zipCalls = []
+  const pinCalls = []
+  const pState = Object.assign({}, state, {
+    clipboard: { mode: 'copy', paths: ['D:\\work\\x.txt'] },
+    info: Object.assign({}, state.info, { toaster: true, prism: true }),
+    history: { undo: 1, redo: 0 },
+  })
+  const pReg = createContextMenuRegistry({ getState: () => pState, patch: () => {} })
+  const pMenus = createMenus({
+    getState: () => pState,
+    patch: () => {},
+    rpc: async () => ({ ok: true }),
+    t,
+    setTip: () => {},
+    describeError: (e) => String(e),
+    baseName: (p) =>
+      String(p || '')
+        .split(/[\\/]/)
+        .pop() || '',
+    dirName: (p) => String(p || '').replace(/[\\/][^\\/]+$/, ''),
+    refreshPath: () => {},
+    refreshHistoryState: () => {},
+    selection: {
+      ensureSelected: (p) => {
+        if (!pState.selection.includes(p)) pState.selection = [p]
+      },
+      selectOnly: (p) => {
+        pState.selection = [p]
+      },
+      getSelection: () => pState.selection,
+    },
+    clipboard: { copySelection: () => {}, pasteInto: () => {} },
+    mutations: { beginRename: () => {}, trashSelection: () => {} },
+    addAiReferences: () => {},
+    focusWindowInput: () => {},
+    showAiPanel: () => {},
+    panelDefs: PANEL_DEFS,
+    windowById: (id) => pState.windows.find((w) => w.id === id) || null,
+    openWindow: () => {},
+    navigateWindow: () => {},
+    togglePreview: () => {},
+    undoLast: async () => {},
+    redoLast: async () => {},
+    cycleWallpaper: () => {},
+    workspaceFolders,
+    workspaceActions: Object.assign({}, workspaceActions, { createWorkspaceAtPath: () => {} }),
+    contextMenu: pReg,
+    copyText: () => true,
+    openTabForFolder: () => {},
+    duplicatePaths: (paths) => dupCalls.push(paths),
+    groupPathsIntoFolder: (dir, paths) => groupedCalls.push({ dir, paths }),
+    compressPaths: (paths) => zipCalls.push(paths),
+    extractArchive: (filePath, mode) => extractCalls.push({ filePath, mode }),
+    openPropertiesPro: () => {},
+    gridZoomActions: { getZoomIdx: () => 1, setZoomIdx: () => {} },
+    onPinToDock: (paths) => pinCalls.push(paths),
+    onDropToToaster: () => {},
+    openFolderInLens: () => {},
+    getPrismLenses: () => [{ id: 'briefing', title: '目录简报' }],
+  })
+
+  // Archive entry on files-panel: grouped top-to-bottom as
+  // primary -> clipboard (copy, cut, copy-path) -> mutate (rename, duplicate, compress, extract▶) -> workbench (ask-ai, toaster▶[pin-to-dock]) -> danger (delete) -> meta (properties)
+  pState.selection = ['D:\\work\\bundle.zip']
+  const zipMenu = pMenus.entryMenuItems(
+    { path: 'D:\\work\\bundle.zip', name: 'bundle.zip', dir: false },
+    pState.windows[0],
+  )
+  const zipOrder = actionIdsOf(zipMenu)
+  check(
+    'polished-entry-single-archive-groups-and-hides-group-into-folder',
+    !zipOrder.includes('file.group-into-folder') &&
+      zipOrder.indexOf('open') < zipOrder.indexOf('file.copy') &&
+      zipOrder.indexOf('file.copy') < zipOrder.indexOf('file.copy-path') &&
+      zipOrder.indexOf('file.copy-path') < zipOrder.indexOf('file.rename') &&
+      zipOrder.indexOf('file.rename') < zipOrder.indexOf('file.extract') &&
+      zipOrder.indexOf('file.extract') < zipOrder.indexOf('ask-ai') &&
+      zipOrder.indexOf('ask-ai') < zipOrder.indexOf('file.toaster-drop') &&
+      zipOrder.indexOf('file.toaster-drop') < zipOrder.indexOf('file.delete') &&
+      zipOrder.indexOf('file.delete') < zipOrder.indexOf('file.properties'),
+    zipOrder,
+  )
+  const extractItem = zipMenu.find((x) => x && x.id === 'file.extract')
+  check(
+    'polished-archive-extract-submenu-contains-folder-and-here',
+    Boolean(extractItem && Array.isArray(extractItem.children) && extractItem.children.length === 2) &&
+      extractItem.children[0].id === 'file.extract-folder' &&
+      extractItem.children[1].id === 'file.extract-here',
+    extractItem,
+  )
+  extractItem.children[0].onClick()
+  extractItem.children[1].onClick()
+  check(
+    'polished-archive-extract-submenu-executes',
+    extractCalls.length === 2 && extractCalls[0].mode === 'folder' && extractCalls[1].mode === 'here',
+    extractCalls,
+  )
+  const pinParent = zipMenu.find((x) => x && x.id === 'file.toaster-drop')
+  check(
+    'polished-pin-to-dock-nested-under-toaster-submenu',
+    !zipOrder.includes('file.pin-to-dock') &&
+      Boolean(pinParent && pinParent.children && pinParent.children.some((c) => c && c.id === 'file.pin-to-dock')),
+    pinParent && pinParent.children,
+  )
+
+  // Non-archive single file hides extract submenu; multi-selection shows group-into-folder
+  const txtMenu = pMenus.entryMenuItems({ path: 'D:\\work\\note.txt', name: 'note.txt', dir: false }, pState.windows[0])
+  check('non-archive-hides-extract-submenu', !actionIdsOf(txtMenu).includes('file.extract'))
+
+  pState.selection = ['D:\\work\\a.txt', 'D:\\work\\b.txt']
+  const multiMenu = pMenus.entryMenuItems({ path: 'D:\\work\\a.txt', name: 'a.txt', dir: false }, pState.windows[0])
+  check('multi-selection-shows-group-into-folder', actionIdsOf(multiMenu).includes('file.group-into-folder'))
+
+  // Folder paste comes between cut and copy-path; create-workspace comes in workbench before delete
+  pState.selection = ['D:\\work\\plain']
+  const folderMenu = pMenus.entryMenuItems({ path: 'D:\\work\\plain', name: 'plain', dir: true }, pState.windows[0])
+  const folderOrder = actionIdsOf(folderMenu)
+  check(
+    'polished-folder-clipboard-and-workbench-order',
+    folderOrder.indexOf('file.cut') < folderOrder.indexOf('file.paste') &&
+      folderOrder.indexOf('file.paste') < folderOrder.indexOf('file.copy-path') &&
+      folderOrder.indexOf('prism.open-lens') < folderOrder.indexOf('create-workspace') &&
+      folderOrder.indexOf('create-workspace') < folderOrder.indexOf('file.delete'),
+    folderOrder,
+  )
+
+  // Files-panel blank menu groups: create -> paste/undo -> refresh/grid-zoom -> prism/workspace -> system
+  const blankItems = pMenus.blankMenuItems('D:\\work\\plain', { window: pState.windows[0] })
+  const blankOrder = actionIdsOf(blankItems)
+  check(
+    'polished-files-panel-blank-group-order',
+    blankOrder.indexOf('blank.new-folder') < blankOrder.indexOf('blank.new-file') &&
+      blankOrder.indexOf('blank.new-file') < blankOrder.indexOf('blank.paste') &&
+      blankOrder.indexOf('blank.paste') < blankOrder.indexOf('blank.undo') &&
+      blankOrder.indexOf('blank.undo') < blankOrder.indexOf('blank.refresh') &&
+      blankOrder.indexOf('blank.refresh') < blankOrder.indexOf('blank.grid-zoom') &&
+      blankOrder.indexOf('blank.grid-zoom') < blankOrder.indexOf('prism.open-lens-blank') &&
+      blankOrder.indexOf('prism.open-lens-blank') < blankOrder.indexOf('blank.create-workspace') &&
+      blankOrder.indexOf('blank.create-workspace') < blankOrder.indexOf('blank.reveal-in-explorer') &&
+      blankOrder.indexOf('blank.reveal-in-explorer') < blankOrder.indexOf('blank.open-terminal'),
+    blankOrder,
+  )
 }
 
 if (failures.length > 0) {

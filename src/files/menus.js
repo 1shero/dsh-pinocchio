@@ -284,8 +284,8 @@ export function createMenus(deps) {
 
     defs.push({
       id: 'prism.open-lens',
-      group: 'primary',
-      order: 26,
+      group: 'workbench',
+      order: 12,
       targets: ['folder'],
       surfaces: ['desktop', 'files-panel'],
       selectionMode: 'single',
@@ -341,7 +341,7 @@ export function createMenus(deps) {
     if (aiDef) {
       defs.push({
         id: aiDef.id || 'ask-ai',
-        group: 'ai',
+        group: 'workbench',
         order: 10,
         targets: ['file', 'folder'],
         surfaces: ['files-panel', 'prism-canvas'],
@@ -352,21 +352,31 @@ export function createMenus(deps) {
       })
     }
 
+    const canPinToDockInCtx = (ctx) =>
+      Boolean(
+        onPinToDock &&
+        ctx &&
+        ctx.surface &&
+        (ctx.surface.kind === 'files-panel' || ctx.surface.kind === 'prism-canvas'),
+      )
+
+    const hasDropToasters = () => {
+      if (buildToasterDropMenuItems) return true
+      if (!onDropToToaster) return false
+      const st = getState()
+      const list = (st && st.toaster && (st.toaster.toasters || st.toaster.instances)) || []
+      return list.some((t) => t && !t.archived && t.inputMode !== 'event')
+    }
+
     defs.push({
       id: 'file.toaster-drop',
-      group: 'ai',
-      order: 12,
+      group: 'workbench',
+      order: 14,
       targets: ['file', 'folder'],
       surfaces: ['desktop', 'files-panel', 'prism-canvas'],
       capabilities: ['toaster'],
       selectionMode: 'any',
-      when: () => {
-        if (buildToasterDropMenuItems) return true
-        if (!onDropToToaster) return false
-        const st = getState()
-        const list = (st && st.toaster && (st.toaster.toasters || st.toaster.instances)) || []
-        return list.some((t) => t && !t.archived && t.inputMode !== 'event')
-      },
+      when: (ctx) => hasDropToasters() || canPinToDockInCtx(ctx),
       label: '🍞 用面包机处理',
       children: (ctx) => {
         const sid = surfaceIdOf(ctx)
@@ -379,77 +389,72 @@ export function createMenus(deps) {
               ? [entry.path]
               : []
         const win = ctx.surface.window || windowById(ctx.surface.windowId)
-        if (buildToasterDropMenuItems) {
-          return buildToasterDropMenuItems(paths, win) || []
-        }
-        if (!onDropToToaster || paths.length === 0) return []
-        const st = getState()
-        const list = (st && st.toaster && (st.toaster.toasters || st.toaster.instances)) || []
-        const eligible = list.filter((t) => t && !t.archived && t.inputMode !== 'event')
-        const matching = []
-        const nonMatching = []
-        for (const card of eligible) {
-          if (cardMatchesExtensions(card, paths)) matching.push(card)
-          else nonMatching.push(card)
-        }
         const out = []
-        if (matching.length > 0) {
-          for (const card of matching) {
-            out.push({
-              id: 'file.toaster-drop.' + card.id,
-              toasterId: card.id,
-              label: `${card.icon || '🍞'} ${card.name}`,
-              execute: () => onDropToToaster(card.id, paths, win),
-            })
+        if (buildToasterDropMenuItems) {
+          out.push(...(buildToasterDropMenuItems(paths, win) || []))
+        } else if (onDropToToaster && paths.length > 0) {
+          const st = getState()
+          const list = (st && st.toaster && (st.toaster.toasters || st.toaster.instances)) || []
+          const eligible = list.filter((t) => t && !t.archived && t.inputMode !== 'event')
+          if (eligible.length > 0) {
+            const matching = []
+            const nonMatching = []
+            for (const card of eligible) {
+              if (cardMatchesExtensions(card, paths)) matching.push(card)
+              else nonMatching.push(card)
+            }
+            if (matching.length > 0) {
+              for (const card of matching) {
+                out.push({
+                  id: 'file.toaster-drop.' + card.id,
+                  toasterId: card.id,
+                  label: `${card.icon || '🍞'} ${card.name}`,
+                  execute: () => onDropToToaster(card.id, paths, win),
+                })
+              }
+            } else {
+              out.push({
+                id: 'file.toaster-drop.empty',
+                label: '无可用面包机',
+                disabled: true,
+              })
+            }
+            if (nonMatching.length > 0) {
+              out.push({ separator: true })
+              for (const card of nonMatching) {
+                out.push({
+                  id: 'file.toaster-drop.' + card.id,
+                  toasterId: card.id,
+                  label: `${card.icon || '🍞'} ${card.name}（扩展名不匹配）`,
+                  disabled: true,
+                })
+              }
+            }
           }
-        } else {
-          out.push({
-            id: 'file.toaster-drop.empty',
-            label: '无可用面包机',
-            disabled: true,
-          })
         }
-        if (nonMatching.length > 0) {
-          out.push({ separator: true })
-          for (const card of nonMatching) {
-            out.push({
-              id: 'file.toaster-drop.' + card.id,
-              toasterId: card.id,
-              label: `${card.icon || '🍞'} ${card.name}（扩展名不匹配）`,
-              disabled: true,
-            })
-          }
+        if (canPinToDockInCtx(ctx)) {
+          if (out.length > 0) out.push({ separator: true })
+          out.push({
+            id: 'file.pin-to-dock',
+            label: '固定到停放区',
+            execute: () => {
+              if (!onPinToDock) return
+              if (entry) selection.ensureSelected(entry.path, sid)
+              const selected = selectionFor(sid).slice()
+              const finalPaths = selected.length > 0 ? selected : entry ? [entry.path] : []
+              if (finalPaths.length > 0) {
+                onPinToDock(finalPaths, ctx.surface.window || windowById(ctx.surface.windowId))
+              }
+            },
+          })
         }
         return out
       },
     })
 
     defs.push({
-      id: 'file.pin-to-dock',
-      group: 'ai',
-      order: 15,
-      targets: ['file', 'folder'],
-      surfaces: ['files-panel', 'prism-canvas'],
-      capabilities: ['toaster'],
-      selectionMode: 'any',
-      when: () => Boolean(onPinToDock),
-      label: '固定到停放区',
-      execute: (ctx) => {
-        if (!onPinToDock) return
-        const sid = surfaceIdOf(ctx)
-        const entry = ctx.target && ctx.target.entry
-        if (entry) selection.ensureSelected(entry.path, sid)
-        const paths = selectionFor(sid).slice()
-        const finalPaths = paths.length > 0 ? paths : entry ? [entry.path] : []
-        if (finalPaths.length > 0) {
-          onPinToDock(finalPaths, ctx.surface.window || windowById(ctx.surface.windowId))
-        }
-      },
-    })
-
-    defs.push({
       id: 'folder.toaster-watch',
-      group: 'ai',
+      group: 'workbench',
       order: 16,
       targets: ['folder'],
       surfaces: ['desktop', 'files-panel'],
@@ -463,7 +468,7 @@ export function createMenus(deps) {
 
     defs.push({
       id: 'file.add-to-supervisor',
-      group: 'ai',
+      group: 'workbench',
       order: 20,
       targets: ['file'],
       surfaces: ['wm-preview'],
@@ -524,9 +529,29 @@ export function createMenus(deps) {
         },
       },
       {
-        id: 'file.copy-path',
+        id: 'file.paste',
         group: 'clipboard',
         order: 25,
+        targets: ['folder'],
+        surfaces: ['desktop', 'files-panel'],
+        selectionMode: 'single',
+        when: () => {
+          const clip = getState().clipboard
+          return Boolean(clip && Array.isArray(clip.paths) && clip.paths.length > 0)
+        },
+        label: () => t('paste'),
+        kbd: 'Ctrl+V',
+        execute: (ctx) => {
+          const entry = ctx.target.entry
+          if (!entry || !entry.dir) return
+          selection.selectOnly(entry.path, surfaceIdOf(ctx))
+          clipboard.pasteInto(entry.path)
+        },
+      },
+      {
+        id: 'file.copy-path',
+        group: 'clipboard',
+        order: 30,
         targets: ['file', 'folder'],
         surfaces: ['desktop', 'files-panel', 'wm-preview', 'prism-canvas'],
         selectionMode: 'any',
@@ -545,26 +570,6 @@ export function createMenus(deps) {
               else setTip(paths.length > 1 ? '已复制 ' + paths.length + ' 条路径' : '已复制路径')
             })
             .catch(() => setTip('复制路径失败'))
-        },
-      },
-      {
-        id: 'file.paste',
-        group: 'clipboard',
-        order: 30,
-        targets: ['folder'],
-        surfaces: ['desktop', 'files-panel'],
-        selectionMode: 'single',
-        when: () => {
-          const clip = getState().clipboard
-          return Boolean(clip && Array.isArray(clip.paths) && clip.paths.length > 0)
-        },
-        label: () => t('paste'),
-        kbd: 'Ctrl+V',
-        execute: (ctx) => {
-          const entry = ctx.target.entry
-          if (!entry || !entry.dir) return
-          selection.selectOnly(entry.path, surfaceIdOf(ctx))
-          clipboard.pasteInto(entry.path)
         },
       },
     )
@@ -649,7 +654,7 @@ export function createMenus(deps) {
         order: 15,
         targets: ['file', 'folder'],
         surfaces: ['desktop', 'files-panel'],
-        selectionMode: 'any',
+        selectionMode: 'multi',
         label: (ctx) =>
           ctx.selection && ctx.selection.count > 1
             ? `用所选项目新建文件夹 (${ctx.selection.count})`
@@ -689,43 +694,41 @@ export function createMenus(deps) {
     }
 
     if (extractArchive) {
-      defs.push(
-        {
-          id: 'file.extract-folder',
-          group: 'mutate',
-          order: 17,
-          targets: ['file'],
-          surfaces: ['desktop', 'files-panel'],
-          selectionMode: 'single',
-          when: (ctx) => isArchiveEntry(ctx.target && ctx.target.entry),
-          label: (ctx) => `解压到「${stripArchiveStem(ctx.target && ctx.target.entry && ctx.target.entry.name)}」`,
-          execute: (ctx) => {
-            const entry = ctx.target.entry
-            if (entry && entry.path) extractArchive(entry.path, 'folder', surfaceIdOf(ctx))
+      defs.push({
+        id: 'file.extract',
+        group: 'mutate',
+        order: 17,
+        targets: ['file'],
+        surfaces: ['desktop', 'files-panel'],
+        selectionMode: 'single',
+        when: (ctx) => isArchiveEntry(ctx.target && ctx.target.entry),
+        label: '解压',
+        children: (ctx) => [
+          {
+            id: 'file.extract-folder',
+            label: `解压到「${stripArchiveStem(ctx.target && ctx.target.entry && ctx.target.entry.name)}」`,
+            execute: () => {
+              const entry = ctx.target.entry
+              if (entry && entry.path) extractArchive(entry.path, 'folder', surfaceIdOf(ctx))
+            },
           },
-        },
-        {
-          id: 'file.extract-here',
-          group: 'mutate',
-          order: 18,
-          targets: ['file'],
-          surfaces: ['desktop', 'files-panel'],
-          selectionMode: 'single',
-          when: (ctx) => isArchiveEntry(ctx.target && ctx.target.entry),
-          label: '解压到当前目录',
-          execute: (ctx) => {
-            const entry = ctx.target.entry
-            if (entry && entry.path) extractArchive(entry.path, 'here', surfaceIdOf(ctx))
+          {
+            id: 'file.extract-here',
+            label: '解压到当前目录',
+            execute: () => {
+              const entry = ctx.target.entry
+              if (entry && entry.path) extractArchive(entry.path, 'here', surfaceIdOf(ctx))
+            },
           },
-        },
-      )
+        ],
+      })
     }
 
     defs.push(
       {
         id: 'file.delete',
-        group: 'mutate',
-        order: 20,
+        group: 'danger',
+        order: 10,
         targets: ['file', 'folder'],
         surfaces: ['desktop', 'files-panel', 'wm-preview'],
         selectionMode: 'any',
@@ -746,7 +749,7 @@ export function createMenus(deps) {
       },
       {
         id: 'create-workspace',
-        group: 'mutate',
+        group: 'workbench',
         order: 28,
         targets: ['folder'],
         surfaces: ['desktop', 'files-panel'],
@@ -770,8 +773,8 @@ export function createMenus(deps) {
       },
       {
         id: 'delete-workspace',
-        group: 'mutate',
-        order: 30,
+        group: 'danger',
+        order: 20,
         targets: ['folder'],
         surfaces: ['desktop', 'files-panel'],
         selectionMode: 'any',
@@ -822,7 +825,7 @@ export function createMenus(deps) {
     defs.push(
       {
         id: 'blank.paste',
-        group: 'clipboard',
+        group: 'blankEdit',
         order: 10,
         targets: ['blank'],
         surfaces: ['desktop', 'files-panel'],
@@ -839,8 +842,8 @@ export function createMenus(deps) {
       },
       {
         id: 'blank.undo',
-        group: 'history',
-        order: 10,
+        group: 'blankEdit',
+        order: 20,
         targets: ['blank'],
         surfaces: ['desktop', 'files-panel'],
         when: () => Boolean((getState().history || {}).undo),
@@ -854,8 +857,8 @@ export function createMenus(deps) {
       },
       {
         id: 'blank.redo',
-        group: 'history',
-        order: 20,
+        group: 'blankEdit',
+        order: 30,
         targets: ['blank'],
         surfaces: ['desktop', 'files-panel'],
         when: () => Boolean((getState().history || {}).redo),
@@ -869,7 +872,7 @@ export function createMenus(deps) {
       },
       {
         id: 'blank.new-folder',
-        group: 'create',
+        group: 'blankCreate',
         order: 10,
         targets: ['blank'],
         surfaces: ['desktop', 'files-panel'],
@@ -879,7 +882,7 @@ export function createMenus(deps) {
       },
       {
         id: 'blank.new-file',
-        group: 'create',
+        group: 'blankCreate',
         order: 20,
         targets: ['blank'],
         surfaces: ['desktop', 'files-panel'],
@@ -889,8 +892,8 @@ export function createMenus(deps) {
       },
       {
         id: 'blank.create-workspace',
-        group: 'create',
-        order: 30,
+        group: 'blankWorkbench',
+        order: 20,
         targets: ['blank'],
         surfaces: ['files-panel'],
         when: (ctx) =>
@@ -909,12 +912,12 @@ export function createMenus(deps) {
       },
       {
         id: 'blank.reveal-in-explorer',
-        group: 'system',
+        group: 'blankSystem',
         order: 10,
         targets: ['blank'],
         surfaces: ['files-panel'],
         when: (ctx) => Boolean(ctx.target.directory),
-        label: '在文件管理器中显示',
+        label: '在系统文件管理器中显示',
         execute: (ctx) => {
           const sessionId = ctx.surface.window && ctx.surface.window.ai ? ctx.surface.window.ai.sessionId || '' : ''
           openDirectoryInFileManager(ctx.target.directory, sessionId)
@@ -922,7 +925,7 @@ export function createMenus(deps) {
       },
       {
         id: 'blank.open-terminal',
-        group: 'system',
+        group: 'blankSystem',
         order: 20,
         targets: ['blank'],
         surfaces: ['files-panel'],
@@ -932,8 +935,8 @@ export function createMenus(deps) {
       },
       {
         id: 'prism.open-lens-blank',
-        group: 'view',
-        order: 4,
+        group: 'blankWorkbench',
+        order: 10,
         targets: ['blank'],
         surfaces: ['files-panel'],
         when: (ctx) =>
@@ -954,7 +957,7 @@ export function createMenus(deps) {
       },
       {
         id: 'blank.desktop-stacks',
-        group: 'view',
+        group: 'blankView',
         order: 1,
         targets: ['blank'],
         surfaces: ['desktop'],
@@ -971,7 +974,7 @@ export function createMenus(deps) {
       },
       {
         id: 'blank.desktop-arrange',
-        group: 'view',
+        group: 'blankView',
         order: 2,
         targets: ['blank'],
         surfaces: ['desktop'],
@@ -998,7 +1001,7 @@ export function createMenus(deps) {
       },
       {
         id: 'blank.desktop-sort',
-        group: 'view',
+        group: 'blankView',
         order: 5,
         targets: ['blank'],
         surfaces: ['desktop'],
@@ -1032,7 +1035,7 @@ export function createMenus(deps) {
       },
       {
         id: 'blank.refresh',
-        group: 'view',
+        group: 'blankView',
         order: 10,
         targets: ['blank'],
         surfaces: ['desktop', 'files-panel'],
@@ -1045,8 +1048,8 @@ export function createMenus(deps) {
         ? [
             {
               id: 'blank.grid-zoom',
-              group: 'view',
-              order: 8,
+              group: 'blankView',
+              order: 12,
               targets: ['blank'],
               surfaces: ['desktop', 'files-panel'],
               when: (ctx) =>
@@ -1069,7 +1072,7 @@ export function createMenus(deps) {
         : []),
       {
         id: 'blank.wallpaper',
-        group: 'view',
+        group: 'blankView',
         order: 20,
         targets: ['blank'],
         surfaces: ['desktop'],

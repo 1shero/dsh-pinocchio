@@ -1,6 +1,14 @@
 // File-list presentation helpers: sorting, type/size/date labels, properties.
 import assert from 'node:assert/strict'
-import { fileTypeLabel, formatDate, formatSize, propertiesFields, sortEntries } from '../src/files/file-info.js'
+import {
+  defaultFileSortDir,
+  fileTypeLabel,
+  formatDate,
+  formatSize,
+  nextFileSortDir,
+  propertiesFields,
+  sortEntries,
+} from '../src/files/file-info.js'
 import {
   defaultListWidths,
   listColumnTemplate,
@@ -139,5 +147,16 @@ assert.ok(!listRuleMatch[0].includes('overflow'), '.fm-list must keep overflow v
 checks += 1
 assert.ok(SHARED_CSS.includes('.fm-list-head{position:sticky;top:0;'), '.fm-list-head stays sticky at top:0')
 checks += 1
+
+assert.equal(defaultFileSortDir('mtime'), 'desc')
+assert.equal(defaultFileSortDir('size'), 'desc')
+assert.equal(defaultFileSortDir('name'), 'asc')
+assert.equal(defaultFileSortDir('type'), 'asc')
+assert.equal(nextFileSortDir('name', 'asc', 'mtime'), 'desc')
+assert.equal(nextFileSortDir('mtime', 'desc', 'mtime'), 'asc')
+assert.equal(nextFileSortDir('mtime', 'asc', 'mtime'), 'desc')
+assert.equal(nextFileSortDir('name', 'asc', 'size'), 'desc')
+assert.equal(nextFileSortDir('mtime', 'desc', 'name'), 'asc')
+checks += 9
 
 console.log('file-list smoke: ' + checks + ' checks passed')

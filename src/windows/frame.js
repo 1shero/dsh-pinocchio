@@ -4,7 +4,8 @@ import { PANEL_IDS, UNIT_MIN_WIDTH, panelAvailability, visiblePanelOrder } from 
 import { aiOfWindow } from './window-ai.js'
 import { isPointerInTabMergeZone } from './window-drag.js'
 import { evaluateNarrowRailTransition, tileZoneShortLabel } from './window-tiling.js'
-import { baseName, canNavigateUp, dirName, samePath } from '../core/paths.js'
+import { baseName, canNavigateUp, dirName, isRootPath, samePath } from '../core/paths.js'
+import { nextFileSortDir } from '../files/file-info.js'
 import { GRID_ZOOM_LEVELS, gridZoomMetrics } from '../core/appearance-state.js'
 import { aiModelCompactSvg, trafficCloseSvg, trafficMaximizeSvg, trafficMinimizeSvg } from '../ui/chrome-icons.js'
 import { attachElasticScroll } from '../ui/elastic-scroll.js'
@@ -516,6 +517,9 @@ export function createWindowFrame(deps) {
     // every AI affordance and leaves a pure file/preview window.
     const available = panelAvailability(info)
     const aiEnabled = available.ai
+    const mountedWorkspacePath = String((panelState && panelState.workspacePath) || win.path || '')
+    const isDriveRoot = Boolean(!isTrash && isRootPath(mountedWorkspacePath))
+    const showAiSessionChrome = Boolean(!isTrash && aiEnabled && !isDriveRoot)
     const fullState = getState()
     const isGlassTheme = Boolean(fullState && fullState.wmTheme === 'glass')
     const prismEnabled = Boolean(!isTrash && info && info.prism === true && prismCanvas)
@@ -696,8 +700,7 @@ export function createWindowFrame(deps) {
       getState().settings.ai.panelPhaseChaptersEnabled === false
     )
     const phaseIncFloatingBtn =
-      !isTrash &&
-      aiEnabled &&
+      showAiSessionChrome &&
       aiVisible &&
       Boolean(activeSessionIdForComposer) &&
       phaseChaptersEnabledForComposer &&
@@ -713,8 +716,7 @@ export function createWindowFrame(deps) {
           })
         : null
     const sidechatBtnNode =
-      !isTrash &&
-      aiEnabled &&
+      showAiSessionChrome &&
       aiVisible &&
       Boolean(activeSessionIdForComposer) &&
       sidechatUi &&
@@ -747,7 +749,7 @@ export function createWindowFrame(deps) {
         : null
     const sidechatFloatingEntry = phaseIncFloatingBtn || sidechatBtnNode ? [phaseIncFloatingBtn, sidechatBtnNode] : null
     const composerBar = composerBarApi.useComposerBar({
-      enabled: !isTrash && aiEnabled,
+      enabled: showAiSessionChrome,
       targetId: win.id,
       targetUnitId: (activeUnit && activeUnit.id) || win.id,
       targetPath: win.path || '',
@@ -843,6 +845,7 @@ export function createWindowFrame(deps) {
             visibleUnits.length >= 2 && activateWindowUnit ? () => activateWindowUnit(win.id, unit.id) : undefined,
           // Independent window only when the panel has at least two units (§5.3).
           onPopOut: visibleUnits.length >= 2 ? () => panelActions.popOutUnit(unit.id) : undefined,
+          onCloseUnit: visibleUnits.length >= 2 ? () => panelActions.cancelUnit(unit.id) : undefined,
         })
       const pieces = []
       for (let index = 0; index < visibleUnits.length; index += 1) {
@@ -893,7 +896,7 @@ export function createWindowFrame(deps) {
             maxWidth: layout.widths.ai + 'px',
           },
           onDragOver: (event) => {
-            if (archivedHere) return
+            if (archivedHere || isDriveRoot) return
             const hasInternal = Boolean(drag && !drag.isEmpty())
             const isExt = isExternalFileDrag(event, hasInternal)
             if (!hasInternal && !isExt) return
@@ -912,6 +915,7 @@ export function createWindowFrame(deps) {
           onDrop: (event) => {
             if (event.currentTarget) event.currentTarget.classList.remove('fm-drop-cmd')
             if (drag) drag.clearTarget()
+            if (isDriveRoot) return
             const hasInternal = Boolean(drag && !drag.isEmpty())
             if (hasInternal) {
               event.preventDefault()
@@ -1054,7 +1058,7 @@ export function createWindowFrame(deps) {
     }
 
     function setSort(key, disableDirsFirst) {
-      const nextDir = key === sortKey && sortDir === 'asc' ? 'desc' : 'asc'
+      const nextDir = nextFileSortDir(sortKey, sortDir, key)
       const next = { sortKey: key, sortDir: nextDir }
       // Sorting from a list column means "just sort by this column"; turn the
       // default directories-first grouping off until the user re-enables it.
@@ -1396,65 +1400,71 @@ export function createWindowFrame(deps) {
       })
     }
 
-    function openTitlebarMenu(event) {
+    function suppressContextMenu(event) {
       if (event) {
         if (typeof event.preventDefault === 'function') event.preventDefault()
         if (typeof event.stopPropagation === 'function') event.stopPropagation()
       }
+      patch({ menu: null })
+    }
+
+    function openFileTabMenu(event, tab, tabsList) {
+      if (event) {
+        if (typeof event.preventDefault === 'function') event.preventDefault()
+        if (typeof event.stopPropagation === 'function') event.stopPropagation()
+      }
+      if (!tab) {
+        patch({ menu: null })
+        return
+      }
+      const list = Array.isArray(tabsList) ? tabsList : []
       const items = [
         {
-          id: 'win-head.maximize',
-          label: win.maximized ? '还原' : '最大化',
-          onClick: () => toggleMaximize(win.id),
+          id: 'file-tab.close',
+          label: '关闭标签页',
+          kbd: 'Ctrl+W',
+          disabled: !tabActions || typeof tabActions.closeTab !== 'function',
+          onClick: () => {
+            if (tabActions && typeof tabActions.closeTab === 'function') tabActions.closeTab(win.id, tab.id)
+          },
+        },
+        {
+          id: 'file-tab.close-others',
+          label: '关闭其他标签页',
+          disabled:
+            list.length <= 1 ||
+            !tabActions ||
+            (typeof tabActions.closeOtherTabs !== 'function' && typeof tabActions.closeTab !== 'function'),
+          onClick: () => {
+            if (!tabActions) return
+            if (typeof tabActions.closeOtherTabs === 'function') {
+              tabActions.closeOtherTabs(win.id, tab.id)
+              return
+            }
+            if (typeof tabActions.closeTab === 'function') {
+              for (const entry of list) {
+                if (entry && entry.id !== tab.id) tabActions.closeTab(win.id, entry.id)
+              }
+            }
+          },
         },
       ]
-      if (!isTrash && openWindow && win.path) {
-        items.push({
-          id: 'win-head.new-window',
-          label: '在新窗口中打开当前目录',
-          onClick: () => openWindow(win.path),
-        })
-      }
-      if (!isTrash) {
-        const panelItems = []
-        for (const def of PANEL_DEFS) {
-          if (!def || !available[def.id]) continue
-          const isVisible = visibleOrder.indexOf(def.id) >= 0
-          panelItems.push({
-            id: 'win-head.panel.' + def.id,
-            label: (isVisible ? '✓ ' : '') + '显示' + t(def.labelKey),
-            checked: isVisible,
-            disabled: isVisible && !canHidePane,
-            onClick: () => panelActions.togglePanel(win.id, def.id),
-          })
-        }
-        if (panelItems.length > 0) items.push({ separator: true }, ...panelItems)
-      }
-      if (!isTrash && copyText && win.path) {
+      if (openWindow && tab.path) {
         items.push(
           { separator: true },
           {
-            id: 'win-head.copy-path',
-            label: '复制当前路径',
-            onClick: () => copyPathWithTip(win.path),
+            id: 'file-tab.open-new-window',
+            label: '在新窗口打开',
+            onClick: () => openWindow(tab.path),
           },
         )
       }
-      items.push(
-        { separator: true },
-        {
-          id: 'win-head.close',
-          label: '关闭窗口',
-          kbd: 'Ctrl+W',
-          onClick: () => closeWindow(win.id),
-        },
-      )
       patch({
         menu: {
           x: Number(event && event.clientX) || 16,
-          y: Number(event && event.clientY) || 24,
+          y: Number(event && event.clientY) || 56,
           items,
-          surfaceKind: 'window-titlebar',
+          surfaceKind: 'window-tabs',
         },
       })
     }
@@ -2295,6 +2305,7 @@ export function createWindowFrame(deps) {
                 'fm-file-tabs' + (showTabStrip ? ' is-open' : ' is-hidden') + (isMergeTarget ? ' is-merge-reveal' : ''),
               'data-fm-file-tabs': '1',
               'data-fm-tab-count': String(tabsList.length),
+              onContextMenu: suppressContextMenu,
               onDoubleClick: (event) => {
                 if (event.target === event.currentTarget && tabActions && typeof tabActions.openTab === 'function') {
                   tabActions.openTab(win.id, win.path)
@@ -2336,6 +2347,7 @@ export function createWindowFrame(deps) {
                     className: 'fm-file-tab' + (isActiveTab ? ' active' : ''),
                     'data-fm-file-tab': tab.id,
                     title: tab.path || tabTitle,
+                    onContextMenu: (event) => openFileTabMenu(event, tab, tabsList),
                     onPointerDown: (event) => {
                       if (event.button === 1 && tabActions && typeof tabActions.closeTab === 'function') {
                         event.preventDefault()
@@ -3150,6 +3162,7 @@ export function createWindowFrame(deps) {
         className: 'fm-split',
         'data-fm-split': left + '-' + right,
         style: { order: (panelOrderValue(left) + panelOrderValue(right)) / 2 },
+        onContextMenu: suppressContextMenu,
         onPointerDown: (event) => startSplit.startPanelSplit(event, win.id, left, right),
       })
     })
@@ -3205,19 +3218,18 @@ export function createWindowFrame(deps) {
           win && win.attachingSession && (!aiView || !aiView.sessionId)
             ? Object.assign({}, aiView || {}, { attachingSession: true })
             : aiView
-        const effectiveHeadModel = !isTrash && aiEnabled ? aiOptions.effectiveModelValue(aiViewForHead) : ''
-        const modelLabel =
-          !isTrash && aiEnabled
-            ? effectiveHeadModel || !(aiOptions.isHydratingModel && aiOptions.isHydratingModel(aiViewForHead))
-              ? aiOptions.modelLabelOf(effectiveHeadModel)
-              : ''
+        const effectiveHeadModel = showAiSessionChrome ? aiOptions.effectiveModelValue(aiViewForHead) : ''
+        const modelLabel = showAiSessionChrome
+          ? effectiveHeadModel || !(aiOptions.isHydratingModel && aiOptions.isHydratingModel(aiViewForHead))
+            ? aiOptions.modelLabelOf(effectiveHeadModel)
             : ''
-        const effortLabel = !isTrash && aiEnabled ? aiOptions.effortLabelOf(aiViewForHead) : ''
-        const permLabel = !isTrash && aiEnabled ? aiOptions.permissionLabelOf(aiViewForHead) : ''
+          : ''
+        const effortLabel = showAiSessionChrome ? aiOptions.effortLabelOf(aiViewForHead) : ''
+        const permLabel = showAiSessionChrome ? aiOptions.permissionLabelOf(aiViewForHead) : ''
         const hasVisibleHeadAi = Boolean(modelLabel || effortLabel || permLabel)
         const compactHeadAi = shouldCollapseTitlebarAi({
           headWidth: effectiveHeadWidth,
-          hasAi: !isTrash && aiEnabled && hasVisibleHeadAi,
+          hasAi: showAiSessionChrome && hasVisibleHeadAi,
           hasEffort: Boolean(effortLabel),
           modelLabel,
           effortLabel,
@@ -3240,7 +3252,7 @@ export function createWindowFrame(deps) {
               if (event.target && typeof event.target.closest === 'function' && event.target.closest('button')) return
               toggleMaximize(win.id)
             },
-            onContextMenu: openTitlebarMenu,
+            onContextMenu: suppressContextMenu,
           },
           h(
             'div',
@@ -3296,10 +3308,10 @@ export function createWindowFrame(deps) {
                 trafficMaximizeSvg(h, Boolean(win.maximized)),
               ),
             ),
-            isTrash || !aiEnabled || !hasVisibleHeadAi
+            !showAiSessionChrome || !hasVisibleHeadAi
               ? null
               : h('span', { className: 'fm-head-sep', 'aria-hidden': true }),
-            isTrash || !aiEnabled || !hasVisibleHeadAi
+            !showAiSessionChrome || !hasVisibleHeadAi
               ? null
               : compactHeadAi
                 ? h(
@@ -3398,8 +3410,8 @@ export function createWindowFrame(deps) {
             visibleOrder.map((id) => renderPanel(id, panelOrderValue(id))),
             splitNodes,
           ),
-      isTrash || !aiEnabled ? null : h(sessionTabs.SessionTabs, { win }),
-      ...(isTrash || !aiEnabled ? [] : composerBar.nodes),
+      showAiSessionChrome ? h(sessionTabs.SessionTabs, { win }) : null,
+      ...(showAiSessionChrome ? composerBar.nodes : []),
       isTrash || win.maximized
         ? null
         : [
@@ -3408,41 +3420,49 @@ export function createWindowFrame(deps) {
             h('div', {
               key: 'nw',
               className: 'fm-win-grip fm-grip-nw',
+              onContextMenu: suppressContextMenu,
               onPointerDown: (event) => windowDrag.onGripDown(event, win, 'nw'),
             }),
             h('div', {
               key: 'ne',
               className: 'fm-win-grip fm-grip-ne',
+              onContextMenu: suppressContextMenu,
               onPointerDown: (event) => windowDrag.onGripDown(event, win, 'ne'),
             }),
             h('div', {
               key: 'n',
               className: 'fm-win-grip fm-grip-n',
+              onContextMenu: suppressContextMenu,
               onPointerDown: (event) => windowDrag.onGripDown(event, win, 'n'),
             }),
             h('div', {
               key: 'sw',
               className: 'fm-win-grip fm-grip-sw',
+              onContextMenu: suppressContextMenu,
               onPointerDown: (event) => windowDrag.onGripDown(event, win, 'sw'),
             }),
             h('div', {
               key: 'se',
               className: 'fm-win-grip fm-grip-se',
+              onContextMenu: suppressContextMenu,
               onPointerDown: (event) => windowDrag.onGripDown(event, win, 'se'),
             }),
             h('div', {
               key: 'w',
               className: 'fm-win-grip fm-grip-w',
+              onContextMenu: suppressContextMenu,
               onPointerDown: (event) => windowDrag.onGripDown(event, win, 'w'),
             }),
             h('div', {
               key: 'e',
               className: 'fm-win-grip fm-grip-e',
+              onContextMenu: suppressContextMenu,
               onPointerDown: (event) => windowDrag.onGripDown(event, win, 'e'),
             }),
             h('div', {
               key: 's',
               className: 'fm-win-grip fm-grip-s',
+              onContextMenu: suppressContextMenu,
               onPointerDown: (event) => windowDrag.onGripDown(event, win, 's'),
             }),
           ],

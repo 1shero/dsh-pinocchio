@@ -13,12 +13,18 @@ import { createMarkdownView } from '../src/markdown/view.js'
 import { createCompactDiagProbe } from '../src/core/compact-diag.js'
 import { createDiagnosticErrorBoundary } from '../src/ui/error-boundary.js'
 import {
+  OVERLAY_SCROLL_HIDE_EVENT,
   OVERLAY_SCROLL_HOT_ZONE_PX,
   OVERLAY_SCROLL_IDLE_MS,
+  OVERLAY_SCROLL_SYNC_EVENT,
   computeOverlayThumb,
   createOverlayScrollbarController,
+  detectScrollableAxes,
   isEdgeHotZoneHit,
   isExcludedScrollbarElement,
+  isHiddenByAncestor,
+  notifyOverlayScrollbarHide,
+  notifyOverlayScrollbarSync,
   resolveOverlayZIndex,
 } from '../src/ui/overlay-scrollbar.js'
 import { shouldWriteLogEvent } from '../lib/host-log.js'
@@ -463,6 +469,186 @@ test('Unified zero-width macOS Overlay Scrollbar tokens, AI parity, geometry & e
   const ctrl = createOverlayScrollbarController()
   assert.equal(ctrl.activeCount(), 0)
   ctrl.dispose()
+
+  // 7. Timeline drawer collapse immediately hides overlay scrollbars and blocks hover re-reveal while closed.
+  const closedDrawer = {
+    nodeType: 1,
+    tagName: 'ASIDE',
+    classList: { contains: (c) => c === 'fm-bm-drawer' || c === 'is-closed' },
+    getAttribute: (k) => (k === 'aria-hidden' ? 'true' : null),
+    parentElement: null,
+  }
+  const openDrawer = {
+    nodeType: 1,
+    tagName: 'ASIDE',
+    classList: { contains: (c) => c === 'fm-bm-drawer' },
+    getAttribute: () => null,
+    parentElement: null,
+  }
+  const tlInsideClosed = {
+    nodeType: 1,
+    tagName: 'DIV',
+    isConnected: true,
+    clientHeight: 200,
+    scrollHeight: 600,
+    clientWidth: 240,
+    scrollWidth: 240,
+    classList: { contains: (c) => c === 'fm-ai-timeline' },
+    getAttribute: () => null,
+    closest: () => null,
+    parentElement: closedDrawer,
+  }
+  const tlInsideOpen = Object.assign({}, tlInsideClosed, { parentElement: openDrawer })
+  assert.equal(isHiddenByAncestor(tlInsideClosed, null), true)
+  assert.equal(isHiddenByAncestor(tlInsideOpen, null), false)
+  assert.deepEqual(detectScrollableAxes(tlInsideClosed, null), { hasV: false, hasH: false })
+
+  const prevWin2 = globalThis.window
+  const prevDoc2 = globalThis.document
+  const prevCE = globalThis.CustomEvent
+  try {
+    const makeDomNode = (tag) => {
+      const node = {
+        nodeType: 1,
+        tagName: tag,
+        className: '',
+        style: {},
+        attrs: {},
+        children: [],
+        parentNode: null,
+        parentElement: null,
+        isConnected: true,
+        listeners: new Map(),
+        classList: {
+          set: new Set(),
+          contains(c) {
+            return this.set.has(c)
+          },
+          add(...cs) {
+            cs.forEach((c) => this.set.add(c))
+          },
+          remove(...cs) {
+            cs.forEach((c) => this.set.delete(c))
+          },
+          toggle(c, force) {
+            if (force === true) this.set.add(c)
+            else if (force === false) this.set.delete(c)
+            else if (this.set.has(c)) this.set.delete(c)
+            else this.set.add(c)
+          },
+        },
+        setAttribute(k, v) {
+          this.attrs[k] = String(v)
+        },
+        getAttribute(k) {
+          return k in this.attrs ? this.attrs[k] : null
+        },
+        hasAttribute(k) {
+          return k in this.attrs
+        },
+        removeAttribute(k) {
+          delete this.attrs[k]
+        },
+        appendChild(child) {
+          child.parentNode = this
+          child.parentElement = this
+          this.children.push(child)
+          return child
+        },
+        removeChild(child) {
+          this.children = this.children.filter((c) => c !== child)
+          child.parentNode = null
+          child.parentElement = null
+          return child
+        },
+        contains(other) {
+          let cur = other
+          while (cur) {
+            if (cur === this) return true
+            cur = cur.parentNode || cur.parentElement
+          }
+          return false
+        },
+        closest: () => null,
+        getBoundingClientRect: () => ({ left: 0, top: 0, right: 260, bottom: 400, width: 260, height: 400 }),
+        addEventListener(type, fn) {
+          if (!this.listeners.has(type)) this.listeners.set(type, new Set())
+          this.listeners.get(type).add(fn)
+        },
+        removeEventListener(type, fn) {
+          if (this.listeners.has(type)) this.listeners.get(type).delete(fn)
+        },
+        dispatchEvent(ev) {
+          const event = Object.assign({}, ev, { target: ev.target || this })
+          let cur = this
+          while (cur) {
+            const set = cur.listeners.get(event.type)
+            if (set) for (const fn of set) fn(event)
+            cur = cur.parentNode || cur.parentElement
+          }
+          return true
+        },
+      }
+      return node
+    }
+    globalThis.window = {
+      getComputedStyle: () => ({
+        display: 'block',
+        visibility: 'visible',
+        overflowY: 'auto',
+        overflowX: 'hidden',
+        position: 'relative',
+        zIndex: 'auto',
+      }),
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }
+    globalThis.document = { createElement: (tag) => makeDomNode(tag.toUpperCase()) }
+    globalThis.CustomEvent = function CustomEvent(type, init) {
+      return { type, detail: init && init.detail }
+    }
+    const root = makeDomNode('DIV')
+    const drawer = makeDomNode('ASIDE')
+    drawer.classList.add('fm-bm-drawer')
+    const scroller = makeDomNode('DIV')
+    scroller.classList.add('fm-ai-timeline')
+    scroller.clientHeight = 200
+    scroller.scrollHeight = 800
+    scroller.clientWidth = 240
+    scroller.scrollWidth = 240
+    scroller.scrollTop = 120
+    scroller.scrollLeft = 0
+    drawer.appendChild(scroller)
+    root.appendChild(drawer)
+
+    const liveCtrl = createOverlayScrollbarController()
+    liveCtrl.attach(root)
+    root.dispatchEvent({ type: 'scroll', target: scroller })
+    assert.equal(liveCtrl.activeCount(), 1, 'scroll on open drawer mounts overlay scrollbar entry')
+
+    drawer.classList.add('is-closed')
+    drawer.setAttribute('aria-hidden', 'true')
+    notifyOverlayScrollbarHide(drawer)
+    assert.equal(liveCtrl.activeCount(), 0, 'notifyOverlayScrollbarHide immediately removes drawer scrollbar entry')
+
+    root.dispatchEvent({ type: 'scroll', target: scroller })
+    assert.equal(liveCtrl.activeCount(), 0, 'closed drawer blocks scrollbar re-mount on stray scroll')
+
+    drawer.classList.remove('is-closed')
+    drawer.removeAttribute('aria-hidden')
+    root.dispatchEvent({ type: 'scroll', target: scroller })
+    assert.equal(liveCtrl.activeCount(), 1)
+    notifyOverlayScrollbarSync(drawer)
+    assert.equal(liveCtrl.activeCount(), 1, 'notifyOverlayScrollbarSync keeps open scrollbar synced')
+    liveCtrl.dispose()
+  } finally {
+    if (prevWin2 === undefined) delete globalThis.window
+    else globalThis.window = prevWin2
+    if (prevDoc2 === undefined) delete globalThis.document
+    else globalThis.document = prevDoc2
+    if (prevCE === undefined) delete globalThis.CustomEvent
+    else globalThis.CustomEvent = prevCE
+  }
 })
 
 console.log(`${passed} passed, 0 failed`)

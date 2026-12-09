@@ -17,12 +17,14 @@ import {
   PHASE_STATUS_LABELS,
   PHASE_TYPES,
   buildEditCommitPlan,
+  countPrimaryDisplayTurns,
   createPhaseEditDraft,
   getOpenTailRange,
   hydratePhasesRealSeqs,
   mergeDraftAt,
   moveDraftBoundary,
   moveDraftLastClosedBoundary,
+  phaseMatchesTurn,
   releaseDraftLastClosed,
   setDraftTitle,
   splitDraftAfter,
@@ -83,29 +85,6 @@ function formatTlOrd(n) {
 function renderPhaseTypePill(h, phaseType, customLabel) {
   const info = PHASE_TYPES[phaseType] || PHASE_TYPES.implement
   return h('span', { className: `fm-ph-pill fm-ph-type-${info.key}` }, customLabel || info.label)
-}
-
-function isPrimaryDisplayTurn(t) {
-  if (!t || typeof t !== 'object') return false
-  if (t.displayBadgeKind) return t.displayBadgeKind === 'turn'
-  return Number(t.turn) > 0
-}
-
-function countPrimaryDisplayTurns(list) {
-  let count = 0
-  for (const t of Array.isArray(list) ? list : []) {
-    if (isPrimaryDisplayTurn(t)) count += 1
-  }
-  return count
-}
-
-function phaseMatchesTurn(ph, t) {
-  if (!ph || !t) return false
-  const ps = Number(ph.startSeq) || 0
-  const pe = Number(ph.endSeq) || 0
-  const ts = Number(t.seq) || 0
-  if (ps > 0 && pe >= ps && ts > 0) return ts >= ps && ts <= pe
-  return t.turn >= ph.startTurn && t.turn <= ph.endTurn
 }
 
 function clearNonManualAffectedTitles(draft) {

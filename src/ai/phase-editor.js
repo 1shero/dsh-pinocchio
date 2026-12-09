@@ -18,6 +18,38 @@ export const PHASE_STATUS_LABELS = Object.freeze({
   pivoted: '已转向',
 })
 
+export function isPrimaryDisplayTurn(t) {
+  if (!t || typeof t !== 'object') return false
+  if (t.displayBadgeKind) return t.displayBadgeKind === 'turn'
+  return Number(t.turn) > 0
+}
+
+export function countPrimaryDisplayTurns(list) {
+  let count = 0
+  for (const t of Array.isArray(list) ? list : []) {
+    if (isPrimaryDisplayTurn(t)) count += 1
+  }
+  return count
+}
+
+export function phaseMatchesTurn(ph, t) {
+  if (!ph || !t) return false
+  const ps = Number(ph.startSeq) || 0
+  const pe = Number(ph.endSeq) || 0
+  const ts = Number(t.seq || t.startSeq) || 0
+  if (ps > 0 && pe >= ps && ts > 0) return ts >= ps && ts <= pe
+  return t.turn >= ph.startTurn && t.turn <= ph.endTurn
+}
+
+export function countPhasePrimaryTurns(ph, turns) {
+  if (!ph || !Array.isArray(turns) || turns.length === 0) return 0
+  let count = 0
+  for (const t of turns) {
+    if (phaseMatchesTurn(ph, t) && isPrimaryDisplayTurn(t)) count += 1
+  }
+  return count
+}
+
 /**
  * Deterministic Markdown cleaning & 22-char truncation for uncompressed turns
  * so Timeline works instantaneously at 0 Token without background compression.

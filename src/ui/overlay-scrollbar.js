@@ -20,8 +20,22 @@ export const OVERLAY_SCROLL_IDLE_MS = 900
 export const OVERLAY_SCROLL_HOT_ZONE_PX = 18
 export const OVERLAY_SCROLL_MIN_THUMB_PX = 28
 export const OVERLAY_SCROLL_EDGE_INSET_PX = 3
+export const OVERLAY_SCROLL_HIDE_EVENT = 'fm-osb-hide'
+export const OVERLAY_SCROLL_SYNC_EVENT = 'fm-osb-sync'
 const FADE_CLEANUP_MS = 280
 const CORNER_CLEARANCE_PX = 10
+
+export function notifyOverlayScrollbarHide(containerEl) {
+  if (!containerEl || typeof containerEl.dispatchEvent !== 'function' || typeof CustomEvent !== 'function') return
+  containerEl.dispatchEvent(
+    new CustomEvent(OVERLAY_SCROLL_HIDE_EVENT, { bubbles: true, detail: { container: containerEl } }),
+  )
+}
+
+export function notifyOverlayScrollbarSync(targetEl) {
+  if (!targetEl || typeof targetEl.dispatchEvent !== 'function' || typeof CustomEvent !== 'function') return
+  targetEl.dispatchEvent(new CustomEvent(OVERLAY_SCROLL_SYNC_EVENT, { bubbles: true, detail: { target: targetEl } }))
+}
 
 const EXCLUDED_CLASSES = Object.freeze([
   'fm-ai-flow',
@@ -121,8 +135,27 @@ function isClippingOverflowValue(value) {
   return value === 'hidden' || value === 'clip' || value === 'auto' || value === 'scroll' || value === 'overlay'
 }
 
-export function detectScrollableAxes(el) {
-  if (isExcludedScrollbarElement(el) || el.isConnected === false) return { hasV: false, hasH: false }
+export function isHiddenByAncestor(el, rootEl) {
+  let cur = el
+  let steps = 0
+  while (cur && cur.nodeType === 1 && cur !== rootEl && steps < 64) {
+    steps += 1
+    if (typeof cur.getAttribute === 'function' && cur.getAttribute('aria-hidden') === 'true') {
+      return true
+    }
+    const cl = cur.classList
+    if (cl && cl.contains('fm-bm-drawer') && cl.contains('is-closed')) {
+      return true
+    }
+    cur = cur.parentElement
+  }
+  return false
+}
+
+export function detectScrollableAxes(el, rootEl = null) {
+  if (isExcludedScrollbarElement(el) || el.isConnected === false || isHiddenByAncestor(el, rootEl)) {
+    return { hasV: false, hasH: false }
+  }
   const ch = Number(el.clientHeight) || 0
   const cw = Number(el.clientWidth) || 0
   const sh = Number(el.scrollHeight) || 0
@@ -292,11 +325,15 @@ export function createOverlayScrollbarController(options = {}) {
 
   function syncEntry(entry) {
     const el = entry.el
-    if (!el || !el.isConnected || !hostEl) {
+    if (!el || !el.isConnected || !hostEl || isHiddenByAncestor(el, rootEl)) {
+      if (entry && (entry.vDragging || entry.hDragging) && activeDrag) {
+        activeDrag()
+        activeDrag = null
+      }
       removeEntry(el)
       return false
     }
-    const { hasV, hasH } = detectScrollableAxes(el)
+    const { hasV, hasH } = detectScrollableAxes(el, rootEl)
     entry.hasV = hasV
     entry.hasH = hasH
     if (!hasV && !hasH) {
@@ -544,6 +581,32 @@ export function createOverlayScrollbarController(options = {}) {
     }
   }
 
+  function hideWithin(containerEl) {
+    for (const el of Array.from(entries.keys())) {
+      if (
+        !containerEl ||
+        el === containerEl ||
+        (typeof containerEl.contains === 'function' && containerEl.contains(el))
+      ) {
+        const entry = entries.get(el)
+        if (entry && (entry.vDragging || entry.hDragging) && activeDrag) {
+          activeDrag()
+          activeDrag = null
+        }
+        removeEntry(el)
+      }
+    }
+  }
+
+  function onHideRequest(event) {
+    const container = (event && event.detail && event.detail.container) || (event && event.target) || null
+    hideWithin(container)
+  }
+
+  function onSyncRequest() {
+    syncAllActive()
+  }
+
   function onScroll(event) {
     const el = event && event.target
     if (!el || el.nodeType !== 1) return
@@ -554,7 +617,7 @@ export function createOverlayScrollbarController(options = {}) {
         }
       }
     }
-    const { hasV, hasH } = detectScrollableAxes(el)
+    const { hasV, hasH } = detectScrollableAxes(el, rootEl)
     if (!hasV && !hasH) {
       if (entries.has(el)) removeEntry(el)
       return
@@ -582,7 +645,7 @@ export function createOverlayScrollbarController(options = {}) {
 
     let cur = target && target.nodeType === 1 ? target : null
     while (cur && cur.nodeType === 1 && cur !== rootEl) {
-      const { hasV, hasH } = detectScrollableAxes(cur)
+      const { hasV, hasH } = detectScrollableAxes(cur, rootEl)
       if (hasV || hasH) {
         const rect = computeClippedViewportRect(cur, rootEl)
         const hit = isEdgeHotZoneHit({ clientX, clientY, rect, hasV, hasH, hotZonePx })
@@ -655,6 +718,8 @@ export function createOverlayScrollbarController(options = {}) {
     rootEl.addEventListener('scroll', onScroll, { capture: true, passive: true })
     rootEl.addEventListener('pointermove', onPointerMove, { capture: true, passive: true })
     rootEl.addEventListener('pointerleave', onRootLeave, { passive: true })
+    rootEl.addEventListener(OVERLAY_SCROLL_HIDE_EVENT, onHideRequest)
+    rootEl.addEventListener(OVERLAY_SCROLL_SYNC_EVENT, onSyncRequest)
     if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
       window.addEventListener('resize', onViewportChange, { passive: true })
     }
@@ -676,6 +741,8 @@ export function createOverlayScrollbarController(options = {}) {
       rootEl.removeEventListener('scroll', onScroll, { capture: true })
       rootEl.removeEventListener('pointermove', onPointerMove, { capture: true })
       rootEl.removeEventListener('pointerleave', onRootLeave)
+      rootEl.removeEventListener(OVERLAY_SCROLL_HIDE_EVENT, onHideRequest)
+      rootEl.removeEventListener(OVERLAY_SCROLL_SYNC_EVENT, onSyncRequest)
       if (rootEl.getAttribute('data-fm-overlay-scroll') === '1') {
         rootEl.removeAttribute('data-fm-overlay-scroll')
       }
@@ -693,6 +760,7 @@ export function createOverlayScrollbarController(options = {}) {
     attach,
     dispose,
     syncAll: syncAllActive,
+    hideWithin,
     activeCount: () => entries.size,
   }
 }

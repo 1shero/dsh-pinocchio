@@ -68,6 +68,15 @@ export const SORT_OPTIONS = [
   { key: 'type', labelKey: 'type' },
 ]
 
+export function defaultFileSortDir(key) {
+  return key === 'mtime' || key === 'size' ? 'desc' : 'asc'
+}
+
+export function nextFileSortDir(currentKey, currentDir, nextKey) {
+  if (nextKey === currentKey) return currentDir === 'desc' ? 'asc' : 'desc'
+  return defaultFileSortDir(nextKey)
+}
+
 /** Human-readable type; folders are not "0 KB files". */
 export function fileTypeLabel(entry) {
   if (!entry) return ''

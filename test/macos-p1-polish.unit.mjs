@@ -92,6 +92,8 @@ function makeFrameTestHarness(overrides = {}) {
   const trashed = []
   const patches = []
   const winPatches = []
+  const closedTabs = []
+  const closedOtherTabs = []
 
   const state = Object.assign(
     {
@@ -158,6 +160,8 @@ function makeFrameTestHarness(overrides = {}) {
     trashed,
     patches,
     winPatches,
+    closedTabs,
+    closedOtherTabs,
     async render() {
       const { createWindowFrame } = await import('../src/windows/frame.js')
       const { createWorkspaceFolders } = await import('../src/files/workspace-folders.js')
@@ -224,6 +228,12 @@ function makeFrameTestHarness(overrides = {}) {
         jumpHistoryIndex: (id, idx) => jumpedHistory.push({ id, idx }),
         navigateWindow: (id, target) => navCalls.push({ id, target }),
         openWindow: (target) => openWinCalls.push(target),
+        tabActions: overrides.tabActions || {
+          openTab: () => {},
+          closeTab: (winId, tabId) => closedTabs.push({ winId, tabId }),
+          closeOtherTabs: (winId, tabId) => closedOtherTabs.push({ winId, tabId }),
+          switchTab: () => {},
+        },
         loadWindow: () => {},
         togglePreview: () => {},
         toggleMaximize: () => {},
@@ -373,6 +383,11 @@ test('Polish-3a: detectSurfaceFromDom isolates chrome bars from files-panel blan
     detectSurfaceFromDom({ target: makeTarget(['.fm-win', '.fm-breadcrumb-bar']) }, state).kind,
     'window-breadcrumb',
   )
+  assert.equal(detectSurfaceFromDom({ target: makeTarget(['.fm-win', '.fm-file-tabs']) }, state).kind, 'window-tabs')
+  assert.equal(detectSurfaceFromDom({ target: makeTarget(['.fm-win', '.fm-split']) }, state).kind, 'window-chrome')
+  assert.equal(detectSurfaceFromDom({ target: makeTarget(['.fm-win', '.fm-win-grip']) }, state).kind, 'window-chrome')
+  assert.equal(detectSurfaceFromDom({ target: makeTarget(['.fm-topbar']) }, state).kind, 'desktop-topbar')
+  assert.equal(detectSurfaceFromDom({ target: makeTarget(['.fm-drives']) }, state).kind, 'desktop-drives')
 })
 
 test('Polish-3b: sidebar item menus distinguish workspace vs favorite vs drive and never offer 设为工作区 on workspace/drive', async () => {
@@ -413,17 +428,91 @@ test('Polish-3b: sidebar item menus distinguish workspace vs favorite vs drive a
   assert.ok(blankLabels.includes('展开全部分组') && blankLabels.includes('收起侧栏'))
 })
 
-test('Polish-3c: titlebar, breadcrumb, toolbar suppression & back/forward navigation history queue right-click', async () => {
-  const harness = makeFrameTestHarness()
+test('Polish-3c: titlebar/tab-strip suppression, file-tab context menu, breadcrumb, toolbar suppression & history queue', async () => {
+  const { closeOtherFileTabs } = await import('../src/files/tabs-state.js')
+  const harness = makeFrameTestHarness({
+    win: {
+      tabs: [
+        { id: 't1', path: 'D:\\Alpha\\sub', title: 'sub' },
+        { id: 't2', path: 'D:\\Beta', title: 'Beta' },
+      ],
+      activeTabId: 't1',
+    },
+  })
   const tree = await harness.render()
   const all = walk(tree)
 
-  // Titlebar right-click
+  // Titlebar right-click is silently suppressed (no menu, patches menu: null)
   const head = all.find((n) => n.props && n.props.className === 'fm-win-head')
-  head.props.onContextMenu({ preventDefault() {}, stopPropagation() {}, clientX: 120, clientY: 18 })
-  const headLabels = harness.menusOpened.at(-1).items.map((i) => i.label)
-  assert.ok(headLabels.includes('最大化') && headLabels.includes('关闭窗口'))
-  assert.ok(!headLabels.includes('新建文件夹'), 'titlebar menu must never show directory blank items')
+  const countBeforeHead = harness.menusOpened.length
+  let headPrevented = false
+  let headStopped = false
+  head.props.onContextMenu({
+    preventDefault() {
+      headPrevented = true
+    },
+    stopPropagation() {
+      headStopped = true
+    },
+    clientX: 120,
+    clientY: 18,
+  })
+  assert.ok(headPrevented && headStopped, 'titlebar right-click suppresses native menu and bubbling')
+  assert.equal(harness.menusOpened.length, countBeforeHead, 'titlebar right-click must NOT open any custom menu')
+  assert.equal(harness.patches.at(-1).menu, null, 'titlebar right-click closes any existing menu')
+
+  // File tab strip blank right-click is suppressed; individual file tab opens tab menu
+  const tabStrip = all.find((n) => n.props && n.props['data-fm-file-tabs'] === '1')
+  const countBeforeTabsBlank = harness.menusOpened.length
+  tabStrip.props.onContextMenu({ preventDefault() {}, stopPropagation() {}, clientX: 220, clientY: 38 })
+  assert.equal(harness.menusOpened.length, countBeforeTabsBlank, 'tab strip blank right-click must NOT open menu')
+
+  const firstTab = all.find((n) => n.props && n.props['data-fm-file-tab'] === 't1')
+  assert.ok(firstTab, 'file tab renders')
+  firstTab.props.onContextMenu({ preventDefault() {}, stopPropagation() {}, clientX: 110, clientY: 38 })
+  const tabMenu = harness.menusOpened.at(-1)
+  assert.deepEqual(
+    tabMenu.items.filter((i) => !i.separator).map((i) => i.id),
+    ['file-tab.close', 'file-tab.close-others', 'file-tab.open-new-window'],
+  )
+  assert.equal(
+    tabMenu.items.find((i) => i.id === 'file-tab.close-others').disabled,
+    false,
+    'close-others is enabled when 2+ tabs are open',
+  )
+  tabMenu.items.find((i) => i.id === 'file-tab.close').onClick()
+  tabMenu.items.find((i) => i.id === 'file-tab.close-others').onClick()
+  tabMenu.items.find((i) => i.id === 'file-tab.open-new-window').onClick()
+  assert.deepEqual(harness.closedTabs, [{ winId: 'w1', tabId: 't1' }])
+  assert.deepEqual(harness.closedOtherTabs, [{ winId: 'w1', tabId: 't1' }])
+  assert.deepEqual(harness.openWinCalls, ['D:\\Alpha\\sub'])
+
+  const singleTabHarness = makeFrameTestHarness()
+  const singleTree = await singleTabHarness.render()
+  const singleTab = walk(singleTree).find((n) => n.props && n.props['data-fm-file-tab'])
+  singleTab.props.onContextMenu({ preventDefault() {}, stopPropagation() {}, clientX: 90, clientY: 38 })
+  assert.equal(
+    singleTabHarness.menusOpened.at(-1).items.find((i) => i.id === 'file-tab.close-others').disabled,
+    true,
+    'close-others is disabled when only 1 tab is open',
+  )
+
+  const closeOtherRes = closeOtherFileTabs(
+    {
+      id: 'w1',
+      path: 'D:\\Alpha\\sub',
+      tabs: [
+        { id: 't1', path: 'D:\\Alpha\\sub', title: 'sub', history: ['D:\\Alpha\\sub'], historyIndex: 0 },
+        { id: 't2', path: 'D:\\Beta', title: 'Beta', history: ['D:\\Beta'], historyIndex: 0 },
+      ],
+      activeTabId: 't1',
+    },
+    't2',
+  )
+  assert.equal(closeOtherRes.changed, true)
+  assert.equal(closeOtherRes.win.tabs.length, 1)
+  assert.equal(closeOtherRes.win.activeTabId, 't2')
+  assert.equal(closeOtherRes.win.path, 'D:\\Beta')
 
   // Toolbar blank right-click suppresses menu (patches menu: null)
   const toolbar = all.find((n) => n.props && n.props.className === 'fm-file-toolbar')
@@ -503,6 +592,152 @@ test('Polish-3d: blank.create-workspace is hidden on Windows drive roots like C:
     !driveBlank.some((i) => i.id === 'blank.create-workspace'),
     'drive root blank menu must not offer 将当前文件夹设为工作区',
   )
+})
+
+test('Polish-3e: desktop trash icon, drives bar, and topbar suppress desktop blank menu while drive buttons open drive menu', async () => {
+  const { createDesktop } = await import('../src/desktop/desktop.js')
+  const fake = createFakeReact()
+  const openedMenus = []
+  const openedWindows = []
+  const explorerCalls = []
+  const terminalCalls = []
+  const copied = []
+  const tips = []
+  const desktopBlankCalls = []
+  const state = {
+    focusId: 'desktop',
+    wmTheme: 'glass',
+    appearance: 'dark',
+    effectiveAppearance: 'dark',
+    info: {
+      desktop: 'C:\\Users\\Demo\\Desktop',
+      drives: [
+        { name: 'C:', path: 'C:\\', label: 'System' },
+        { name: 'D:', path: 'D:\\', label: 'Data' },
+      ],
+    },
+    desktop: { path: 'C:\\Users\\Demo\\Desktop', entries: [] },
+    windows: [{ id: 'w-min', kind: 'folder', title: 'Alpha', path: 'D:\\Alpha', minimized: true }],
+    workspaces: [],
+  }
+  const desktopApi = createDesktop({
+    h,
+    React: fake.api,
+    useStore: () => state,
+    getState: () => state,
+    patch: (next) => {
+      if (next && 'menu' in next) openedMenus.push(next.menu)
+    },
+    trace: () => {},
+    boot: () => {},
+    t: (k) => (k === 'trash' ? '回收站' : k === 'openFile' ? '打开' : k),
+    setTip: (msg) => tips.push(msg),
+    copyText: (txt) => {
+      copied.push(txt)
+      return true
+    },
+    textCommands: {},
+    menus: {
+      blankMenuItems: () => {
+        desktopBlankCalls.push(1)
+        return [{ id: 'blank.new-folder', label: '新建文件夹' }]
+      },
+      openDirectoryInFileManager: (p) => explorerCalls.push(p),
+      openTerminalHere: (p) => terminalCalls.push(p),
+    },
+    WALLPAPERS: 3,
+    SHARED_CSS: '',
+    DESKTOP_CSS: '',
+    TOAST_CSS: '',
+    DROP_CSS: '',
+    toggleDebug: () => {},
+    runSelfTest: () => {},
+    cycleWallpaper: () => {},
+    closeDesktop: () => {},
+    openTrashWindow: () => {},
+    openWindow: (p) => openedWindows.push(p),
+    restoreMinimizedWindow: () => {},
+    closeWindow: () => {},
+    toggleControlCenter: () => {},
+    controlCenterUi: { ControlCenterPopover: () => null },
+    marquee: { start: () => {}, consumeSuppressedClick: () => false },
+    drag: { isEmpty: () => true, subscribe: () => () => {} },
+    mutations: {},
+    selection: { clearSelection: () => {} },
+    entryItem: { EntryItem: () => null },
+    windowFrame: { WindowFrame: () => null },
+    workspacePanel: { WorkspacePanel: () => null },
+    workspaceManager: null,
+    toggleWorkspaceManager: () => {},
+    toggleWorkspaceManagerTheme: () => {},
+    uiDialogs: { DialogHost: () => null, MenuHost: () => null },
+  })
+
+  const tree = desktopApi.Desktop({})
+  const nodes = walk(tree)
+  const drivesBar = nodes.find((n) => n.props && n.props.className === 'fm-drives')
+  const trashBtn = nodes.find((n) => n.props && n.props['data-fm-trash-btn'] === '1')
+  const driveBtns = nodes.filter(
+    (n) => n.props && n.props.className === 'fm-drive' && n.props['data-fm-trash-btn'] !== '1',
+  )
+  const topbar = nodes.find((n) => n.props && n.props.className === 'fm-topbar')
+  const minCap = nodes.find((n) => n.props && n.props['data-fm-min-cap'] === 'w-min')
+
+  assert.equal(driveBtns.length, 2, 'renders both drive buttons')
+
+  // Trash icon right-click: suppressed (preventDefault + stopPropagation + menu: null)
+  let trashStopped = false
+  trashBtn.props.onContextMenu({
+    preventDefault() {},
+    stopPropagation: () => {
+      trashStopped = true
+    },
+  })
+  assert.ok(trashStopped && openedMenus.at(-1) === null, 'trash button suppresses context menu')
+
+  // Drives bar blank right-click: suppressed
+  let drivesStopped = false
+  drivesBar.props.onContextMenu({
+    preventDefault() {},
+    stopPropagation: () => {
+      drivesStopped = true
+    },
+  })
+  assert.ok(drivesStopped && openedMenus.at(-1) === null, 'drives bar blank suppresses context menu')
+
+  // Topbar blank right-click: suppressed; minimized capsule retains menu
+  let topbarStopped = false
+  topbar.props.onContextMenu({
+    preventDefault() {},
+    stopPropagation: () => {
+      topbarStopped = true
+    },
+  })
+  assert.ok(topbarStopped && openedMenus.at(-1) === null, 'topbar suppresses context menu')
+
+  minCap.props.onContextMenu({ preventDefault() {}, stopPropagation() {}, clientX: 50, clientY: 16 })
+  assert.deepEqual(
+    openedMenus.at(-1).items.map((i) => i.label),
+    ['还原窗口', '关闭窗口'],
+  )
+
+  // Drive button right-click: opens drive menu and executes actions
+  driveBtns[1].props.onContextMenu({ preventDefault() {}, stopPropagation() {}, clientX: 120, clientY: 36 })
+  const driveMenu = openedMenus.at(-1)
+  assert.equal(driveMenu.surfaceKind, 'desktop-drives')
+  assert.deepEqual(
+    driveMenu.items.map((i) => (i.separator ? '---' : i.id)),
+    ['drive.open', 'drive.copy-path', '---', 'drive.reveal-os', 'drive.terminal'],
+  )
+  driveMenu.items.find((i) => i.id === 'drive.open').onClick()
+  driveMenu.items.find((i) => i.id === 'drive.copy-path').onClick()
+  driveMenu.items.find((i) => i.id === 'drive.reveal-os').onClick()
+  driveMenu.items.find((i) => i.id === 'drive.terminal').onClick()
+  assert.deepEqual(openedWindows, ['D:\\'])
+  assert.deepEqual(copied, ['D:\\'])
+  assert.deepEqual(explorerCalls, ['D:\\'])
+  assert.deepEqual(terminalCalls, ['D:\\'])
+  assert.equal(desktopBlankCalls.length, 0, 'desktop blank menu never called from chrome bars')
 })
 
 // ===========================================================================

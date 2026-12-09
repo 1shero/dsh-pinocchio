@@ -858,6 +858,9 @@ export function createPanelRuntime(deps) {
     if (wanted) {
       const existing = units.find((unit) => text(unit.sessionId) === wanted) || null
       if (existing) return { unit: existing, created: false, rebound: false }
+    } else if (!text(settings.replaceUnitId)) {
+      const existingBlank = units.find((unit) => !text(unit.sessionId)) || null
+      if (existingBlank) return { unit: existingBlank, created: false, rebound: false }
     }
     if (units.length > 0) {
       const replaceId = text(settings.replaceUnitId)
@@ -918,22 +921,31 @@ export function createPanelRuntime(deps) {
 
   /**
    * Add a concurrent AI unit (§5.1). Workspace-level dedupe: a session already
-   * visible in ANY window is never added twice. Returns
-   * `{ ok, reason, unit, windowId, growth }`.
+   * visible in ANY window is never added twice. When `options.allowBlank` is
+   * true, at most one unsent blank unit (`sessionId === ''`) may be opened in
+   * `winId`. Returns `{ ok, reason, unit, windowId, growth }`.
    */
   function addAiUnit(winId, sessionId, options) {
     const settings = options || {}
     const wanted = text(sessionId)
+    const allowBlank = Boolean(settings.allowBlank)
     const host = winById(winId)
     const mw = stateWindow(winId)
     if (!host || !mw) return { ok: false, reason: 'no-window' }
-    if (!wanted) return { ok: false, reason: 'no-session' }
+    if (!wanted && !allowBlank) return { ok: false, reason: 'no-session' }
     const key = mw.workspaceKey
     const panelState = currentState()
     const everywhere = visibleAiUnitsOf(panelState, key)
-    const existing = everywhere.find((unit) => unit.sessionId === wanted) || null
-    if (existing) {
-      return { ok: false, reason: 'already-visible', unit: existing, windowId: existing.hostWindowId }
+    if (wanted) {
+      const existing = everywhere.find((unit) => unit.sessionId === wanted) || null
+      if (existing) {
+        return { ok: false, reason: 'already-visible', unit: existing, windowId: existing.hostWindowId }
+      }
+    } else {
+      const existingBlank = panelUnits(mw.panels.ai).find((unit) => !text(unit.sessionId)) || null
+      if (existingBlank) {
+        return { ok: false, reason: 'already-blank', unit: existingBlank, windowId: winId }
+      }
     }
     if (!canAddAiUnit(everywhere.length, maxAiUnits())) {
       return { ok: false, reason: 'limit', count: everywhere.length, max: maxAiUnits() }
@@ -972,6 +984,9 @@ export function createPanelRuntime(deps) {
     const before = nextWindow.panels.ai.width
     nextWindow = addAiUnitState(nextWindow, unit)
     const growth = Math.max(0, nextWindow.panels.ai.width - before)
+    if (!wanted) {
+      nextWindow = { ...nextWindow, newSessionMode: true, activeAiSessionId: '' }
+    }
     patchStateWindow(winId, () => nextWindow)
     setWindowActiveSession(winId, wanted)
     const stored = findUnitInWindowState(nextWindow, unit.id) || unit
@@ -983,14 +998,36 @@ export function createPanelRuntime(deps) {
     const found = findUnitHost(unitId)
     if (!found) return { ok: false, reason: 'not-found' }
     const mw = found.window
-    const nextWindow = removeAiUnitState(mw, found.unit.id)
+    let nextWindow = removeAiUnitState(mw, found.unit.id)
+    const remainingUnits = panelUnits(nextWindow.panels.ai)
+    let fallbackSession = null
+    if (remainingUnits.length > 0) {
+      const removedSid = text(found.unit.sessionId)
+      const wasActiveBlank = !removedSid && nextWindow.newSessionMode === true
+      const wasActiveSession =
+        Boolean(removedSid) && text(nextWindow.activeAiSessionId) === removedSid && !nextWindow.newSessionMode
+      if (wasActiveBlank || wasActiveSession) {
+        const fallback = remainingUnits.find((entry) => text(entry.sessionId)) || remainingUnits[0]
+        const fallbackSid = text(fallback && fallback.sessionId)
+        nextWindow = {
+          ...nextWindow,
+          newSessionMode: !fallbackSid,
+          activeAiSessionId: fallbackSid,
+        }
+        fallbackSession = fallbackSid
+      }
+    }
     patchStateWindow(found.windowId, () => nextWindow)
+    if (fallbackSession !== null) {
+      setWindowActiveSession(found.windowId, fallbackSession)
+    }
     return {
       ok: true,
       unit: found.unit,
       windowId: found.windowId,
       panelHidden: Boolean(nextWindow.panels.ai.hidden),
-      remaining: panelUnits(nextWindow.panels.ai).length,
+      remaining: remainingUnits.length,
+      switchedToSession: fallbackSession !== null ? fallbackSession : undefined,
       key: mw.workspaceKey,
     }
   }

@@ -6,7 +6,7 @@ import { guard, guardAsync } from '../core/errors.js'
 import { isRootPath, samePath } from '../core/paths.js'
 import { referenceMention } from './references.js'
 import { createWorkspaceQueues } from './send-queue.js'
-import { createDrafts, draftSnapshot, sameDraft, windowDraftKey } from './drafts.js'
+import { createDrafts, draftKey, draftSnapshot, isBlankDraft, sameDraft } from './drafts.js'
 import {
   MENTION_MENU_LIMIT,
   insertMention,
@@ -257,6 +257,7 @@ export function createComposer(deps) {
         }
   const ensurePanel = typeof deps.ensurePanel === 'function' ? deps.ensurePanel : () => undefined
   const onSidechatPromptSent = typeof deps.onSidechatPromptSent === 'function' ? deps.onSidechatPromptSent : null
+  const draftKeyForWindow = typeof deps.draftKeyForWindow === 'function' ? deps.draftKeyForWindow : null
   // The `@` menu offers entries of the window's current folder and drills into
   // subdirectories on Tab / chevron click using cached or on-demand `list` RPCs.
   const entriesFor = typeof deps.entriesFor === 'function' ? deps.entriesFor : () => []
@@ -1176,45 +1177,69 @@ export function createComposer(deps) {
     }
   }
 
+  /** Resolve the persistent storage key for `id` (empty for cold-start / session-less folders). */
+  function draftKeyFor(id, winOverride) {
+    const win = winOverride || windowById(id)
+    if (!win || !aiOfWindow(win)) return ''
+    if (draftKeyForWindow) return String(draftKeyForWindow(id, win) || '')
+    const isNew = Boolean(
+      (runtime && typeof runtime.isNewSessionMode === 'function' && runtime.isNewSessionMode(id)) ||
+      win.newSessionMode === true,
+    )
+    const sid = isNew ? '' : String(targetSessionOf(id) || aiOfWindow(win).sessionId || '')
+    if (sid) return draftKey({ sessionId: sid })
+    if (isNew) {
+      const mw = runtime && typeof runtime.stateWindow === 'function' ? runtime.stateWindow(id) : null
+      const workspacePath = (mw && mw.workspacePath) || win.workspacePath || win.path
+      return draftKey({ newSession: true, workspacePath })
+    }
+    return ''
+  }
+
   /** File the composer's current contents under the key it belongs to now. */
   function saveDraft(id, overrides) {
     const win = windowById(id)
     if (!win || !aiOfWindow(win)) return false
-    const key = windowDraftKey(win)
+    const key = draftKeyFor(id, win)
     if (!key) return false
     return drafts.save(key, draftSnapshot(win, overrides))
   }
 
   /**
-   * Remove the draft of a prompt the Host accepted.
-   *
-   * The composer clears the box before the RPC, so the saved draft is the only
-   * copy a failed send can restore: this runs only after acceptance. A newer
-   * draft typed while the prompt was in flight must survive, so removal matches
-   * the exact sent snapshot (text + reference paths). When the prompt created
-   * the session, a newer draft still keyed by the folder is moved to the session
-   * key instead of leaking or disappearing.
+   * Reconcile any draft typed while the prompt was in flight after the Host
+   * accepts it. The sent draft itself was already cleared from storage on
+   * submit so async attach/dir-watch can never resurrect sent chips; here we
+   * migrate any newer text typed during first-session creation onto the new
+   * `session:<id>` key.
    */
   function settleSentDraft(id, sentKey, sentDraft, sessionId) {
     const win = windowById(id)
-    // Only the send's own session may have a same-keyed draft cleared: after a
-    // tab switch the visible composer belongs to another session, and its draft
-    // is none of this prompt's business.
     const onSentSession = Boolean(
-      win && aiOfWindow(win) && sessionId && String(aiOfWindow(win).sessionId || '') === String(sessionId),
+      win &&
+      aiOfWindow(win) &&
+      sessionId &&
+      String(targetSessionOf(id) || aiOfWindow(win).sessionId || '') === String(sessionId),
     )
-    const currentKey = onSentSession ? windowDraftKey(win) : ''
+    const currentKey = onSentSession ? draftKeyFor(id, win) : ''
     const keys = new Set([sentKey, currentKey])
     for (const key of keys) {
       if (!key) continue
       const saved = drafts.load(key)
       if (saved && sameDraft(saved, sentDraft)) drafts.clear(key)
     }
-    if (!sentKey || !currentKey || sentKey === currentKey) return
-    const pending = drafts.load(sentKey)
-    if (!pending || sameDraft(pending, sentDraft)) return
-    // Only drop the folder copy once the session copy is really written.
-    if (drafts.save(currentKey, pending)) drafts.clear(sentKey)
+    if (sentKey && currentKey && sentKey !== currentKey) {
+      const pending = drafts.load(sentKey)
+      if (pending && !sameDraft(pending, sentDraft)) {
+        if (drafts.load(currentKey) || drafts.save(currentKey, pending)) drafts.clear(sentKey)
+      }
+      return
+    }
+    if (!sentKey && currentKey && onSentSession && !drafts.load(currentKey)) {
+      const liveSnapshot = draftSnapshot(win)
+      if (!isBlankDraft(liveSnapshot) && !sameDraft(liveSnapshot, sentDraft)) {
+        drafts.save(currentKey, liveSnapshot)
+      }
+    }
   }
 
   function sendModeOf(win) {
@@ -1454,18 +1479,37 @@ export function createComposer(deps) {
       removePending(unit.id, requestId)
       const message = describeAttachmentError(describeError(error))
       const now = windowById(unit.id)
-      const stillOnSession = Boolean(
+      const unitStillOnSession = Boolean(
         now && aiOfWindow(now) && (!sessionId || String(aiOfWindow(now).sessionId || '') === String(sessionId)),
       )
-      if (now && aiOfWindow(now) && stillOnSession) {
-        const landed = { busy: Boolean(context.wasBusy), sending: false, error: message }
-        if (context.references.length > 0 && !(aiOfWindow(now).references || []).length) {
-          landed.references = context.references
+      if (unitStillOnSession) {
+        patchWindowAi(unit.id, { busy: Boolean(context.wasBusy), sending: false, error: message })
+      }
+      const winNow = windowById(winId)
+      const liveTargetSession = String(targetSessionOf(winId) || '')
+      const stillOnTarget = Boolean(
+        winNow &&
+        aiOfWindow(winNow) &&
+        (sessionId
+          ? liveTargetSession === String(sessionId)
+          : !liveTargetSession && (!context.sentFolder || samePath(winNow.path, context.sentFolder))),
+      )
+      if (stillOnTarget) {
+        const liveAi = aiOfWindow(winNow) || {}
+        const liveAuto = String(liveAi.autoFolderRef || '')
+        const liveRefs = Array.isArray(liveAi.references) ? liveAi.references : []
+        const liveManual = liveAuto ? liveRefs.filter((item) => item && !samePath(item.path, liveAuto)) : liveRefs
+        const restoreRefs = Array.isArray(context.manualReferences) ? context.manualReferences : []
+        if (restoreRefs.length > 0 && liveManual.length === 0) {
+          const merged = liveAuto
+            ? liveRefs.concat(restoreRefs.filter((item) => item && !samePath(item.path, liveAuto)))
+            : restoreRefs.slice()
+          patchWindowAi(winId, { references: merged })
         }
-        patchWindowAi(unit.id, landed)
-        const winNow = windowById(winId)
-        if (winNow && !String(winNow.input || '').trim()) patchWindow(winId, { input: context.typed })
-        const currentList = composerAttachments.attachmentListOf(winNow || {})
+        if (!String(winNow.input || '').trim() && context.typed) {
+          patchWindow(winId, { input: context.typed })
+        }
+        const currentList = composerAttachments.attachmentListOf(windowById(winId) || {})
         const failedId = error && error.attachmentId ? String(error.attachmentId) : ''
         let nextList = currentList
         if (failedId && currentList.some((entry) => entry && entry.id === failedId)) {
@@ -1475,6 +1519,8 @@ export function createComposer(deps) {
         }
         if (nextList !== currentList) patchWindowAi(winId, { attachments: nextList })
         saveDraft(winId)
+      } else if (context.sentKey && !isBlankDraft(context.sentDraft) && !drafts.load(context.sentKey)) {
+        drafts.save(context.sentKey, context.sentDraft)
       }
       if (!directFollowUp && entryId) queues.complete(key, entryId)
       finish()
@@ -1580,9 +1626,13 @@ export function createComposer(deps) {
         : sendModeOf(currentWindow)
     const mode = resolvePromptMode({ busy: wasBusy, preferred: explicitMode })
     const requestId = newRequestId()
-    const sentKey = windowDraftKey(currentWindow)
+    const sentKey = draftKeyFor(id, currentWindow)
     const sentDraft = draftSnapshot(currentWindow, { text: typed, references: manualReferences })
-    if (sentKey) drafts.save(sentKey, sentDraft)
+    // Clear the persisted draft immediately on submit instead of storing the
+    // in-flight prompt in localStorage, so async attach/dir-watch can never
+    // resurrect sent text or file reference chips. Failure rollback uses the
+    // in-memory context snapshot below.
+    if (sentKey) drafts.clear(sentKey)
     const liveAutoRef = String(aiOfWindow(currentWindow).autoFolderRef || '')
     const keptAutoItems = liveAutoRef ? references.filter((item) => item && samePath(item.path, liveAutoRef)) : []
     patchWindow(id, { input: '' })
@@ -1619,7 +1669,9 @@ export function createComposer(deps) {
       sentAttachmentIds,
       sentKey,
       sentDraft,
+      sentFolder: String(currentWindow.path || ''),
       references,
+      manualReferences: manualReferences.slice(),
       mode,
       typed,
       wasBusy,
@@ -1813,6 +1865,7 @@ export function createComposer(deps) {
 
   return {
     setWindowInput: (...args) => guard('ai.composer.input', () => setWindowInput(...args), undefined),
+    syncDraft: (...args) => guard('ai.composer.draft-sync', () => saveDraft(...args), false),
     submitWindowInput: (...args) => guardAsync('ai.composer.submit', () => submitWindowInput(...args), null),
     stopWindow: (...args) => guardAsync('ai.composer.stop', () => stopWindow(...args), null),
     // Workspace FIFO runner: the queue calls this with the internal entry.

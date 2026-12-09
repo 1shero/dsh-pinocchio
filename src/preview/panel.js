@@ -521,6 +521,12 @@ export function createPreviewPanel(deps) {
         {
           key: 'head',
           className: 'fm-preview-head',
+          onContextMenu: (event) => {
+            if (event) {
+              if (typeof event.preventDefault === 'function') event.preventDefault()
+              if (typeof event.stopPropagation === 'function') event.stopPropagation()
+            }
+          },
           onPointerLeave: () => {
             if (navNear) setNavNear(false)
           },
