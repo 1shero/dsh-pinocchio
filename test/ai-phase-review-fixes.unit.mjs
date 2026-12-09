@@ -27,7 +27,11 @@ const PKG_ROOT = path.resolve(__dirname, '..')
 {
   const tmpDir = fs.mkdtempSync(path.join(PKG_ROOT, '.tmp-phase-rev1-'))
   try {
-    const store = createAiTurnSummaryStore({ baseDir: tmpDir })
+    const store = createAiTurnSummaryStore({
+      baseDir: tmpDir,
+      dataDir: tmpDir,
+      getSummaryDir: async () => path.join(tmpDir, 'summary'),
+    })
 
     const seenSignals = []
     const seenBeforeSeqs = []

@@ -9,6 +9,9 @@
 //
 // Each case is a separate Node process, matching the existing smoke harnesses.
 import { spawnSync } from 'node:child_process'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import { exit } from 'node:process'
 
 const cwd = process.cwd()
@@ -418,24 +421,39 @@ if (!cases) {
   exit(2)
 }
 
+const isolatedTempRoot = process.env.FM_CACHE_DIR ? '' : fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-pinocchio-test-'))
+const isolatedCacheDir = isolatedTempRoot ? path.join(isolatedTempRoot, 'cache') : ''
+if (isolatedCacheDir) {
+  fs.mkdirSync(isolatedCacheDir, { recursive: true })
+}
+
 console.log('[tests] group=' + group + ' cases=' + cases.length)
 const started = Date.now()
 const failures = []
-for (const file of cases) {
-  const caseStarted = Date.now()
-  const result = spawnSync(process.execPath, [file], {
-    cwd,
-    encoding: 'utf8',
-    env: Object.assign({}, process.env, { NODE_NO_WARNINGS: '1' }),
-  })
-  const elapsed = Date.now() - caseStarted
-  if (result.status !== 0) {
-    console.error('[tests] FAIL ' + file + ' (' + elapsed + 'ms)')
-    if (result.stdout) process.stdout.write(result.stdout)
-    if (result.stderr) process.stderr.write(result.stderr)
-    failures.push(file)
-  } else {
-    console.log('[tests] ok   ' + file + ' (' + elapsed + 'ms)')
+try {
+  for (const file of cases) {
+    const caseStarted = Date.now()
+    const result = spawnSync(process.execPath, [file], {
+      cwd,
+      encoding: 'utf8',
+      env: Object.assign({}, process.env, {
+        NODE_NO_WARNINGS: '1',
+        FM_CACHE_DIR: process.env.FM_CACHE_DIR || isolatedCacheDir,
+      }),
+    })
+    const elapsed = Date.now() - caseStarted
+    if (result.status !== 0) {
+      console.error('[tests] FAIL ' + file + ' (' + elapsed + 'ms)')
+      if (result.stdout) process.stdout.write(result.stdout)
+      if (result.stderr) process.stderr.write(result.stderr)
+      failures.push(file)
+    } else {
+      console.log('[tests] ok   ' + file + ' (' + elapsed + 'ms)')
+    }
+  }
+} finally {
+  if (isolatedTempRoot) {
+    fs.rmSync(isolatedTempRoot, { recursive: true, force: true })
   }
 }
 const total = Date.now() - started

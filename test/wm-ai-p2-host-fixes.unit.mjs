@@ -27,6 +27,10 @@ import { summarizeEvents } from '../lib/workspace-metrics.js'
 import { createWorkspaceRelocateService, normalizeRelocatePath, rewritePathPrefix } from '../lib/workspace-relocate.js'
 
 const ROOT = process.cwd()
+const PREV_FM_CACHE_DIR = process.env.FM_CACHE_DIR
+const SUITE_CACHE_DIR = await fsp.mkdtemp(path.join(os.tmpdir(), 'dsh-p2-suite-cache-'))
+process.env.FM_CACHE_DIR = SUITE_CACHE_DIR
+configureCache(SUITE_CACHE_DIR)
 
 async function makeTempDir(prefix) {
   return fsp.mkdtemp(path.join(os.tmpdir(), prefix))
@@ -368,7 +372,10 @@ async function testRelocateMetricsInternalAndStore() {
 async function testAiServicesStoresAndDiff() {
   const dir = await makeTempDir('dsh-p2-ai-')
   try {
-    const store = createAiTurnSummaryStore({ dataDir: dir })
+    const store = createAiTurnSummaryStore({
+      dataDir: dir,
+      getSummaryDir: async () => path.join(dir, 'summary'),
+    })
     await store.recordFork({ childSessionId: 'c1', parentSessionId: 'root', forkAtSeq: 10, isSidechat: false })
     await store.recordFork({ childSessionId: 'c2', parentSessionId: 'c1', forkAtSeq: 20, isSidechat: false })
     await store.saveManualPhases({
@@ -413,7 +420,10 @@ async function testAiServicesStoresAndDiff() {
     await store.close()
 
     // ai-phase-service empty result in `all` scope preserves existing phases
-    const phaseStore = createAiTurnSummaryStore({ dataDir: path.join(dir, 'phase-s') })
+    const phaseStore = createAiTurnSummaryStore({
+      dataDir: path.join(dir, 'phase-s'),
+      getSummaryDir: async () => path.join(dir, 'phase-s', 'summary'),
+    })
     await phaseStore.saveManualPhases({
       sessionId: 'p-s1',
       phases: [
@@ -631,8 +641,15 @@ async function testAiServicesStoresAndDiff() {
   }
 }
 
-await testIndexWiringGuards()
-await testBriefingAndCardSummaryAndFileIndex()
-await testRelocateMetricsInternalAndStore()
-await testAiServicesStoresAndDiff()
-console.log('wm-ai-p2-host-fixes.unit: all checks passed')
+try {
+  await testIndexWiringGuards()
+  await testBriefingAndCardSummaryAndFileIndex()
+  await testRelocateMetricsInternalAndStore()
+  await testAiServicesStoresAndDiff()
+  console.log('wm-ai-p2-host-fixes.unit: all checks passed')
+} finally {
+  if (PREV_FM_CACHE_DIR === undefined) delete process.env.FM_CACHE_DIR
+  else process.env.FM_CACHE_DIR = PREV_FM_CACHE_DIR
+  configureCache('')
+  await fsp.rm(SUITE_CACHE_DIR, { recursive: true, force: true }).catch(() => {})
+}

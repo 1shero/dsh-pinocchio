@@ -176,7 +176,10 @@ async function run() {
   // ---------------------------------------------------------------------------
   {
     const tmp = await makeTempDir('dsh-p0-phase-')
-    const store = createAiTurnSummaryStore({ dataDir: tmp })
+    const store = createAiTurnSummaryStore({
+      dataDir: tmp,
+      getSummaryDir: async () => path.join(tmp, 'summary'),
+    })
     try {
       const sourceRecords = []
       for (let t = 1; t <= 2; t += 1) {
