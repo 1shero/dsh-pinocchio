@@ -17,6 +17,7 @@ import { buildDesktopStacks } from './desktop-stacks.js'
 import { useFlipList } from '../ui/flip-motion.js'
 import { usePresence, usePresenceQueue } from '../ui/presence.js'
 import { createFileOpOverlay } from '../ui/file-op-toast.js'
+import { createOverlayScrollbarController } from '../ui/overlay-scrollbar.js'
 import { mergePendingInboxItems } from '../core/pending-inbox.js'
 import { isHiddenDotfile } from '../files/keyboard-nav.js'
 import { computeWindowZIndices } from '../windows/window-stack.js'
@@ -115,8 +116,10 @@ export function createDesktop(deps) {
         : () => null
   const onOpenFileLink = typeof deps.onOpenFileLink === 'function' ? deps.onOpenFileLink : null
   const fileOpOverlay = deps.fileOpOverlay || createFileOpOverlay({ h, React, getMarkdownProvider, onOpenFileLink })
+  const overlayScrollCtrl = createOverlayScrollbarController()
   function Desktop(props) {
     const snapshot = useStore()
+    const rootElRef = React.useRef(null)
     const panelLogRef = React.useRef(false)
     const canvasRef = React.useRef(null)
     const desktopGridRef = React.useRef(null)
@@ -263,6 +266,12 @@ export function createDesktop(deps) {
         } catch (error) {
           /* Diagnostics only. */
         }
+      }, [])
+
+      useEffectSafe(() => {
+        const el = rootElRef.current
+        if (!el) return undefined
+        return overlayScrollCtrl.attach(el)
       }, [])
 
       useEffectSafe(() => {
@@ -1134,6 +1143,7 @@ export function createDesktop(deps) {
     return h(
       'div',
       {
+        ref: rootElRef,
         className: 'fm-root ' + wallpaperView.wallClass,
         style: wallpaperView.style,
         'data-fm-theme': snapshot.wmTheme === 'glass' ? 'glass' : 'solid',

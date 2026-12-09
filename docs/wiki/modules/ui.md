@@ -1,6 +1,6 @@
 # ui/
 
-> [src/ui/](../../../src/ui/)（共 **31** 个模块）属于 Layer 1：承载全应用唯一状态源、统一通知协调与浮窗栈、可组合动效原语、上下文菜单注册表、弹窗宿主、3 页签回收站以及核心与按需分层样式系统。
+> [src/ui/](../../../src/ui/)（共 **32** 个模块）属于 Layer 1：承载全应用唯一状态源、统一通知协调与浮窗栈、可组合动效原语、上下文菜单注册表、弹窗宿主、3 页签回收站以及核心与按需分层样式系统。
 
 ---
 
@@ -85,6 +85,7 @@
 | `ui/presence.js` | `usePresence(React, open, exitMs)` 与 `usePresenceQueue`。提供进入与离场滞后卸载的布尔状态机（减弱动效模式开启时跳过离场延迟），共用于控制中心、菜单、子菜单、总管转场及弹窗。 |
 | `ui/flip-motion.js` | `useFlipList`, `computeFlipDeltas`, `shouldSkipFlip`（`FLIP_DURATION_MS`, `FLIP_MAX_ITEMS`）。为桌面叠放展开/收起、文件网格/列表重排、面包机卡片顺序变化提供基于 WAAPI 的元素位移缓动。 |
 | `ui/elastic-scroll.js` | `computeRubberBandOffset`, `attachElasticScroll`。使用双曲阻尼曲线实现 iOS 风格越界弹性回弹（滚轮停顿 90ms 后 340ms 弹簧回弹；结束立即清除 `transform`/`transition` 属性以避免产生意外的 Backdrop Root，并在减弱动效时自动跳过）。 |
+| `ui/overlay-scrollbar.js` | `createOverlayScrollbarController`, `computeOverlayThumb`, `isEdgeHotZoneHit`, `resolveOverlayZIndex`。挂接于 `.fm-root` 的零占宽 macOS 悬浮滚动条引擎（默认隐藏原生槽位并保持零常驻 DOM，滚动或指针进入右/底 18px 热区时 5px 胶囊淡入、抓握/拖拽微扩至 7px、空闲 900ms 自动淡出，支持双向滚动与窗口/弹窗精确 `z-index` 叠层，原生 `<textarea>`/`<select>` 与 AI 面板虚拟滚动条共享同一套 `--fm-sb-*` 视觉变量）。 |
 | `ui/column-resize.js` | `clampColumnWidth`, `beginColumnResize`。被 `files/list-view.js` 与 `supervisor/workspace-manager-view.js` 共用的纯单列边线拖拽手势（按 `startWidth + deltaX` 算绝对宽度而非累加位移）。 |
 | `ui/chrome-icons.js` & `ui/pin-icon.js` | `chrome-icons.js` 统一提供桌面、顶栏、盘符（本地/网络/移动磁盘）、红绿灯、系统线框文件分类图标及控制中心/总管图标 SVG；`pin-icon.js` 提供 `PIN_TOOLTIP`、`pinIconSvg` 与 `renderPinButton` 供会话/项目置顶。 |
 | `ui/error-boundary.js` | `createDiagnosticErrorBoundary({ React, h, onError, getDump, copyText })` → `{ DiagnosticErrorBoundary }`。分别包裹 `Desktop` 根壳与各 `AiUnitView`，拦截渲染/生命周期抛错防止整个槽位退化为纯黑屏，同步上报 `compactDiag` 并展示内联样式的诊断恢复卡片（支持一键复制完整 JSON 报告与尝试恢复；无 `React.Component` 的精简 Node 桩环境自动退化为透明直通组件）。 |

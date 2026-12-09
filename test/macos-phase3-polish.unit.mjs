@@ -12,6 +12,15 @@ import { createUpstreamBoardFloatLayer } from '../src/upstream/board-float.js'
 import { createMarkdownView } from '../src/markdown/view.js'
 import { createCompactDiagProbe } from '../src/core/compact-diag.js'
 import { createDiagnosticErrorBoundary } from '../src/ui/error-boundary.js'
+import {
+  OVERLAY_SCROLL_HOT_ZONE_PX,
+  OVERLAY_SCROLL_IDLE_MS,
+  computeOverlayThumb,
+  createOverlayScrollbarController,
+  isEdgeHotZoneHit,
+  isExcludedScrollbarElement,
+  resolveOverlayZIndex,
+} from '../src/ui/overlay-scrollbar.js'
 import { shouldWriteLogEvent } from '../lib/host-log.js'
 import {
   diagnosticsPulseSvg,
@@ -367,6 +376,93 @@ test('AI compact-toggle diagnostic probe persists milestones, detects anomalies,
   const fallbackTree = inst.render()
   assert.equal(fallbackTree.props['data-fm-diag-boundary'], 'ai-panel:w1')
   assert.ok(textOf(fallbackTree).includes('boom'))
+})
+
+test('Unified zero-width macOS Overlay Scrollbar tokens, AI parity, geometry & exclusions work end-to-end', () => {
+  // 1. Unified tokens override host --dsh-scrollbar-* in both Dark & Light, with Glass anti-melt rings.
+  assert.ok(TOKENS_CSS.includes('--fm-sb-w:5px;--fm-sb-w-hover:7px;--fm-sb-thumb:rgba(255,255,255,.24);'))
+  assert.ok(TOKENS_CSS.includes('--dsh-scrollbar-thumb:var(--fm-sb-thumb)'))
+  assert.ok(TOKENS_CSS.includes('--fm-sb-ring:0 0 0 0.5px rgba(0,0,0,.32)'))
+  assert.ok(
+    TOKENS_CSS.includes(
+      '.fm-root[data-fm-overlay-scroll="1"] :not(textarea):not(select)::-webkit-scrollbar{width:0;height:0}',
+    ),
+  )
+  assert.ok(TOKENS_CSS.includes('.fm-osb-host{display:contents}'))
+  assert.ok(LIGHT_THEME_CSS.includes('--fm-sb-thumb:rgba(15,23,42,.22);--fm-sb-thumb-hover:rgba(15,23,42,.40);'))
+  assert.ok(LIGHT_THEME_CSS.includes('--dsh-scrollbar-thumb:var(--fm-sb-thumb)'))
+  assert.ok(LIGHT_THEME_CSS.includes('--fm-sb-ring:0 0 0 0.5px rgba(255,255,255,.48)'))
+
+  // 2. AI panel custom virtual scrollbar shares exact 5px->7px, 2px gap & idle auto-hide styling.
+  assert.ok(AI_CSS.includes('.fm-ai-vscroll{position:sticky;top:0;height:0;margin-bottom:-4px;'))
+  assert.ok(AI_CSS.includes('.fm-ai-vscroll.is-visible{opacity:1;'))
+  assert.ok(AI_CSS.includes('.fm-ai-vthumb{position:absolute;right:-8px;top:0;width:var(--fm-sb-w,5px);'))
+  assert.ok(AI_CSS.includes('width:var(--fm-sb-w-hover,7px);background:var(--fm-sb-thumb-hover,'))
+
+  // 3. Pure thumb geometry & 18px edge hot-zone hit testing.
+  assert.equal(OVERLAY_SCROLL_IDLE_MS, 900)
+  assert.equal(OVERLAY_SCROLL_HOT_ZONE_PX, 18)
+  assert.deepEqual(computeOverlayThumb({ scrollPos: 0, scrollSize: 300, clientSize: 300, trackLength: 294 }), {
+    visible: false,
+    size: 0,
+    offset: 0,
+  })
+  const mid = computeOverlayThumb({ scrollPos: 500, scrollSize: 1500, clientSize: 500, trackLength: 300 })
+  assert.equal(mid.visible, true)
+  assert.equal(mid.size, 100)
+  assert.equal(mid.offset, 100)
+
+  const rect = { left: 100, top: 50, right: 500, bottom: 450 }
+  assert.deepEqual(isEdgeHotZoneHit({ clientX: 490, clientY: 200, rect, hasV: true, hasH: true }), {
+    v: true,
+    h: false,
+  })
+  assert.deepEqual(isEdgeHotZoneHit({ clientX: 250, clientY: 440, rect, hasV: true, hasH: true }), {
+    v: false,
+    h: true,
+  })
+  assert.deepEqual(isEdgeHotZoneHit({ clientX: 250, clientY: 200, rect, hasV: true, hasH: true }), {
+    v: false,
+    h: false,
+  })
+
+  // 4. Exclusion list preserves native <textarea>/<select>, AI custom scroll, and scrollbar-free strips.
+  const makeEl = (tag, classes = [], attrs = {}) => ({
+    nodeType: 1,
+    tagName: tag,
+    classList: { contains: (c) => classes.includes(c) },
+    getAttribute: (k) => (k in attrs ? attrs[k] : null),
+    closest: () => null,
+  })
+  assert.equal(isExcludedScrollbarElement(makeEl('TEXTAREA')), true)
+  assert.equal(isExcludedScrollbarElement(makeEl('SELECT')), true)
+  assert.equal(isExcludedScrollbarElement(makeEl('DIV', ['fm-ai-flow'])), true)
+  assert.equal(isExcludedScrollbarElement(makeEl('DIV', ['fm-tabs'])), true)
+  assert.equal(isExcludedScrollbarElement(makeEl('DIV', ['fm-menu-scroll'])), true)
+  assert.equal(isExcludedScrollbarElement(makeEl('DIV', ['fm-nc-scroll'])), true)
+  assert.equal(isExcludedScrollbarElement(makeEl('DIV', ['fm-win-body'])), false)
+  assert.equal(isExcludedScrollbarElement(makeEl('DIV', ['fm-sidebar'])), false)
+
+  // 5. Stacking z-index resolution: windows keep rank (1..N), popovers/modals lift +1.
+  const prevWin = globalThis.window
+  try {
+    const rootNode = { nodeType: 1, parentElement: null }
+    const winNode = { nodeType: 1, parentElement: rootNode, _cs: { position: 'absolute', zIndex: '3' } }
+    const bodyNode = { nodeType: 1, parentElement: winNode, _cs: { position: 'relative', zIndex: 'auto' } }
+    const dlgNode = { nodeType: 1, parentElement: rootNode, _cs: { position: 'fixed', zIndex: '9700' } }
+    const dlgScroll = { nodeType: 1, parentElement: dlgNode, _cs: { position: 'relative', zIndex: 'auto' } }
+    globalThis.window = { getComputedStyle: (n) => n._cs || { position: 'static', zIndex: 'auto' } }
+    assert.equal(resolveOverlayZIndex(bodyNode, rootNode), 3)
+    assert.equal(resolveOverlayZIndex(dlgScroll, rootNode), 9701)
+  } finally {
+    if (prevWin === undefined) delete globalThis.window
+    else globalThis.window = prevWin
+  }
+
+  // 6. Controller factory instantiates cleanly with zero module-level state.
+  const ctrl = createOverlayScrollbarController()
+  assert.equal(ctrl.activeCount(), 0)
+  ctrl.dispose()
 })
 
 console.log(`${passed} passed, 0 failed`)

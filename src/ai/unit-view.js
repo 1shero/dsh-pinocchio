@@ -9,6 +9,7 @@ import { approvalOutcome, legacyAnswerBatch, normalizeAnswers } from './interact
 import { createInteractiveCard, createNativePendingCard } from './interactive-card.js'
 import { infoCircleSvg } from '../ui/chrome-icons.js'
 import { usePresence } from '../ui/presence.js'
+import { OVERLAY_SCROLL_HOT_ZONE_PX, OVERLAY_SCROLL_IDLE_MS } from '../ui/overlay-scrollbar.js'
 import {
   BOOKMARK_DRAWER_DEFAULT_W,
   clampBookmarkDrawerWidth,
@@ -664,6 +665,12 @@ export function createAiUnitView(deps) {
             diagToastTimerRef.current = null
           }
           clearCompactDiagWatchdog()
+          clearVscrollIdle()
+          vscrollStateRef.current.visible = false
+          vscrollStateRef.current.hot = false
+          vscrollStateRef.current.thumbHover = false
+          vscrollStateRef.current.dragging = false
+          syncVscrollClasses()
           cancelSmoothGlide(false)
         }
       }, [sessionId])
@@ -836,6 +843,48 @@ export function createAiUnitView(deps) {
     const scrollbarWaitRef = React.useRef({ token: '', since: 0 })
     const userScrolledTokenRef = React.useRef('')
     const scrollbarSessionTokenRef = React.useRef('')
+    const vscrollElRef = React.useRef(null)
+    const vscrollStateRef = React.useRef({
+      visible: false,
+      hot: false,
+      thumbHover: false,
+      dragging: false,
+      idleTimer: 0,
+    })
+    const syncVscrollClasses = () => {
+      const el = vscrollElRef.current
+      if (!el || !el.classList) return
+      const st = vscrollStateRef.current
+      el.classList.toggle('is-visible', Boolean(st.visible))
+      el.classList.toggle('is-hot', Boolean(st.hot || st.thumbHover))
+      el.classList.toggle('is-dragging', Boolean(st.dragging))
+    }
+    const clearVscrollIdle = () => {
+      const st = vscrollStateRef.current
+      if (st.idleTimer) {
+        clearTimeout(st.idleTimer)
+        st.idleTimer = 0
+      }
+    }
+    const armVscrollIdle = () => {
+      const st = vscrollStateRef.current
+      clearVscrollIdle()
+      if (st.hot || st.thumbHover || st.dragging || !st.visible || typeof setTimeout !== 'function') return
+      st.idleTimer = setTimeout(() => {
+        st.idleTimer = 0
+        if (st.hot || st.thumbHover || st.dragging) return
+        st.visible = false
+        syncVscrollClasses()
+      }, OVERLAY_SCROLL_IDLE_MS)
+    }
+    const revealVscroll = (opts = null) => {
+      const st = vscrollStateRef.current
+      clearVscrollIdle()
+      st.visible = true
+      if (opts && typeof opts.hot === 'boolean') st.hot = opts.hot
+      syncVscrollClasses()
+      armVscrollIdle()
+    }
     const heightsRef = React.useRef({ sessionId: null, width: 0, map: new Map() })
     const processMountRef = React.useRef({
       sessionId: null,
@@ -1052,6 +1101,10 @@ export function createAiUnitView(deps) {
             old.__fmContentObserver.disconnect()
             old.__fmContentObserver = null
           }
+          if (old && typeof old.__fmVscrollCleanup === 'function') {
+            old.__fmVscrollCleanup()
+            old.__fmVscrollCleanup = null
+          }
           flowNodes.delete(win.id)
           return
         }
@@ -1175,11 +1228,13 @@ export function createAiUnitView(deps) {
             return nextInfo
           })
         }
-        const onScroll = () => {
+        const onScroll = (ev) => {
+          if (ev && ev.type === 'scroll') revealVscroll()
           if (frameRef.current) return
           frameRef.current = requestAnimationFrame(update)
         }
         const onUserScrollIntent = (event) => {
+          revealVscroll()
           if ((event && event.type === 'wheel' && event.deltaY < 0) || (event && event.type === 'touchmove')) {
             initialBottomRef.current.settled = true
             initialBottomRef.current.restoredSaved = true
@@ -1197,9 +1252,39 @@ export function createAiUnitView(deps) {
           userScrolledTokenRef.current = token
           setScrollbarReadyToken(token)
         }
+        const onFlowPointerMove = (ev) => {
+          if (!ev || typeof node.getBoundingClientRect !== 'function') return
+          const r = node.getBoundingClientRect()
+          const inHot =
+            ev.clientX >= r.left &&
+            ev.clientX <= r.right &&
+            ev.clientY >= r.top &&
+            ev.clientY <= r.bottom &&
+            r.right - ev.clientX <= OVERLAY_SCROLL_HOT_ZONE_PX
+          if (inHot) {
+            revealVscroll({ hot: true })
+          } else if (vscrollStateRef.current.hot) {
+            vscrollStateRef.current.hot = false
+            syncVscrollClasses()
+            armVscrollIdle()
+          }
+        }
+        const onFlowPointerLeave = () => {
+          if (vscrollStateRef.current.hot) {
+            vscrollStateRef.current.hot = false
+            syncVscrollClasses()
+            armVscrollIdle()
+          }
+        }
         node.addEventListener('scroll', onScroll, { passive: true })
         node.addEventListener('wheel', onUserScrollIntent, { passive: true })
         node.addEventListener('touchmove', onUserScrollIntent, { passive: true })
+        node.addEventListener('pointermove', onFlowPointerMove, { passive: true })
+        node.addEventListener('pointerleave', onFlowPointerLeave, { passive: true })
+        node.__fmVscrollCleanup = () => {
+          node.removeEventListener('pointermove', onFlowPointerMove)
+          node.removeEventListener('pointerleave', onFlowPointerLeave)
+        }
         if (typeof ResizeObserver !== 'undefined') {
           const observer = new ResizeObserver(update)
           observer.observe(node)
@@ -4218,6 +4303,10 @@ export function createAiUnitView(deps) {
       const startTop = node.scrollTop
       const travel = Math.max(1, trackHeight - thumb.height)
       const range = Math.max(1, node.scrollHeight - node.clientHeight)
+      clearVscrollIdle()
+      vscrollStateRef.current.dragging = true
+      vscrollStateRef.current.visible = true
+      syncVscrollClasses()
       const move = (moveEvent) => {
         const target = startTop + ((moveEvent.clientY - startY) / travel) * range
         if (setFlowPinned && target < range - 24) {
@@ -4229,9 +4318,16 @@ export function createAiUnitView(deps) {
       const up = () => {
         window.removeEventListener('pointermove', move)
         window.removeEventListener('pointerup', up)
+        window.removeEventListener('pointercancel', up)
+        window.removeEventListener('blur', up)
+        vscrollStateRef.current.dragging = false
+        syncVscrollClasses()
+        armVscrollIdle()
       }
       window.addEventListener('pointermove', move)
       window.addEventListener('pointerup', up)
+      window.addEventListener('pointercancel', up)
+      window.addEventListener('blur', up)
     }
     const hasVerticalOverflow =
       !ai.loading &&
@@ -5075,15 +5171,33 @@ export function createAiUnitView(deps) {
             'div',
             {
               className: 'fm-ai-flow',
+              'data-fm-custom-scroll': '1',
               ref: bindFlow,
             },
             showScrollbar
               ? h(
                   'div',
-                  { className: 'fm-ai-vscroll' },
+                  {
+                    className: 'fm-ai-vscroll',
+                    ref: (el) => {
+                      vscrollElRef.current = el
+                      if (el) syncVscrollClasses()
+                    },
+                  },
                   h('div', {
                     className: 'fm-ai-vthumb',
                     style: { height: thumb.height, transform: 'translateY(' + thumb.top + 'px)' },
+                    onPointerEnter: () => {
+                      clearVscrollIdle()
+                      vscrollStateRef.current.thumbHover = true
+                      vscrollStateRef.current.visible = true
+                      syncVscrollClasses()
+                    },
+                    onPointerLeave: () => {
+                      vscrollStateRef.current.thumbHover = false
+                      syncVscrollClasses()
+                      armVscrollIdle()
+                    },
                     onPointerDown: dragThumb,
                   }),
                 )

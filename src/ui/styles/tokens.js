@@ -21,8 +21,8 @@ const DARK_PH_PALETTE = [
   .join(';')
 
 export const TOKENS_CSS = [
-  `.fm-root{color-scheme:dark;--fm-accent:#0a84ff;--fm-accent-hover:#3898ff;--fm-green:#30d158;--fm-red:#ff453a;--fm-amber:#ff9f0a;--fm-focus-ring:rgba(10,132,255,.78);--fm-ink-1:#f5f5f7;--fm-ink-2:#aeaeb2;--fm-ink-3:#8e8e93;--fm-ease-spring:cubic-bezier(.22,1,.36,1);--fm-ease-macos:cubic-bezier(.32,.72,0,1);--fm-ease-pop:cubic-bezier(.2,.9,.3,1);${DARK_PH_PALETTE};--fm-ph-frame-specular:rgba(255,255,255,.11);--fm-ph-surface:rgba(255,255,255,.04);--fm-ph-hover:rgba(255,255,255,.09);--fm-ph-turn-bg:rgba(255,255,255,.04);--fm-ph-recap-bg:rgba(255,255,255,.042);--fm-ph-recap-hover:rgba(255,255,255,.088);--fm-ph-card-bd:rgba(255,255,255,.12);--fm-ph-hairline:rgba(255,255,255,.09);--fm-ph-ord-bg:rgba(255,255,255,.08);--fm-ph-ord-fg:rgba(235,235,245,.74);--fm-ph-card-shadow:0 8px 22px -10px rgba(0,0,0,.48);--fm-ph-seam-ink:rgba(255,255,255,.16)}`,
-  '.fm-root[data-fm-theme="glass"]{--fm-ph-frame-specular:rgba(255,255,255,.18);--fm-ph-surface:rgba(255,255,255,.052);--fm-ph-card-bd:rgba(255,255,255,.15)}',
+  `.fm-root{color-scheme:dark;--fm-accent:#0a84ff;--fm-accent-hover:#3898ff;--fm-green:#30d158;--fm-red:#ff453a;--fm-amber:#ff9f0a;--fm-focus-ring:rgba(10,132,255,.78);--fm-ink-1:#f5f5f7;--fm-ink-2:#aeaeb2;--fm-ink-3:#8e8e93;--fm-sb-w:5px;--fm-sb-w-hover:7px;--fm-sb-thumb:rgba(255,255,255,.24);--fm-sb-thumb-hover:rgba(255,255,255,.44);--fm-sb-ring:none;--dsh-scrollbar-width:var(--fm-sb-w);--dsh-scrollbar-thumb:var(--fm-sb-thumb);--dsh-scrollbar-thumb-hover:var(--fm-sb-thumb-hover);--fm-ease-spring:cubic-bezier(.22,1,.36,1);--fm-ease-macos:cubic-bezier(.32,.72,0,1);--fm-ease-pop:cubic-bezier(.2,.9,.3,1);${DARK_PH_PALETTE};--fm-ph-frame-specular:rgba(255,255,255,.11);--fm-ph-surface:rgba(255,255,255,.04);--fm-ph-hover:rgba(255,255,255,.09);--fm-ph-turn-bg:rgba(255,255,255,.04);--fm-ph-recap-bg:rgba(255,255,255,.042);--fm-ph-recap-hover:rgba(255,255,255,.088);--fm-ph-card-bd:rgba(255,255,255,.12);--fm-ph-hairline:rgba(255,255,255,.09);--fm-ph-ord-bg:rgba(255,255,255,.08);--fm-ph-ord-fg:rgba(235,235,245,.74);--fm-ph-card-shadow:0 8px 22px -10px rgba(0,0,0,.48);--fm-ph-seam-ink:rgba(255,255,255,.16)}`,
+  '.fm-root[data-fm-theme="glass"]{--fm-sb-ring:0 0 0 0.5px rgba(0,0,0,.32);--fm-ph-frame-specular:rgba(255,255,255,.18);--fm-ph-surface:rgba(255,255,255,.052);--fm-ph-card-bd:rgba(255,255,255,.15)}',
   // Override DSH host global `corner-shape: squircle` so windows, glass ::before layers,
   // menus, dialogs, body-mounted drag ghosts and 999px pill controls all render with true circular arcs.
   '.fm-root,.fm-root *,.fm-root *::before,.fm-root *::after,.fm-tab-drag-ghost,.fm-tab-drag-ghost *,.fm-tab-ghost,.fm-tab-ghost *,.fm-drag-ghost,.fm-drag-ghost *{corner-shape:round !important}',
@@ -76,12 +76,29 @@ export const TOKENS_CSS = [
   ':where(.fm-root) input[type="color"]{appearance:none;-webkit-appearance:none;border-radius:6px;overflow:hidden;border:1px solid rgba(255,255,255,.22);background:transparent;padding:0;cursor:pointer}',
   ':where(.fm-root) input[type="color"]::-webkit-color-swatch-wrapper{padding:0}',
   ':where(.fm-root) input[type="color"]::-webkit-color-swatch{border:0;border-radius:5px}',
-  // Global 5px arrow-free macOS overlay scrollbars (low specificity so intentionally hidden scrollbars win cleanly).
+  // Global 5px arrow-free macOS scrollbars fallback (used by native <textarea>/<select> and before overlay mount).
   ':where(.fm-root) ::-webkit-scrollbar{width:5px;height:5px}',
   ':where(.fm-root) ::-webkit-scrollbar-track,:where(.fm-root) ::-webkit-scrollbar-corner{background:transparent}',
   ':where(.fm-root) ::-webkit-scrollbar-button{display:none}',
-  ':where(.fm-root) ::-webkit-scrollbar-thumb{background:rgba(255,255,255,.22);border-radius:999px}',
-  ':where(.fm-root) ::-webkit-scrollbar-thumb:hover{background:rgba(255,255,255,.38)}',
+  ':where(.fm-root) ::-webkit-scrollbar-thumb{background:var(--fm-sb-thumb,rgba(255,255,255,.24));border-radius:999px}',
+  ':where(.fm-root) ::-webkit-scrollbar-thumb:hover{background:var(--fm-sb-thumb-hover,rgba(255,255,255,.44))}',
+  // Zero-width macOS Overlay Scrollbar system: suppress native scrollbars on all non-native-input scroll containers
+  // once the overlay scrollbar controller mounts (`data-fm-overlay-scroll="1"`), keeping 0px layout gutter.
+  '.fm-root[data-fm-overlay-scroll="1"] :not(textarea):not(select){scrollbar-width:none}',
+  '.fm-root[data-fm-overlay-scroll="1"] :not(textarea):not(select)::-webkit-scrollbar{width:0;height:0}',
+  '.fm-osb-host{display:contents}',
+  '.fm-osb-slot{position:fixed;pointer-events:none;overflow:hidden;box-sizing:border-box}',
+  '.fm-osb-slot[data-gazette-paper="light"]{--fm-sb-thumb:rgba(44,36,24,.22);--fm-sb-thumb-hover:rgba(44,36,24,.40);--fm-sb-ring:none}',
+  '.fm-osb-slot[data-gazette-paper="dark"]{--fm-sb-thumb:rgba(255,255,255,.24);--fm-sb-thumb-hover:rgba(255,255,255,.44);--fm-sb-ring:none}',
+  '.fm-osb-thumb{position:absolute;box-sizing:border-box;display:flex;pointer-events:none;opacity:0;cursor:default;touch-action:none;user-select:none;-webkit-user-select:none;transition:opacity 240ms ease;will-change:transform,opacity}',
+  '.fm-osb-thumb.is-visible{opacity:1;pointer-events:auto;transition:opacity 130ms ease}',
+  '.fm-osb-thumb.is-v{top:0;right:0;width:13px;padding:0 2px 0 4px;justify-content:flex-end;align-items:stretch}',
+  '.fm-osb-thumb.is-h{left:0;bottom:0;height:13px;padding:4px 0 2px 0;align-items:flex-end;justify-content:stretch}',
+  '.fm-osb-pill{display:block;border-radius:999px;background:var(--fm-sb-thumb,rgba(255,255,255,.24));box-shadow:var(--fm-sb-ring,none);pointer-events:none;transition:width 140ms var(--fm-ease-spring,cubic-bezier(.22,1,.36,1)),height 140ms var(--fm-ease-spring,cubic-bezier(.22,1,.36,1)),background-color 140ms ease}',
+  '.fm-osb-thumb.is-v .fm-osb-pill{width:var(--fm-sb-w,5px);height:100%}',
+  '.fm-osb-thumb.is-h .fm-osb-pill{height:var(--fm-sb-w,5px);width:100%}',
+  '.fm-osb-thumb.is-v:hover .fm-osb-pill,.fm-osb-thumb.is-v.is-hot .fm-osb-pill,.fm-osb-thumb.is-v.is-dragging .fm-osb-pill{width:var(--fm-sb-w-hover,7px);background:var(--fm-sb-thumb-hover,rgba(255,255,255,.44))}',
+  '.fm-osb-thumb.is-h:hover .fm-osb-pill,.fm-osb-thumb.is-h.is-hot .fm-osb-pill,.fm-osb-thumb.is-h.is-dragging .fm-osb-pill{height:var(--fm-sb-w-hover,7px);background:var(--fm-sb-thumb-hover,rgba(255,255,255,.44))}',
   // Global macOS Apple Blue :focus-visible keyboard ring for discrete controls (excludes text inputs/textareas so seamless embedded fields like `.fm-cmd-input` never get an inner blue rectangle).
   ':where(.fm-root) :where(button,a,select,summary,[tabindex],input[type="checkbox"],input[type="radio"],input[type="range"],input[type="color"]):focus-visible{outline:2px solid var(--fm-focus-ring,rgba(10,132,255,.78));outline-offset:1px}',
 ].join('\n')
