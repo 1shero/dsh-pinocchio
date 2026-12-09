@@ -20,23 +20,50 @@ export const WALLPAPER_PRESETS = Object.freeze([
   Object.freeze({
     index: 0,
     id: 'preset-0',
-    name: '深海蓝',
+    name: '午夜星湾',
     cssClass: 'fm-wall-0',
-    background: 'radial-gradient(1200px 720px at 18% -10%,#2f558f 0%,#16233a 55%,#0b1220 100%)',
+    background:
+      'radial-gradient(1150px 760px at 16% 10%,rgba(56,118,214,.62) 0%,rgba(28,58,118,.34) 42%,transparent 72%),radial-gradient(920px 680px at 86% 24%,rgba(20,164,178,.42) 0%,rgba(16,74,104,.22) 48%,transparent 76%),radial-gradient(960px 620px at 56% 96%,rgba(109,62,186,.34) 0%,transparent 72%),linear-gradient(155deg,#0d172e 0%,#091122 52%,#060a14 100%)',
   }),
   Object.freeze({
     index: 1,
     id: 'preset-1',
-    name: '极夜青',
+    name: '极光松林',
     cssClass: 'fm-wall-1',
-    background: 'linear-gradient(140deg,#10233b 0%,#1f4062 45%,#0a1120 100%)',
+    background:
+      'radial-gradient(1100px 680px at 22% 16%,rgba(34,197,168,.44) 0%,rgba(15,118,110,.26) 44%,transparent 74%),radial-gradient(960px 640px at 80% 12%,rgba(59,130,246,.38) 0%,rgba(29,78,138,.18) 48%,transparent 76%),radial-gradient(1040px 620px at 52% 94%,rgba(16,88,96,.38) 0%,transparent 74%),linear-gradient(160deg,#0a1d24 0%,#08141c 50%,#050b10 100%)',
   }),
   Object.freeze({
     index: 2,
     id: 'preset-2',
-    name: '星云紫',
+    name: '落日暮霞',
     cssClass: 'fm-wall-2',
-    background: 'radial-gradient(900px 620px at 82% 6%,#57305f 0%,#251a34 58%,#110d1b 100%)',
+    background:
+      'radial-gradient(980px 640px at 78% 18%,rgba(236,72,153,.46) 0%,rgba(147,51,234,.28) 44%,transparent 74%),radial-gradient(920px 620px at 18% 76%,rgba(249,115,22,.34) 0%,rgba(190,24,93,.2) 45%,transparent 74%),radial-gradient(1060px 680px at 28% 8%,rgba(79,70,229,.42) 0%,transparent 72%),linear-gradient(150deg,#1a1030 0%,#130b24 54%,#0a0714 100%)',
+  }),
+  Object.freeze({
+    index: 3,
+    id: 'preset-3',
+    name: '清晨晴空',
+    cssClass: 'fm-wall-3',
+    background:
+      'radial-gradient(960px 620px at 14% 12%,rgba(255,255,255,.92) 0%,rgba(224,242,254,.68) 42%,transparent 74%),radial-gradient(880px 620px at 86% 18%,rgba(186,230,253,.86) 0%,rgba(147,197,253,.46) 46%,transparent 76%),radial-gradient(1100px 600px at 52% 96%,rgba(165,180,252,.7) 0%,rgba(196,181,253,.36) 52%,transparent 78%),linear-gradient(155deg,#e0f2fe 0%,#dbeafe 44%,#ede9fe 78%,#f5f3ff 100%)',
+  }),
+  Object.freeze({
+    index: 4,
+    id: 'preset-4',
+    name: '霞光云海',
+    cssClass: 'fm-wall-4',
+    background:
+      'radial-gradient(920px 580px at 18% 16%,rgba(255,237,213,.94) 0%,rgba(254,215,170,.58) 44%,transparent 74%),radial-gradient(860px 560px at 84% 22%,rgba(251,207,232,.78) 0%,rgba(244,114,182,.26) 48%,transparent 76%),radial-gradient(980px 620px at 56% 88%,rgba(147,197,253,.76) 0%,rgba(56,189,248,.38) 48%,transparent 78%),linear-gradient(145deg,#fff7ed 0%,#fce7f3 44%,#dbeafe 100%)',
+  }),
+  Object.freeze({
+    index: 5,
+    id: 'preset-5',
+    name: '冰川薄荷',
+    cssClass: 'fm-wall-5',
+    background:
+      'radial-gradient(920px 640px at 22% 14%,rgba(236,253,245,.95) 0%,rgba(167,243,208,.56) 45%,transparent 75%),radial-gradient(860px 600px at 82% 82%,rgba(186,230,253,.88) 0%,rgba(103,232,249,.42) 48%,transparent 76%),linear-gradient(160deg,#f0fdf4 0%,#e0f2fe 52%,#e0e7ff 100%)',
   }),
 ])
 

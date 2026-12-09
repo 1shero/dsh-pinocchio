@@ -10,6 +10,15 @@
  * Zero module-level mutable state.
  */
 import { baseName } from '../core/paths.js'
+import { usePresence } from '../ui/presence.js'
+import {
+  diagnosticsPulseSvg,
+  flagAuditSvg,
+  focusCardSvg,
+  graphBoardSvg,
+  historyClockSvg,
+  paperclipSvg,
+} from '../ui/chrome-icons.js'
 import { createUpstreamBoardCanvas } from './board-canvas.js'
 import { createUpstreamBoardFocus } from './board-focus.js'
 
@@ -77,11 +86,41 @@ export function createUpstreamBoardFloatLayer(deps = {}) {
     const [editingTitle, setEditingTitle] = React.useState(false)
     const [titleDraft, setTitleDraft] = React.useState(board.title || '')
     const [historyOpen, setHistoryOpen] = React.useState(false)
+    const historyPres = usePresence(React, historyOpen, 135)
     const [historyItems, setHistoryItems] = React.useState([])
     const [sourcesOpen, setSourcesOpen] = React.useState(false)
     const [dropActive, setDropActive] = React.useState(false)
     const floatRef = React.useRef(null)
     const dragCleanupRef = React.useRef(null)
+
+    React.useEffect(() => {
+      if (!historyOpen || typeof document === 'undefined' || typeof document.addEventListener !== 'function') {
+        return undefined
+      }
+      const onDown = (event) => {
+        const target = event && event.target
+        if (
+          target &&
+          typeof target.closest === 'function' &&
+          target.closest('[data-upstream-history-pop="1"], [data-upstream-history-btn="1"]')
+        ) {
+          return
+        }
+        setHistoryOpen(false)
+      }
+      const onKey = (event) => {
+        if (event && event.key === 'Escape') {
+          if (typeof event.stopPropagation === 'function') event.stopPropagation()
+          setHistoryOpen(false)
+        }
+      }
+      document.addEventListener('pointerdown', onDown, true)
+      document.addEventListener('keydown', onKey, true)
+      return () => {
+        document.removeEventListener('pointerdown', onDown, true)
+        document.removeEventListener('keydown', onKey, true)
+      }
+    }, [historyOpen])
 
     React.useEffect(() => {
       setTitleDraft(board.title || '')
@@ -211,7 +250,11 @@ export function createUpstreamBoardFloatLayer(deps = {}) {
       'section',
       {
         ref: floatRef,
-        className: 'fm-upstream-float' + (props.isGlass ? ' is-glass' : '') + (dropActive ? ' is-drop-active' : ''),
+        className:
+          'fm-upstream-float' +
+          (props.isGlass ? ' is-glass' : '') +
+          (props.isLight ? ' is-light' : '') +
+          (dropActive ? ' is-drop-active' : ''),
         role: 'dialog',
         'aria-label': `溯流证据墙：${board.title || ''}`,
         'data-upstream-float': boardId,
@@ -336,7 +379,8 @@ export function createUpstreamBoardFloatLayer(deps = {}) {
               className: 'fm-upstream-seg-btn' + (viewMode === 'board' ? ' active' : ''),
               onClick: () => client.updateBoard(boardId, { op: 'patch', viewMode: 'board' }),
             },
-            '🕸️ 证据墙',
+            graphBoardSvg(h, { size: 12 }),
+            '证据墙',
           ),
           h(
             'button',
@@ -347,7 +391,8 @@ export function createUpstreamBoardFloatLayer(deps = {}) {
               className: 'fm-upstream-seg-btn' + (viewMode === 'focus' ? ' active' : ''),
               onClick: () => client.updateBoard(boardId, { op: 'patch', viewMode: 'focus' }),
             },
-            '📄 单卡',
+            focusCardSvg(h, { size: 12 }),
+            '单卡',
           ),
         ),
         h('span', { className: 'fm-spacer' }),
@@ -362,7 +407,8 @@ export function createUpstreamBoardFloatLayer(deps = {}) {
               : '开启严谨审计（红线：检查隐含前提、概念漂移与逻辑跳步）',
             onClick: () => client.updateBoard(boardId, { op: 'patch', auditEnabled: !auditEnabled }),
           },
-          auditEnabled ? '🚩 红线开' : '🚩 红线',
+          flagAuditSvg(h, { size: 12 }),
+          auditEnabled ? '红线开' : '红线',
         ),
         auditEnabled
           ? h(
@@ -412,13 +458,15 @@ export function createUpstreamBoardFloatLayer(deps = {}) {
               setSourcesOpen((v) => !v)
             },
           },
-          `📎 线索源 (${extraFiles.length})`,
+          paperclipSvg(h, { size: 12 }),
+          `线索源 (${extraFiles.length})`,
         ),
         h(
           'button',
           {
             type: 'button',
             className: 'fm-upstream-pill-btn' + (historyOpen ? ' active' : ''),
+            'data-upstream-history-btn': '1',
             title: '溯流历史证据墙',
             onClick: () => {
               setSourcesOpen(false)
@@ -432,7 +480,8 @@ export function createUpstreamBoardFloatLayer(deps = {}) {
               }
             },
           },
-          '📚 历史',
+          historyClockSvg(h, { size: 12 }),
+          '历史',
         ),
         h(
           'button',
@@ -443,7 +492,8 @@ export function createUpstreamBoardFloatLayer(deps = {}) {
             title: '原型全量诊断台与一键清零',
             onClick: () => client.openDiagnostics({ boardId, cwd: board.workspaceRoot || '' }),
           },
-          '🩺 诊断',
+          diagnosticsPulseSvg(h, { size: 12 }),
+          '诊断',
         ),
       ),
 
@@ -452,7 +502,15 @@ export function createUpstreamBoardFloatLayer(deps = {}) {
         ? h(
             'div',
             { className: 'fm-upstream-subbar', 'data-upstream-sources-bar': '1' },
-            h('span', { className: 'fm-upstream-subbar-label' }, '📎 补充线索文件（从文件窗口拖入任意文件即可追加）：'),
+            h(
+              'span',
+              {
+                className: 'fm-upstream-subbar-label',
+                style: { display: 'inline-flex', alignItems: 'center', gap: '4px' },
+              },
+              paperclipSvg(h, { size: 12 }),
+              '补充线索文件（从文件窗口拖入任意文件即可追加）：',
+            ),
             extraFiles.length > 0
               ? extraFiles.map((fp) =>
                   h(
@@ -473,14 +531,22 @@ export function createUpstreamBoardFloatLayer(deps = {}) {
               : h('span', { className: 'fm-upstream-subbar-empty' }, '暂无补充线索'),
           )
         : null,
-      historyOpen
+      historyPres.mounted
         ? h(
             'div',
-            { className: 'fm-upstream-history-pop', 'data-upstream-history-pop': '1' },
+            {
+              className: 'fm-upstream-history-pop' + (historyPres.closing ? ' is-closing' : ''),
+              'data-upstream-history-pop': '1',
+            },
             h(
               'div',
               { className: 'fm-upstream-history-head' },
-              h('span', null, '📚 溯流历史证据墙（点击 0ms 只读重开）'),
+              h(
+                'span',
+                { style: { display: 'inline-flex', alignItems: 'center', gap: '5px' } },
+                historyClockSvg(h, { size: 12 }),
+                '溯流历史证据墙（点击 0ms 只读重开）',
+              ),
               h(
                 'button',
                 { type: 'button', className: 'fm-upstream-drawer-close', onClick: () => setHistoryOpen(false) },

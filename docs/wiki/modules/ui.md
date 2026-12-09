@@ -1,6 +1,6 @@
 # ui/
 
-> [src/ui/](../../../src/ui/)（共 **30** 个模块）属于 Layer 1：承载全应用唯一状态源、统一通知协调与浮窗栈、可组合动效原语、上下文菜单注册表、弹窗宿主、3 页签回收站以及核心与按需分层样式系统。
+> [src/ui/](../../../src/ui/)（共 **31** 个模块）属于 Layer 1：承载全应用唯一状态源、统一通知协调与浮窗栈、可组合动效原语、上下文菜单注册表、弹窗宿主、3 页签回收站以及核心与按需分层样式系统。
 
 ---
 
@@ -87,6 +87,7 @@
 | `ui/elastic-scroll.js` | `computeRubberBandOffset`, `attachElasticScroll`。使用双曲阻尼曲线实现 iOS 风格越界弹性回弹（滚轮停顿 90ms 后 340ms 弹簧回弹；结束立即清除 `transform`/`transition` 属性以避免产生意外的 Backdrop Root，并在减弱动效时自动跳过）。 |
 | `ui/column-resize.js` | `clampColumnWidth`, `beginColumnResize`。被 `files/list-view.js` 与 `supervisor/workspace-manager-view.js` 共用的纯单列边线拖拽手势（按 `startWidth + deltaX` 算绝对宽度而非累加位移）。 |
 | `ui/chrome-icons.js` & `ui/pin-icon.js` | `chrome-icons.js` 统一提供桌面、顶栏、盘符（本地/网络/移动磁盘）、红绿灯、系统线框文件分类图标及控制中心/总管图标 SVG；`pin-icon.js` 提供 `PIN_TOOLTIP`、`pinIconSvg` 与 `renderPinButton` 供会话/项目置顶。 |
+| `ui/error-boundary.js` | `createDiagnosticErrorBoundary({ React, h, onError, getDump, copyText })` → `{ DiagnosticErrorBoundary }`。分别包裹 `Desktop` 根壳与各 `AiUnitView`，拦截渲染/生命周期抛错防止整个槽位退化为纯黑屏，同步上报 `compactDiag` 并展示内联样式的诊断恢复卡片（支持一键复制完整 JSON 报告与尝试恢复；无 `React.Component` 的精简 Node 桩环境自动退化为透明直通组件）。 |
 
 ---
 

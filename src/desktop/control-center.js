@@ -76,11 +76,12 @@ export function createControlCenter(deps) {
     const appearanceHint =
       effectiveAppearance === 'light'
         ? appearance === 'system'
-          ? '跟随系统 · 浅色已挂载'
-          : '浅色分包已挂载'
+          ? '跟随系统 · 浅色'
+          : '浅色'
         : appearance === 'system'
           ? '跟随系统 · 深色'
           : '深色'
+    const solidMaterialLabel = effectiveAppearance === 'light' ? '纯色质感' : '实体石墨'
 
     const cacheSizeText = cacheStats ? formatCacheBytes(cacheStats.bytes) : '统计中…'
     const cacheHasData = Boolean(cacheStats && cacheStats.bytes > 0)
@@ -136,7 +137,7 @@ export function createControlCenter(deps) {
           { className: 'fm-cc-seg' },
           [
             { id: 'glass', label: '磨玻璃' },
-            { id: 'solid', label: '实体石墨' },
+            { id: 'solid', label: solidMaterialLabel },
           ].map((opt) =>
             h(
               'button',
@@ -213,10 +214,11 @@ export function createControlCenter(deps) {
             ),
             h('button', {
               type: 'button',
+              role: 'switch',
               className: 'fm-cc-sw' + (persistWindows ? ' on' : ''),
               'data-fm-cc-persist': '1',
               'aria-label': '记住上次窗口布局',
-              'aria-pressed': persistWindows ? 'true' : 'false',
+              'aria-checked': persistWindows ? 'true' : 'false',
               onClick: () => onTogglePersistWindows(),
             }),
           ),
@@ -248,10 +250,11 @@ export function createControlCenter(deps) {
           h('span', null, '减弱动态效果 ', h('span', { className: 'fm-cc-hint' }, '(低配优化)')),
           h('button', {
             type: 'button',
+            role: 'switch',
             className: 'fm-cc-sw' + (effectiveReducedMotion ? ' on' : ''),
             'data-fm-cc-motion': '1',
             'aria-label': '减弱动态效果',
-            'aria-pressed': effectiveReducedMotion ? 'true' : 'false',
+            'aria-checked': effectiveReducedMotion ? 'true' : 'false',
             onClick: () => onToggleReducedMotion(),
           }),
         ),
@@ -276,10 +279,11 @@ export function createControlCenter(deps) {
               : null,
             h('button', {
               type: 'button',
+              role: 'switch',
               className: 'fm-cc-sw' + (debug ? ' on' : ''),
               'data-fm-cc-debug': '1',
               'aria-label': '调试日志',
-              'aria-pressed': debug ? 'true' : 'false',
+              'aria-checked': debug ? 'true' : 'false',
               onClick: () => onToggleDebug(),
             }),
           ),

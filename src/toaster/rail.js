@@ -1811,6 +1811,7 @@ export function createToasterRail(deps) {
                               prismLenses: dockPrismLenses,
                               prismIconCache,
                               prismTheme: isGlass ? 'glass' : 'solid',
+                              prismAppearance: isLight ? 'light' : 'dark',
                               prismBadgeDock: true,
                               showPrismBadge: dockPrismLenses.length > 0,
                               onPrismClick: () =>

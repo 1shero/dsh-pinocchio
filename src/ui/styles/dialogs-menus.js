@@ -1,7 +1,7 @@
 // Context menus, modal dialogs, toast cards & drag-and-drop hints.
 export const MENUS_CSS = [
   // Context menus, dialogs & toasts aligned with Preset C rounded frosted menus.
-  '.fm-menu{position:fixed;z-index:9860;box-sizing:border-box;display:flex;flex-direction:column;min-width:184px;max-width:308px;padding:0;border-radius:12px;overflow:hidden;background:rgba(26,26,32,.92);backdrop-filter:blur(36px) saturate(185%);-webkit-backdrop-filter:blur(36px) saturate(185%);border:1px solid rgba(255,255,255,.22);box-shadow:0 16px 40px rgba(0,0,0,.58),inset 0 1px 0 rgba(255,255,255,.2);color:rgba(255,255,255,.94)}',
+  '.fm-menu{position:fixed;z-index:9860;box-sizing:border-box;display:flex;flex-direction:column;min-width:184px;max-width:308px;padding:0;border-radius:12px;overflow:hidden;background:rgba(26,26,32,.92);backdrop-filter:blur(36px) saturate(185%);-webkit-backdrop-filter:blur(36px) saturate(185%);border:1px solid rgba(255,255,255,.22);box-shadow:0 16px 40px rgba(0,0,0,.58),inset 0 1px 0 rgba(255,255,255,.2);color:rgba(255,255,255,.94);color-scheme:dark}',
   '.fm-menu-scroll{flex:1 1 auto;min-height:0;box-sizing:border-box;padding:5px;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;scrollbar-width:none;-ms-overflow-style:none}',
   '.fm-menu::-webkit-scrollbar{display:none}',
   '.fm-menu-scroll::-webkit-scrollbar{display:none}',
@@ -27,7 +27,7 @@ export const MENUS_CSS = [
 
 export const DIALOGS_CSS = [
   '.fm-dialog{position:absolute;inset:0;z-index:9700;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.45)}',
-  '.fm-dialog-card{width:360px;padding:18px;border-radius:16px;border:1px solid rgba(255,255,255,.22);background:rgba(28,28,34,.94);backdrop-filter:blur(28px) saturate(180%);-webkit-backdrop-filter:blur(28px) saturate(180%);color:#f2f2f7;box-shadow:0 24px 60px rgba(0,0,0,.55),inset 0 1px 0 rgba(255,255,255,.18)}',
+  '.fm-dialog-card{width:360px;padding:18px;border-radius:16px;border:1px solid rgba(255,255,255,.22);background:rgba(28,28,34,.94);backdrop-filter:blur(28px) saturate(180%);-webkit-backdrop-filter:blur(28px) saturate(180%);color:#f2f2f7;color-scheme:dark;box-shadow:0 24px 60px rgba(0,0,0,.55),inset 0 1px 0 rgba(255,255,255,.18)}',
   '.fm-root[data-fm-theme="glass"] .fm-dialog-card{background:linear-gradient(155deg,rgba(255,255,255,.09) 0%,rgba(255,255,255,.025) 100%),rgba(28,32,44,.84);backdrop-filter:blur(30px) saturate(195%) brightness(1.05);-webkit-backdrop-filter:blur(30px) saturate(195%) brightness(1.05);border-color:rgba(255,255,255,.26)}',
   '.fm-dialog-title{font-size:14px;font-weight:600;color:#ffffff;margin-bottom:8px}',
   '.fm-dialog-text{font-size:12px;line-height:1.6;color:#aeaeb2;margin-bottom:16px;white-space:pre-line}',

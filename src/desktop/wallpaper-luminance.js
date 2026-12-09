@@ -4,9 +4,12 @@
 import { isBrightRgb } from '../core/appearance-state.js'
 
 const PRESET_RGB = Object.freeze([
-  Object.freeze([28, 46, 78]), // preset 0: 深海蓝
-  Object.freeze([22, 50, 78]), // preset 1: 极夜青
-  Object.freeze([52, 34, 68]), // preset 2: 星云紫
+  Object.freeze([24, 46, 82]), // preset 0: 午夜星湾
+  Object.freeze([18, 52, 62]), // preset 1: 极光松林
+  Object.freeze([48, 30, 68]), // preset 2: 落日暮霞
+  Object.freeze([220, 232, 248]), // preset 3: 清晨晴空
+  Object.freeze([238, 224, 230]), // preset 4: 霞光云海
+  Object.freeze([224, 244, 242]), // preset 5: 冰川薄荷
 ])
 
 /** Check whether a built-in gradient wallpaper preset is visually bright. */

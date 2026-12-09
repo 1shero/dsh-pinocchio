@@ -174,6 +174,12 @@ const LEGACY = [
   'test/upstream-host-wiring.unit.mjs',
   'test/upstream-client-pure.unit.mjs',
   'test/upstream-ui.unit.mjs',
+  // Phase 1 macOS Light Mode appearance overhaul regression & contract checks.
+  'test/light-mode-phase1.unit.mjs',
+  // Phase 2 macOS Light Glass menus, 6 curated wallpapers, unified controls & HIG dialogs.
+  'test/macos-phase2-controls.unit.mjs',
+  // Phase 3 macOS motion choreography, reduced-motion fixes, SF SVG chrome icons & copy polish.
+  'test/macos-phase3-polish.unit.mjs',
 ]
 
 const AI = [
@@ -359,6 +365,9 @@ const FAST = [
   'test/upstream-host-wiring.unit.mjs',
   'test/upstream-client-pure.unit.mjs',
   'test/upstream-ui.unit.mjs',
+  'test/light-mode-phase1.unit.mjs',
+  'test/macos-phase2-controls.unit.mjs',
+  'test/macos-phase3-polish.unit.mjs',
 ]
 
 const GROUPS = {

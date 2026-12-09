@@ -30,7 +30,7 @@ import {
   resolveLocalPath,
   resolveMarkdownImageUrl,
 } from './render.js'
-import { normalizeLanguage } from './highlight.js'
+import { currentTheme, normalizeLanguage } from './highlight.js'
 import { extractDisplayMathBlock, renderMathNode, renderTextWithMath } from './math.js'
 import {
   CODE_CHAR_WIDTH,
@@ -1210,10 +1210,26 @@ export function createMarkdownView(deps) {
     )
   }
 
+  function isLightDomAppearance() {
+    try {
+      if (typeof document !== 'undefined' && typeof document.querySelector === 'function') {
+        const root = document.querySelector('.fm-root[data-fm-appearance]')
+        return Boolean(
+          root && typeof root.getAttribute === 'function' && root.getAttribute('data-fm-appearance') === 'light',
+        )
+      }
+    } catch {
+      /* ignore */
+    }
+    return false
+  }
+
   function CodeBlock(props) {
     const [copied, setCopied] = React.useState(false)
     const [localWrapped, setLocalWrapped] = React.useState(true)
     const [html, setHtml] = React.useState(null)
+    const [lightDom, setLightDom] = React.useState(() => isLightDomAppearance())
+    const [shikiTheme, setShikiTheme] = React.useState(() => currentTheme())
     // Large files are shown as plain text: a highlighted version would retain tens
     // of thousands of spans and make compositing/scrolling the window expensive.
     // Colouring a preview is a convenience; staying responsive is not optional.
@@ -1226,10 +1242,36 @@ export function createMarkdownView(deps) {
     // line arrives the body shows a placeholder instead of an empty card.
     const fence = props.openFence && typeof props.openFence === 'object' ? props.openFence : null
     const pendingCode = Boolean(fence && fence.hasBody !== true && !String(props.code || ''))
+    // Host `uiPrimitives.CodeBlock` follows DSH Host's own (typically dark) token palette,
+    // which yields unreadable pastel-on-light contrast when Pinocchio is in Light appearance.
+    // In explicit DOM Light mode, render through our Shiki `github-light` CodeBlock instead.
     const useNative = Boolean(
-      !enableLineAttr && uiPrimitives && typeof uiPrimitives.CodeBlock === 'function' && !heavy && !pendingCode,
+      !enableLineAttr &&
+      !lightDom &&
+      uiPrimitives &&
+      typeof uiPrimitives.CodeBlock === 'function' &&
+      !heavy &&
+      !pendingCode,
     )
     const wrapped = props.wrap !== undefined ? Boolean(props.wrap) : localWrapped
+    React.useEffect(() => {
+      if (heavy || typeof document === 'undefined' || typeof document.querySelector !== 'function') {
+        return undefined
+      }
+      const sync = () => {
+        const nextLight = isLightDomAppearance()
+        setLightDom((prev) => (prev === nextLight ? prev : nextLight))
+        const next = currentTheme()
+        setShikiTheme((prev) => (prev === next ? prev : next))
+      }
+      sync()
+      const root = document.querySelector('.fm-root[data-fm-appearance]')
+      if (!root || typeof MutationObserver !== 'function') return undefined
+      const observer = new MutationObserver(sync)
+      observer.observe(root, { attributes: true, attributeFilter: ['data-fm-appearance'] })
+      return () => observer.disconnect()
+    }, [heavy])
+
     React.useEffect(() => {
       let alive = true
       if (heavy || useNative) {
@@ -1240,7 +1282,7 @@ export function createMarkdownView(deps) {
       }
       setHtml(null)
       highlighter
-        .highlightCode(props.code, props.lang)
+        .highlightCode(props.code, props.lang, shikiTheme)
         .then((value) => {
           trace('highlight', {
             lang: props.lang || '',
@@ -1256,7 +1298,7 @@ export function createMarkdownView(deps) {
       return () => {
         alive = false
       }
-    }, [props.code, props.lang, heavy, useNative])
+    }, [props.code, props.lang, heavy, useNative, shikiTheme])
 
     if (useNative) {
       return h(uiPrimitives.CodeBlock, {

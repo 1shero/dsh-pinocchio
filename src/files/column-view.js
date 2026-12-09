@@ -252,6 +252,7 @@ export function createColumnView(deps) {
                             lenses: folderPrismLenses,
                             iconCache: prismIconCache,
                             theme: isGlass ? 'glass' : 'solid',
+                            appearance: state && state.effectiveAppearance === 'light' ? 'light' : 'dark',
                             list: true,
                             onClick: onFolderPrismBadgeClick
                               ? (event) => onFolderPrismBadgeClick(event, entry, props.surfaceId)

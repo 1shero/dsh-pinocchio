@@ -24,7 +24,28 @@ export function createBalanceModals(deps) {
   const React = deps.React
   const rpc = deps.rpc
 
+  function useModalEscape(onDismiss) {
+    const dismissRef = React && typeof React.useRef === 'function' ? React.useRef(onDismiss) : { current: onDismiss }
+    dismissRef.current = onDismiss
+    if (React && typeof React.useEffect === 'function') {
+      React.useEffect(() => {
+        if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return undefined
+        const onKeyDown = (event) => {
+          if (!event || event.key !== 'Escape') return
+          if (typeof event.preventDefault === 'function') event.preventDefault()
+          if (typeof event.stopPropagation === 'function') event.stopPropagation()
+          if (typeof dismissRef.current === 'function') dismissRef.current()
+        }
+        window.addEventListener('keydown', onKeyDown, true)
+        return () => window.removeEventListener('keydown', onKeyDown, true)
+      }, [])
+    }
+  }
+
   function MoreRecordsModal(props) {
+    useModalEscape(() => {
+      if (props.onClose) props.onClose()
+    })
     const [records, setRecords] = React.useState(props.initialRecords || null)
     const [loading, setLoading] = React.useState(!props.initialRecords)
     const [error, setError] = React.useState('')
@@ -187,7 +208,7 @@ export function createBalanceModals(deps) {
             y1: padT + ih,
             x2: width - padR,
             y2: padT + ih,
-            stroke: 'rgba(255,255,255,0.14)',
+            className: 'fm-balance-chart-axis',
             strokeWidth: '1',
           }),
           chartDays.map((dayRow, idx) => {
@@ -197,7 +218,8 @@ export function createBalanceModals(deps) {
             const y = padT + ih - barH
             const isHovered = hoverBar && hoverBar.date === dayRow.date
             const isToday = dayRow.date === todayKey
-            const fill = isHovered ? '#ff6961' : val <= 0 ? 'rgba(255,255,255,0.16)' : isToday ? '#30d158' : '#58a6ff'
+            const isZero = !isHovered && val <= 0
+            const fill = isHovered ? '#ff6961' : isZero ? undefined : isToday ? '#30d158' : '#007aff'
             const showLabel = chartDays.length <= 15 || idx % Math.ceil(chartDays.length / 12) === 0
             return h(
               'g',
@@ -207,7 +229,15 @@ export function createBalanceModals(deps) {
                 onMouseEnter: () => setHoverBar(dayRow),
                 onClick: () => pickChartDay(dayRow.date),
               },
-              h('rect', { x, y, width: bw, height: barH, rx: 2, fill }),
+              h('rect', {
+                x,
+                y,
+                width: bw,
+                height: barH,
+                rx: 2,
+                className: isZero ? 'fm-balance-chart-bar-zero' : undefined,
+                fill,
+              }),
               showLabel
                 ? h(
                     'text',
@@ -229,7 +259,9 @@ export function createBalanceModals(deps) {
     return h(
       'div',
       {
-        className: 'fm-dialog fm-balance-modal-backdrop',
+        className: 'fm-dialog fm-balance-modal-backdrop' + (props.closing ? ' is-closing' : ''),
+        role: 'dialog',
+        'aria-modal': 'true',
         onClick: (event) => {
           event.stopPropagation()
           if (event.target === event.currentTarget) props.onClose()
@@ -422,6 +454,9 @@ export function createBalanceModals(deps) {
   function ReconcileModal(props) {
     const [loading, setLoading] = React.useState(true)
     const [busy, setBusy] = React.useState(false)
+    useModalEscape(() => {
+      if (!busy && props.onClose) props.onClose()
+    })
     const [days, setDays] = React.useState([])
     const [selectedDay, setSelectedDay] = React.useState('')
     const [credits, setCredits] = React.useState('')
@@ -510,7 +545,9 @@ export function createBalanceModals(deps) {
     return h(
       'div',
       {
-        className: 'fm-dialog fm-balance-modal-backdrop',
+        className: 'fm-dialog fm-balance-modal-backdrop' + (props.closing ? ' is-closing' : ''),
+        role: 'dialog',
+        'aria-modal': 'true',
         onClick: (event) => {
           event.stopPropagation()
           if (event.target === event.currentTarget && !busy) props.onClose()
@@ -660,6 +697,9 @@ export function createBalanceModals(deps) {
     const [ttlSec, setTtlSec] = React.useState(String(current.ttlSec ?? 8))
     const [busy, setBusy] = React.useState(false)
     const [error, setError] = React.useState('')
+    useModalEscape(() => {
+      if (!busy && props.onClose) props.onClose()
+    })
 
     const thresholdNum = Number(threshold)
     const previewText = renderReminderText(
@@ -737,7 +777,9 @@ export function createBalanceModals(deps) {
     return h(
       'div',
       {
-        className: 'fm-dialog fm-balance-modal-backdrop',
+        className: 'fm-dialog fm-balance-modal-backdrop' + (props.closing ? ' is-closing' : ''),
+        role: 'dialog',
+        'aria-modal': 'true',
         onClick: (event) => {
           event.stopPropagation()
           if (event.target === event.currentTarget && !busy) props.onClose()
@@ -870,6 +912,9 @@ export function createBalanceModals(deps) {
     const [keyValue, setKeyValue] = React.useState('')
     const [busy, setBusy] = React.useState(false)
     const [error, setError] = React.useState('')
+    useModalEscape(() => {
+      if (!busy && props.onClose) props.onClose()
+    })
 
     function submitSave() {
       if (busy) return
@@ -913,7 +958,9 @@ export function createBalanceModals(deps) {
     return h(
       'div',
       {
-        className: 'fm-dialog fm-balance-modal-backdrop',
+        className: 'fm-dialog fm-balance-modal-backdrop' + (props.closing ? ' is-closing' : ''),
+        role: 'dialog',
+        'aria-modal': 'true',
         onClick: (event) => {
           event.stopPropagation()
           if (event.target === event.currentTarget && !busy) props.onClose()
@@ -946,6 +993,9 @@ export function createBalanceModals(deps) {
             if (event.key === 'Enter') {
               event.preventDefault()
               submitSave()
+            } else if (event.key === 'Escape' && !busy) {
+              event.preventDefault()
+              if (props.onClose) props.onClose()
             }
           },
         }),

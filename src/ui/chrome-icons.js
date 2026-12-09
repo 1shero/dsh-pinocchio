@@ -399,3 +399,131 @@ export function infoCircleSvg(h, size = 12) {
     h('path', { d: 'M8 7.3v3.5M8 5.1h.01' }),
   )
 }
+
+/** Monochrome SF-style list view icon (replaces crude Unicode ☰). */
+export function listViewSvg(h, opts = {}) {
+  const size = (opts && opts.size) || 12
+  return h(
+    'svg',
+    svgBase(size, { className: 'fm-chrome-svg', strokeWidth: 1.9 }),
+    h('line', { x1: 8, y1: 6, x2: 20, y2: 6 }),
+    h('line', { x1: 8, y1: 12, x2: 20, y2: 12 }),
+    h('line', { x1: 8, y1: 18, x2: 20, y2: 18 }),
+    h('circle', { cx: 4, cy: 6, r: 1, fill: 'currentColor', stroke: 'none' }),
+    h('circle', { cx: 4, cy: 12, r: 1, fill: 'currentColor', stroke: 'none' }),
+    h('circle', { cx: 4, cy: 18, r: 1, fill: 'currentColor', stroke: 'none' }),
+  )
+}
+
+/** Monochrome SF-style 2x2 grid / layout arrange icon (replaces crude Unicode ⊞). */
+export function gridViewSvg(h, opts = {}) {
+  const size = (opts && opts.size) || 12
+  return h(
+    'svg',
+    svgBase(size, { className: 'fm-chrome-svg', strokeWidth: 1.85 }),
+    h('rect', { x: 3.5, y: 3.5, width: 6.5, height: 6.5, rx: 1.4 }),
+    h('rect', { x: 14, y: 3.5, width: 6.5, height: 6.5, rx: 1.4 }),
+    h('rect', { x: 3.5, y: 14, width: 6.5, height: 6.5, rx: 1.4 }),
+    h('rect', { x: 14, y: 14, width: 6.5, height: 6.5, rx: 1.4 }),
+  )
+}
+
+/** Monochrome SF-style settings gear icon (replaces color emoji ⚙️). */
+export function settingsGearSvg(h, opts = {}) {
+  const size = (opts && opts.size) || 14
+  return h(
+    'svg',
+    svgBase(size, { className: 'fm-chrome-svg', strokeWidth: 1.75 }),
+    h('circle', { cx: 12, cy: 12, r: 3.2 }),
+    h('path', {
+      d: 'M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z',
+    }),
+  )
+}
+
+/** Monochrome SF-style editorial newspaper icon (replaces color emoji 🗞️). */
+export function newspaperSvg(h, opts = {}) {
+  const size = (opts && opts.size) || 14
+  return h(
+    'svg',
+    svgBase(size, { className: 'fm-chrome-svg', strokeWidth: 1.75 }),
+    h('path', {
+      d: 'M4 5.5A1.5 1.5 0 0 1 5.5 4h11A1.5 1.5 0 0 1 18 5.5V19a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 4 19z',
+    }),
+    h('path', { d: 'M18 8h2a1 1 0 0 1 1 1v9.5a2 2 0 0 1-2 2h-2.5' }),
+    h('line', { x1: 7.5, y1: 8.5, x2: 14.5, y2: 8.5 }),
+    h('line', { x1: 7.5, y1: 12.5, x2: 14.5, y2: 12.5 }),
+    h('line', { x1: 7.5, y1: 16.5, x2: 12, y2: 16.5 }),
+  )
+}
+
+/** Monochrome SF-style evidence graph / DAG icon (replaces color emoji 🕸️). */
+export function graphBoardSvg(h, opts = {}) {
+  const size = (opts && opts.size) || 12
+  return h(
+    'svg',
+    svgBase(size, { className: 'fm-chrome-svg', strokeWidth: 1.85 }),
+    h('circle', { cx: 5.5, cy: 7, r: 2.3 }),
+    h('circle', { cx: 5.5, cy: 17, r: 2.3 }),
+    h('circle', { cx: 18.5, cy: 12, r: 2.5 }),
+    h('path', { d: 'M7.8 7.8L16 11.1M7.8 16.2L16 12.9' }),
+  )
+}
+
+/** Monochrome SF-style single focus card icon (replaces color emoji 📄). */
+export function focusCardSvg(h, opts = {}) {
+  const size = (opts && opts.size) || 12
+  return h(
+    'svg',
+    svgBase(size, { className: 'fm-chrome-svg', strokeWidth: 1.85 }),
+    h('rect', { x: 4, y: 3.5, width: 16, height: 17, rx: 2.2 }),
+    h('line', { x1: 8, y1: 8.5, x2: 16, y2: 8.5 }),
+    h('line', { x1: 8, y1: 12.5, x2: 16, y2: 12.5 }),
+    h('line', { x1: 8, y1: 16.5, x2: 13, y2: 16.5 }),
+  )
+}
+
+/** Monochrome SF-style audit flag icon (replaces color emoji 🚩). */
+export function flagAuditSvg(h, opts = {}) {
+  const size = (opts && opts.size) || 12
+  return h(
+    'svg',
+    svgBase(size, { className: 'fm-chrome-svg', strokeWidth: 1.85 }),
+    h('path', { d: 'M5 21V4' }),
+    h('path', { d: 'M5 5h11.5l-2.2 4 2.2 4H5' }),
+  )
+}
+
+/** Monochrome SF-style paperclip / source attachment icon (replaces color emoji 📎). */
+export function paperclipSvg(h, opts = {}) {
+  const size = (opts && opts.size) || 12
+  return h(
+    'svg',
+    svgBase(size, { className: 'fm-chrome-svg', strokeWidth: 1.85 }),
+    h('path', {
+      d: 'M21.44 11.05l-8.49 8.49a5.5 5.5 0 0 1-7.78-7.78l8.49-8.49a3.5 3.5 0 0 1 4.95 4.95l-8.49 8.49a1.5 1.5 0 0 1-2.12-2.12l7.78-7.78',
+    }),
+  )
+}
+
+/** Monochrome SF-style history clock icon (replaces color emoji 📚). */
+export function historyClockSvg(h, opts = {}) {
+  const size = (opts && opts.size) || 12
+  return h(
+    'svg',
+    svgBase(size, { className: 'fm-chrome-svg', strokeWidth: 1.85 }),
+    h('path', { d: 'M3 12a9 9 0 1 0 3-6.7L3 8' }),
+    h('polyline', { points: '3 3.5 3 8 7.5 8' }),
+    h('polyline', { points: '12 7.5 12 12 15 13.8' }),
+  )
+}
+
+/** Monochrome SF-style diagnostics pulse icon (replaces color emoji 🩺). */
+export function diagnosticsPulseSvg(h, opts = {}) {
+  const size = (opts && opts.size) || 12
+  return h(
+    'svg',
+    svgBase(size, { className: 'fm-chrome-svg', strokeWidth: 1.85 }),
+    h('polyline', { points: '2.5 12 6.5 12 9.5 5.5 14 18.5 17 12 21.5 12' }),
+  )
+}

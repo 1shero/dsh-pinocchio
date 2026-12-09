@@ -610,8 +610,8 @@ await run(
     assert.ok(toggleOnRule && toggleOnRule[0].includes('#30d158') && !toggleOnRule[0].includes('brand-primary'))
 
     // Light expand button and brand token explicitly defined in LIGHT_THEME_CSS.
-    assert.ok(LIGHT_THEME_CSS.includes('--dsw-alias-brand-primary:#2563eb'))
-    assert.ok(LIGHT_THEME_CSS.includes('.fm-ai-compact-action.is-compact-active{color:#2563eb}'))
+    assert.ok(LIGHT_THEME_CSS.includes('--dsw-alias-brand-primary:#007aff'))
+    assert.ok(LIGHT_THEME_CSS.includes('.fm-ai-compact-action.is-compact-active{color:#007aff}'))
 
     // Spinner, toast, and AI search bar defined in both dark & light CSS without per-bubble backdrop-filter.
     for (const sel of ['.fm-ai-compact-spinner', '.fm-ai-panel-toast', '.fm-ai-search-ai-bar']) {

@@ -41,6 +41,7 @@ export function createDesktop(deps) {
   const textCommands = deps.textCommands
   const menus = deps.menus
   const contextMenu = deps.contextMenu || null
+  const ErrorBoundary = typeof deps.ErrorBoundary === 'function' ? deps.ErrorBoundary : null
   const WALLPAPERS = deps.WALLPAPERS
   const SHARED_CSS = deps.SHARED_CSS
   const DESKTOP_CSS = deps.DESKTOP_CSS
@@ -198,7 +199,7 @@ export function createDesktop(deps) {
         if (saved.left > 0 && Math.abs(node.scrollLeft - saved.left) > 1) node.scrollLeft = saved.left
       }, [showDesktopCanvas])
     }
-    const menuPres = usePresence(React, Boolean(snapshot.menu), 125, snapshot.menu)
+    const menuPres = usePresence(React, Boolean(snapshot.menu), 135, snapshot.menu)
     const minimizedWinsTop = (Array.isArray(snapshot.windows) ? snapshot.windows : []).filter(
       (win) => win && win.minimized === true,
     )
@@ -206,7 +207,7 @@ export function createDesktop(deps) {
     const minPopPres = usePresence(
       React,
       Boolean(minPopOpen && overflowMinimizedTop.length > 0),
-      130,
+      135,
       overflowMinimizedTop,
     )
     const resolvedToasterPop = (() => {
@@ -267,6 +268,18 @@ export function createDesktop(deps) {
       useEffectSafe(() => {
         if (!snapshot.info && !snapshot.loading && !snapshot.error) boot()
       }, [snapshot.info, snapshot.loading, snapshot.error])
+
+      useEffectSafe(() => {
+        if (typeof document === 'undefined' || !document.body) return undefined
+        const body = document.body
+        const appMode = snapshot.effectiveAppearance === 'light' ? 'light' : 'dark'
+        const prev = body.getAttribute('data-fm-appearance')
+        body.setAttribute('data-fm-appearance', appMode)
+        return () => {
+          if (prev === null) body.removeAttribute('data-fm-appearance')
+          else body.setAttribute('data-fm-appearance', prev)
+        }
+      }, [snapshot.effectiveAppearance])
 
       useEffectSafe(() => {
         const node = desktopGridRef.current
@@ -1021,7 +1034,7 @@ export function createDesktop(deps) {
 
     const wallpaperConfig = snapshot.wallpaperConfig || {
       kind: 'preset',
-      preset: (Number(snapshot.wallpaper) || 0) % (WALLPAPERS || 3),
+      preset: (Number(snapshot.wallpaper) || 0) % (WALLPAPERS || 6),
       customId: '',
       dim: 0,
     }
@@ -1717,5 +1730,11 @@ export function createDesktop(deps) {
     )
   }
 
-  return { Desktop }
+  if (!ErrorBoundary) {
+    return { Desktop }
+  }
+  function GuardedDesktop(props) {
+    return h(ErrorBoundary, { scope: 'desktop-root' }, h(Desktop, props))
+  }
+  return { Desktop: GuardedDesktop }
 }

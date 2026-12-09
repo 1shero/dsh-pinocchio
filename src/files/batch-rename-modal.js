@@ -88,7 +88,7 @@ export function createBatchRenameDialog(deps) {
     return h(
       'div',
       {
-        className: 'fm-dialog',
+        className: 'fm-dialog' + (props.closing ? ' is-closing' : ''),
         role: 'dialog',
         'aria-modal': 'true',
         'data-fm-batch-rename': '1',

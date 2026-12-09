@@ -90,6 +90,7 @@ export function createEntryItem(deps) {
 
     function renderFolderBadges() {
       if (!entry || !entry.dir) return null
+      const prismAppearance = state && state.effectiveAppearance === 'light' ? 'light' : 'dark'
       const prismNode =
         folderPrismLenses.length > 0
           ? renderFolderPrismBadge({
@@ -97,6 +98,7 @@ export function createEntryItem(deps) {
               lenses: folderPrismLenses,
               iconCache: prismIconCache,
               theme: isGlass ? 'glass' : 'solid',
+              appearance: prismAppearance,
               list,
               onClick: onFolderPrismBadgeClick
                 ? (event) => onFolderPrismBadgeClick(event, entry, props.surfaceId)
@@ -141,6 +143,7 @@ export function createEntryItem(deps) {
           prismLenses: folderPrismLenses,
           prismIconCache,
           prismTheme: isGlass ? 'glass' : 'solid',
+          prismAppearance: state && state.effectiveAppearance === 'light' ? 'light' : 'dark',
           showPrismBadge: !list && folderPrismLenses.length > 0,
           onPrismClick: onFolderPrismBadgeClick
             ? (event) => onFolderPrismBadgeClick(event, entry, props.surfaceId)

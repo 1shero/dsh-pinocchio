@@ -2,7 +2,7 @@
 //
 // Components are built by a factory so they receive `h`, React and the services
 // they act on; no module-level state.
-import { usePresenceQueue } from './presence.js'
+import { usePresence, usePresenceQueue } from './presence.js'
 
 export function resolveMenuBounds(menuEl, rawY) {
   const vw = typeof window !== 'undefined' && window.innerWidth ? window.innerWidth : 1280
@@ -655,10 +655,18 @@ export function createDialogComponents(deps) {
     }
     return h(
       'div',
-      { className: 'fm-dialog', onClick: (event) => event.stopPropagation() },
+      {
+        className: 'fm-dialog' + (props.closing ? ' is-closing' : ''),
+        role: 'dialog',
+        'aria-modal': 'true',
+        onClick: (event) => {
+          event.stopPropagation()
+          if (event.target === event.currentTarget) patch({ dialog: null })
+        },
+      },
       h(
         'div',
-        { className: 'fm-dialog-card' },
+        { className: 'fm-dialog-card', onClick: (event) => event.stopPropagation() },
         h('div', { className: 'fm-dialog-title' }, props.title || '重命名'),
         h('input', {
           className: 'fm-dialog-input',
@@ -679,12 +687,12 @@ export function createDialogComponents(deps) {
         h(
           'div',
           { className: 'fm-dialog-actions' },
-          h('button', { type: 'button', className: 'fm-dialog-btn primary', onClick: commit }, t('ok')),
           h(
             'button',
             { type: 'button', className: 'fm-dialog-btn', onClick: () => patch({ dialog: null }) },
             t('cancel'),
           ),
+          h('button', { type: 'button', className: 'fm-dialog-btn primary', onClick: commit }, t('ok')),
         ),
       ),
     )
@@ -733,7 +741,7 @@ export function createDialogComponents(deps) {
     return h(
       'div',
       {
-        className: 'fm-dialog',
+        className: 'fm-dialog' + (props.closing ? ' is-closing' : ''),
         role: 'dialog',
         'aria-modal': 'true',
         onClick: (event) => {
@@ -901,13 +909,36 @@ export function createDialogComponents(deps) {
   }
 
   function DialogHost(props) {
-    const dialog = props.dialog
-    if (!dialog) return null
+    const rawDialog = props.dialog
+    const dialogPres = usePresence(React, Boolean(rawDialog), 140, rawDialog)
+    const dialog = dialogPres.value
+    const closing = dialogPres.closing
+    if (React && typeof React.useEffect === 'function') {
+      React.useEffect(() => {
+        if (!rawDialog || rawDialog.kind === 'toaster-watch-bind' || rawDialog.kind === 'batch-rename') return undefined
+        if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return undefined
+        const onKeyDown = (event) => {
+          if (!event || event.key !== 'Escape') return
+          if (typeof event.preventDefault === 'function') event.preventDefault()
+          if (typeof event.stopPropagation === 'function') event.stopPropagation()
+          if (rawDialog.kind === 'conflict') {
+            clipboard.resolveConflict('cancel')
+          } else {
+            patch({ dialog: null })
+            if (typeof rawDialog.onCancel === 'function') rawDialog.onCancel()
+          }
+        }
+        window.addEventListener('keydown', onKeyDown, true)
+        return () => window.removeEventListener('keydown', onKeyDown, true)
+      }, [rawDialog])
+    }
+    if (!dialogPres.mounted || !dialog) return null
+    const closingCls = closing ? ' is-closing' : ''
     if (dialog.kind === 'toaster-watch-bind') {
-      return h(ToasterWatchBindDialog, { dialog })
+      return h(ToasterWatchBindDialog, { dialog, closing })
     }
     if (dialog.kind === 'input') {
-      return h(PromptDialog, { title: dialog.title, initial: dialog.value, onConfirm: dialog.onConfirm })
+      return h(PromptDialog, { title: dialog.title, initial: dialog.value, onConfirm: dialog.onConfirm, closing })
     }
     if (dialog.kind === 'image') {
       const stop = (event) => {
@@ -916,7 +947,7 @@ export function createDialogComponents(deps) {
       return h(
         'div',
         {
-          className: 'fm-ai-lightbox-backdrop',
+          className: 'fm-ai-lightbox-backdrop' + closingCls,
           role: 'dialog',
           'aria-modal': 'true',
           'aria-label': dialog.title || '查看原图',
@@ -961,7 +992,7 @@ export function createDialogComponents(deps) {
       return h(
         'div',
         {
-          className: 'fm-dialog',
+          className: 'fm-dialog' + closingCls,
           role: 'dialog',
           'aria-modal': 'true',
           onClick: (event) => {
@@ -1052,18 +1083,26 @@ export function createDialogComponents(deps) {
       )
     }
     if (dialog.kind === 'batch-rename' && BatchRenameDialog) {
-      return h(BatchRenameDialog, { dialog })
+      return h(BatchRenameDialog, { dialog, closing })
     }
     if (dialog.kind === 'properties') {
       if (PropertiesProDialog) {
-        return h(PropertiesProDialog, { dialog })
+        return h(PropertiesProDialog, { dialog, closing })
       }
       return h(
         'div',
-        { className: 'fm-dialog', onClick: (event) => event.stopPropagation() },
+        {
+          className: 'fm-dialog' + closingCls,
+          role: 'dialog',
+          'aria-modal': 'true',
+          onClick: (event) => {
+            event.stopPropagation()
+            if (event.target === event.currentTarget) patch({ dialog: null })
+          },
+        },
         h(
           'div',
-          { className: 'fm-dialog-card fm-props-card' },
+          { className: 'fm-dialog-card fm-props-card', onClick: (event) => event.stopPropagation() },
           h('div', { className: 'fm-dialog-title' }, dialog.title),
           h(
             'div',
@@ -1093,15 +1132,31 @@ export function createDialogComponents(deps) {
       )
     }
 
+    const dismissDialog = () => {
+      if (dialog.kind === 'conflict') {
+        clipboard.resolveConflict('cancel')
+      } else {
+        patch({ dialog: null })
+        if (typeof dialog.onCancel === 'function') dialog.onCancel()
+      }
+    }
+
     const actions =
       dialog.kind === 'conflict'
         ? [
-            { label: t('keepBoth'), primary: true, onClick: () => clipboard.resolveConflict('rename') },
-            { label: t('overwrite'), onClick: () => clipboard.resolveConflict('overwrite') },
-            { label: t('skip'), onClick: () => clipboard.resolveConflict('skip') },
             { label: t('cancel'), onClick: () => clipboard.resolveConflict('cancel') },
+            { label: t('skip'), onClick: () => clipboard.resolveConflict('skip') },
+            { label: t('overwrite'), onClick: () => clipboard.resolveConflict('overwrite') },
+            { label: t('keepBoth'), primary: true, onClick: () => clipboard.resolveConflict('rename') },
           ]
         : [
+            {
+              label: dialog.cancelLabel || t('cancel'),
+              onClick: () => {
+                patch({ dialog: null })
+                if (typeof dialog.onCancel === 'function') dialog.onCancel()
+              },
+            },
             {
               label: dialog.confirmLabel || t('ok'),
               primary: true,
@@ -1110,21 +1165,22 @@ export function createDialogComponents(deps) {
                 if (dialog.onConfirm) dialog.onConfirm()
               },
             },
-            {
-              label: dialog.cancelLabel || t('cancel'),
-              onClick: () => {
-                patch({ dialog: null })
-                if (typeof dialog.onCancel === 'function') dialog.onCancel()
-              },
-            },
           ]
 
     return h(
       'div',
-      { className: 'fm-dialog', onClick: (event) => event.stopPropagation() },
+      {
+        className: 'fm-dialog' + closingCls,
+        role: 'dialog',
+        'aria-modal': 'true',
+        onClick: (event) => {
+          event.stopPropagation()
+          if (event.target === event.currentTarget) dismissDialog()
+        },
+      },
       h(
         'div',
-        { className: 'fm-dialog-card' },
+        { className: 'fm-dialog-card', onClick: (event) => event.stopPropagation() },
         h('div', { className: 'fm-dialog-title' }, dialog.kind === 'conflict' ? t('conflictTitle') : dialog.title),
         h(
           'div',

@@ -890,6 +890,7 @@ export function createRowsView(deps) {
   const renderMarkdown = markdownProvider.renderMarkdown
   const copyText = deps.copyText
   const contextMenu = deps.contextMenu || null
+  const compactDiag = deps.compactDiag || null
   const primitives = deps.primitives || createDshPrimitives({ h, React, uiPrimitives: deps.uiPrimitives })
   const Disclosure = createDisclosure({ h, React, primitives, uiPrimitives: deps.uiPrimitives })
 
@@ -916,13 +917,21 @@ export function createRowsView(deps) {
   function handleExpandBubbleDoubleClick(event, expandFn, enabled) {
     if (enabled === false || typeof expandFn !== 'function') return
     const target = event && event.target
+    const targetDesc = target ? `${target.tagName || ''}.${String(target.className || '').slice(0, 60)}` : ''
+    if (compactDiag) {
+      compactDiag.mark('dblclick-expand-enter', { target: targetDesc, enabled })
+    }
     if (target && typeof target.closest === 'function') {
       try {
-        if (target.closest('button, a, img, input, textarea, [data-no-dblclick-expand]')) return
+        if (target.closest('button, a, img, input, textarea, [data-no-dblclick-expand]')) {
+          if (compactDiag) compactDiag.mark('dblclick-expand-blocked', { target: targetDesc })
+          return
+        }
       } catch {
         /* ignore selector error */
       }
     }
+    if (compactDiag) compactDiag.mark('dblclick-expand-fire', { target: targetDesc })
     expandFn()
     clearWindowSelection()
   }
@@ -930,6 +939,11 @@ export function createRowsView(deps) {
   function handleCollapseDoubleClick(event, collapseFn, enabled) {
     if (enabled === false || typeof collapseFn !== 'function') return
     const target = event && event.target
+    const targetDesc = target ? `${target.tagName || ''}.${String(target.className || '').slice(0, 60)}` : ''
+    const clientY = event && typeof event.clientY === 'number' ? Math.round(event.clientY) : null
+    if (compactDiag) {
+      compactDiag.mark('dblclick-collapse-enter', { target: targetDesc, clientY, enabled })
+    }
     if (target && typeof target.closest === 'function') {
       try {
         if (
@@ -937,12 +951,14 @@ export function createRowsView(deps) {
             'button, a, img, input, textarea, pre, code, table, .fm-ai-reasoning, .fm-ai-meta, .fm-ai-img-wrap, .fm-ai-file, [data-no-dblclick-collapse], [data-no-dblclick-expand]',
           )
         ) {
+          if (compactDiag) compactDiag.mark('dblclick-collapse-blocked', { target: targetDesc })
           return
         }
       } catch {
         /* ignore selector error */
       }
     }
+    if (compactDiag) compactDiag.mark('dblclick-collapse-fire', { target: targetDesc, clientY })
     collapseFn(event && typeof event.clientY === 'number' ? event.clientY : null)
     clearWindowSelection()
   }

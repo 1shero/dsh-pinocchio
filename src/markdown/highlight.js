@@ -11,9 +11,19 @@ const LIGHT_THEME = 'github-light'
 const DARK_THEME = 'github-dark'
 
 /** Follow the app's colour scheme so token colours stay readable. */
-function currentTheme() {
+export function currentTheme() {
   try {
-    return window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? DARK_THEME : LIGHT_THEME
+    if (typeof document !== 'undefined' && typeof document.querySelector === 'function') {
+      const root = document.querySelector('.fm-root[data-fm-appearance]')
+      const appearance = root && typeof root.getAttribute === 'function' ? root.getAttribute('data-fm-appearance') : ''
+      if (appearance === 'light') return LIGHT_THEME
+      if (appearance === 'dark') return DARK_THEME
+    }
+    return typeof window !== 'undefined' &&
+      window.matchMedia &&
+      window.matchMedia('(prefers-color-scheme: dark)').matches
+      ? DARK_THEME
+      : LIGHT_THEME
   } catch (error) {
     return LIGHT_THEME
   }

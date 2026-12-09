@@ -698,7 +698,9 @@ export function createWorkspaceSupervisorView(deps) {
         if (
           target &&
           typeof target.closest === 'function' &&
-          (target.closest('[data-fm-wm-summary-model-wrap]') || target.closest('[data-fm-wm-summary-effort-wrap]'))
+          (target.closest('[data-fm-wm-summary-model-wrap]') ||
+            target.closest('[data-fm-wm-summary-effort-wrap]') ||
+            target.closest('[data-fm-wm-summary-phase-model-wrap]'))
         ) {
           return
         }

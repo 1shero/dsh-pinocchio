@@ -128,6 +128,8 @@ export function createAiUnitView(deps) {
   const getSettings = typeof deps.getSettings === 'function' ? deps.getSettings : null
   const saveAiSettings = typeof deps.saveAiSettings === 'function' ? deps.saveAiSettings : null
   const onOpenUsageLedger = typeof deps.onOpenUsageLedger === 'function' ? deps.onOpenUsageLedger : null
+  const compactDiag = deps.compactDiag || null
+  const ErrorBoundary = typeof deps.ErrorBoundary === 'function' ? deps.ErrorBoundary : null
   const defaultOnSidechat = typeof deps.onSidechat === 'function' ? deps.onSidechat : null
   const onNativePendingAnswered =
     typeof deps.onNativePendingAnswered === 'function' ? deps.onNativePendingAnswered : null
@@ -513,6 +515,49 @@ export function createAiUnitView(deps) {
       setTailCushionPxState((prev) => (prev === next ? prev : next))
     }
     const waterfallFlipRef = React.useRef(null)
+    const compactDiagMetaRef = React.useRef(null)
+    const compactDiagWatchdogRef = React.useRef([])
+    const clearCompactDiagWatchdog = () => {
+      const handles = compactDiagWatchdogRef.current
+      if (!Array.isArray(handles) || handles.length === 0) return
+      compactDiagWatchdogRef.current = []
+      for (const item of handles) {
+        if (!item) continue
+        try {
+          if (item.kind === 'raf' && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(item.id)
+          else if (item.kind === 'timer' && typeof clearTimeout === 'function') clearTimeout(item.id)
+        } catch {
+          /* ignore */
+        }
+      }
+    }
+    const scheduleCompactDiagWatchdog = (tag, targetRowKey) => {
+      if (!compactDiag) return
+      clearCompactDiagWatchdog()
+      const snap = (phase) => {
+        const meta = Object.assign(
+          { phase: `${tag}:${phase}`, targetRowKey: targetRowKey || '' },
+          compactDiagMetaRef.current || {},
+        )
+        compactDiag.captureFlowSnapshot(flowNodes.get(win.id), meta)
+      }
+      snap('pre-commit')
+      if (typeof requestAnimationFrame === 'function') {
+        const raf1 = requestAnimationFrame(() => {
+          snap('raf-1')
+          const raf2 = requestAnimationFrame(() => {
+            snap('raf-2')
+          })
+          compactDiagWatchdogRef.current.push({ kind: 'raf', id: raf2 })
+        })
+        compactDiagWatchdogRef.current.push({ kind: 'raf', id: raf1 })
+      }
+      if (typeof setTimeout === 'function') {
+        const t1 = setTimeout(() => snap('post-160ms'), 160)
+        const t2 = setTimeout(() => snap('post-420ms'), 420)
+        compactDiagWatchdogRef.current.push({ kind: 'timer', id: t1 }, { kind: 'timer', id: t2 })
+      }
+    }
     const [compressToast, setCompressToast] = React.useState(null)
     const [diagToast, setDiagToast] = React.useState(null)
     const diagToastTimerRef = React.useRef(null)
@@ -618,6 +663,7 @@ export function createAiUnitView(deps) {
             clearTimeout(diagToastTimerRef.current)
             diagToastTimerRef.current = null
           }
+          clearCompactDiagWatchdog()
           cancelSmoothGlide(false)
         }
       }, [sessionId])
@@ -765,6 +811,21 @@ export function createAiUnitView(deps) {
         stickySafeTop,
         veilSlice,
         flowH: fr && fr.height ? fr.height : flow && flow.clientHeight ? flow.clientHeight : 600,
+      }
+      if (compactDiag) {
+        compactDiag.mark('prepare-collapse-anchor', {
+          targetRowKey,
+          anchorMode: collapseAnchorRef.current.anchorMode,
+          ownerPhaseId,
+          rowKeysCount: rowKeys.length,
+          clickRelY,
+          origTop,
+          origBottom,
+          stickySafeTop,
+          hasVeilSlice: Boolean(veilSlice),
+          veilParts: veilSlice && Array.isArray(veilSlice.parts) ? veilSlice.parts.length : 0,
+          flowH: collapseAnchorRef.current.flowH,
+        })
       }
       bumpCollapseAnchorTick((t) => t + 1)
     }
@@ -1999,6 +2060,19 @@ export function createAiUnitView(deps) {
         if (seq <= 0) return
         const wantFolded = payload.folded === true
         const targetRowKey = String(payload.rowKey || 'seq:' + seq)
+        if (compactDiag) {
+          compactDiag.startToggle({
+            kind: 'user-fold',
+            sessionId,
+            winId: win.id,
+            seq,
+            wantFolded,
+            targetRowKey,
+            trigger: payload.trigger || '',
+            clientY: payload.clientY,
+          })
+          scheduleCompactDiagWatchdog(wantFolded ? 'user-fold' : 'user-unfold', targetRowKey)
+        }
         heightsRef.current.map.delete(targetRowKey)
         if (wantFolded) {
           const hasClickY = typeof payload.clientY === 'number' && Number.isFinite(payload.clientY)
@@ -2047,12 +2121,38 @@ export function createAiUnitView(deps) {
         const hash = text ? turnAnswerHash(text) : ''
         const entry = hash && turnSummaryClient ? turnSummaryClient.getEntry(sessionId, seq, hash) : null
         const hasCache = Boolean(entry && entry.status === 'ready' && entry.summary200)
+        if (compactDiag) {
+          compactDiag.startToggle({
+            kind: 'compact',
+            sessionId,
+            winId: win.id,
+            seq,
+            role: payload.role || 'assistant',
+            expandOnly: Boolean(payload.expandOnly),
+            hasCache,
+            entryStatus: entry ? entry.status : 'none',
+            trigger: payload.trigger || '',
+            clientY: payload.clientY,
+            textLen: text.length,
+            anchorKey: payload.anchorKey || '',
+            rowKey: payload.rowKey || '',
+          })
+        }
 
         if (payload.role === 'user') {
           const targetRowKey = String(payload.rowKey || 'seq:' + seq)
           heightsRef.current.map.delete(targetRowKey)
           const currentlyCompact = Boolean(hasCache && effectiveUserForcedSeqs.has(seq))
           if (currentlyCompact || payload.expandOnly) {
+            if (compactDiag) {
+              compactDiag.mark('toggle-user-expand', {
+                seq,
+                targetRowKey,
+                currentlyCompact,
+                expandOnly: Boolean(payload.expandOnly),
+              })
+              scheduleCompactDiagWatchdog('user-expand', targetRowKey)
+            }
             applyTailCushionPx(0)
             if (turnSummaryClient && typeof turnSummaryClient.setUserMessageExpanded === 'function') {
               turnSummaryClient.setUserMessageExpanded(sessionId, seq)
@@ -2071,6 +2171,10 @@ export function createAiUnitView(deps) {
             return
           }
           const hasClickY = typeof payload.clientY === 'number' && Number.isFinite(payload.clientY)
+          if (compactDiag) {
+            compactDiag.mark('toggle-user-collapse', { seq, targetRowKey, hasCache, hasClickY })
+            scheduleCompactDiagWatchdog('user-collapse', targetRowKey)
+          }
           prepareCollapseAnchor({
             targetRowKey,
             anchorMode: hasClickY ? 'message-click' : 'safe-top',
@@ -2133,6 +2237,17 @@ export function createAiUnitView(deps) {
         }
 
         if (currentlyCompact || payload.expandOnly) {
+          if (compactDiag) {
+            compactDiag.mark('toggle-assistant-expand', {
+              seq,
+              compactAnchorKey,
+              expandStartKey,
+              currentlyCompact,
+              expandOnly: Boolean(payload.expandOnly),
+              memberCount: matchingTail && Array.isArray(matchingTail.memberKeys) ? matchingTail.memberKeys.length : 0,
+            })
+            scheduleCompactDiagWatchdog('assistant-expand', expandStartKey)
+          }
           applyTailCushionPx(0)
           if (turnSummaryClient && typeof turnSummaryClient.setTurnExpanded === 'function') {
             turnSummaryClient.setTurnExpanded(sessionId, seq)
@@ -2160,6 +2275,16 @@ export function createAiUnitView(deps) {
             ? matchingTail.memberKeys
             : [compactAnchorKey]
         const hasClickY = typeof payload.clientY === 'number' && Number.isFinite(payload.clientY)
+        if (compactDiag) {
+          compactDiag.mark('toggle-assistant-collapse', {
+            seq,
+            compactAnchorKey,
+            hasCache,
+            hasClickY,
+            rowKeysCount: collapseRowKeys.length,
+          })
+          scheduleCompactDiagWatchdog('assistant-collapse', compactAnchorKey)
+        }
         prepareCollapseAnchor({
           targetRowKey: compactAnchorKey,
           anchorMode: hasClickY ? 'message-click' : 'safe-top',
@@ -2820,6 +2945,7 @@ export function createAiUnitView(deps) {
             : 420
     const effectiveWorkspaceWidth = workspaceWidth > 0 ? workspaceWidth : fallbackWorkspaceWidth
     const drawerPresence = usePresence(React, bookmarkDrawerEnabled && timelineMode, 215)
+    const settingsPres = usePresence(React, settingsOpen, 135)
     if (bookmarkDrawerEnabled && timelineMode && sessionId) {
       drawerWarmSessionRef.current = sessionId
     }
@@ -3034,6 +3160,19 @@ export function createAiUnitView(deps) {
       forceFull: pagingFull,
     })
     const mountedRows = decoratedFlowRows.slice(rowWindow.mounted.start, rowWindow.mounted.end)
+    compactDiagMetaRef.current = {
+      sessionId,
+      rowCount: decoratedFlowRows.length,
+      mountedStart: rowWindow.mounted.start,
+      mountedEnd: rowWindow.mounted.end,
+      spacerTop: rowWindow.spacer.top,
+      spacerBottom: rowWindow.spacer.bottom,
+      tailCushionPx: tailCushionPxRef.current,
+      activePinRowKey,
+      smoothPinKey,
+      pendingJumpKey: pendingJumpRef.current ? pendingJumpRef.current.rowKey || '' : '',
+      pendingJumpStage: pendingJumpRef.current ? pendingJumpRef.current.stage || '' : '',
+    }
 
     // Hydrate cached SQLite summaries & phase chapters on demand for the current session.
     const allHydrateItems = timelineTurns
@@ -3684,6 +3823,21 @@ export function createAiUnitView(deps) {
         token: pendingJumpRef.current.token + 1,
         attempts: 0,
       })
+      if (compactDiag && compactDiag.isRecentToggle()) {
+        compactDiag.mark('scroll-to-row-key', {
+          targetKey,
+          align,
+          smooth,
+          effectiveSmooth,
+          planMode: plan.mode,
+          currentTop,
+          targetTop,
+          prejumpTop: plan.prejumpTop,
+          destTop: plan.destTop,
+          maxScrollEst,
+          hasOffset: Boolean(offset),
+        })
+      }
       if (effectiveSmooth) {
         setSmoothPinKey(targetKey)
       } else {
@@ -3710,23 +3864,37 @@ export function createAiUnitView(deps) {
           }, 320)
         }
         if (fullscreenTimeline) return
-        runCollapseAnchorLock(req, flowNodes.get(win.id), sessionId, {
-          tailCushionPxRef,
-          applyCushion: applyTailCushionPx,
-          lockAtRef: lastCollapseLockAtRef,
-          stickyStateRef,
-          stickyMountedRef,
-          stickySlotRef,
-          setStickyPhase,
-          syncStickyRef,
-          clearGuard: clearAnchorGuard,
-          armGuard: armAnchorGuard,
-          scrollMemory,
-          scrollKeyRef: flowScrollKeyRef,
-          setScrollInfo,
-          highlight: triggerJumpHighlight,
-          veilLayerRef,
-        })
+        if (compactDiag) {
+          compactDiag.mark('collapse-lock-start', {
+            pinnedKey,
+            anchorMode: req.anchorMode,
+            ownerPhaseId: req.ownerPhaseId || '',
+            hasVeilSlice: Boolean(req.veilSlice),
+          })
+        }
+        try {
+          const lockResult = runCollapseAnchorLock(req, flowNodes.get(win.id), sessionId, {
+            tailCushionPxRef,
+            applyCushion: applyTailCushionPx,
+            lockAtRef: lastCollapseLockAtRef,
+            stickyStateRef,
+            stickyMountedRef,
+            stickySlotRef,
+            setStickyPhase,
+            syncStickyRef,
+            clearGuard: clearAnchorGuard,
+            armGuard: armAnchorGuard,
+            scrollMemory,
+            scrollKeyRef: flowScrollKeyRef,
+            setScrollInfo,
+            highlight: triggerJumpHighlight,
+            veilLayerRef,
+          })
+          if (compactDiag) compactDiag.mark('collapse-lock-done', lockResult || { ok: false, reason: 'empty' })
+        } catch (lockErr) {
+          if (compactDiag) compactDiag.recordError('collapse-anchor-lock', lockErr, { pinnedKey })
+          throw lockErr
+        }
       }, [collapseAnchorTick])
 
       // Keep post-collapse anchor rock-steady when virtual window `mounted.start` or `spacer.top`
@@ -3786,6 +3954,17 @@ export function createAiUnitView(deps) {
         const targetEl = flow.querySelector(`.fm-ai-vitem[data-row-key="${escaped}"]`)
         const alignMode = pending.align === 'start' ? 'start' : 'center'
         const isSmooth = pending.smooth === true
+        if (compactDiag && compactDiag.isRecentToggle()) {
+          compactDiag.mark('pending-jump-effect', {
+            rowKey: pending.rowKey,
+            stage: pending.stage || '',
+            attempts: pending.attempts,
+            isSmooth,
+            targetFound: Boolean(targetEl && !targetEl.hidden),
+            scrollTop: Math.round(Number(flow.scrollTop) || 0),
+            scrollHeight: Math.round(Number(flow.scrollHeight) || 0),
+          })
+        }
         if (targetEl && !targetEl.hidden) {
           if (setFlowPinned) setFlowPinned(win.id, false)
           if (
@@ -4472,10 +4651,14 @@ export function createAiUnitView(deps) {
                     renderGearIcon(),
                     batchRunning ? h('span', { className: 'fm-ai-batch-dot', 'aria-hidden': 'true' }) : null,
                   ),
-                  settingsOpen
+                  settingsPres.mounted
                     ? h(
                         'div',
-                        { className: 'fm-ai-settings-menu', role: 'menu', 'aria-label': 'AI 会话设置' },
+                        {
+                          className: 'fm-ai-settings-menu' + (settingsPres.closing ? ' is-closing' : ''),
+                          role: 'menu',
+                          'aria-label': 'AI 会话设置',
+                        },
                         h(
                           'button',
                           {
@@ -5406,5 +5589,12 @@ export function createAiUnitView(deps) {
     )
   }
 
-  return { AiUnitView }
+  if (!ErrorBoundary) {
+    return { AiUnitView }
+  }
+  function GuardedAiUnitView(props) {
+    const scope = 'ai-panel:' + String((props && props.win && props.win.id) || 'main')
+    return h(ErrorBoundary, { scope }, h(AiUnitView, props))
+  }
+  return { AiUnitView: GuardedAiUnitView }
 }

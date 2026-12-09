@@ -43,6 +43,7 @@ const ROW_OF = Object.freeze(
 function normalizeSpec(options) {
   const opts = options && typeof options === 'object' ? options : {}
   const theme = opts.theme === 'solid' ? 'solid' : 'glass'
+  const appearance = opts.appearance === 'light' ? 'light' : 'dark'
   const width = Math.max(4, Math.round(Number(opts.width) || 7))
   const height = Math.max(8, Math.round(Number(opts.height) || 14))
   const rawDpr = Number(opts.dpr)
@@ -52,13 +53,13 @@ function normalizeSpec(options) {
   const rawAlpha = opts.glowAlpha === undefined ? LED_GLOW_DEFAULTS.alpha : Number(opts.glowAlpha)
   const glowAlpha =
     Number.isFinite(rawAlpha) && rawAlpha >= 0 ? Math.min(1, Math.round(rawAlpha * 100) / 100) : LED_GLOW_DEFAULTS.alpha
-  return { theme, width, height, dpr, glowBlur, glowAlpha }
+  return { theme, appearance, width, height, dpr, glowBlur, glowAlpha }
 }
 
 /** Deterministic cache key for a capsule LED sprite sheet. */
 export function ledSpriteCacheKey(options) {
   const spec = normalizeSpec(options)
-  return `${spec.theme}|${spec.width}x${spec.height}|${spec.dpr}|${spec.glowBlur}|${spec.glowAlpha}`
+  return `${spec.theme}|${spec.appearance}|${spec.width}x${spec.height}|${spec.dpr}|${spec.glowBlur}|${spec.glowAlpha}`
 }
 
 function capsulePath(ctx, x, y, w, h, r) {
@@ -89,13 +90,25 @@ function drawCapsuleFrame(ctx, cx, cy, spec, state, isOn) {
   const by = y + pad
   const radius = Math.max(w, h)
 
-  // Recessed socket base (no thick black border).
+  const isLight = spec.appearance === 'light'
+
+  // Recessed socket base (light anodized bezel in Light mode, dark recessed socket in Dark mode).
   ctx.save()
   capsulePath(ctx, x, y, w, h, radius)
-  ctx.fillStyle = spec.theme === 'glass' ? 'rgba(14,18,28,0.22)' : 'rgba(10,12,16,0.52)'
+  ctx.fillStyle = isLight
+    ? spec.theme === 'glass'
+      ? 'rgba(15,23,42,0.11)'
+      : 'rgba(15,23,42,0.14)'
+    : spec.theme === 'glass'
+      ? 'rgba(14,18,28,0.22)'
+      : 'rgba(10,12,16,0.52)'
   ctx.fill()
   ctx.lineWidth = Math.max(0.75, s)
-  ctx.strokeStyle = spec.theme === 'glass' ? 'rgba(255,255,255,0.12)' : 'rgba(255,255,255,0.06)'
+  ctx.strokeStyle = isLight
+    ? 'rgba(15,23,42,0.18)'
+    : spec.theme === 'glass'
+      ? 'rgba(255,255,255,0.12)'
+      : 'rgba(255,255,255,0.06)'
   ctx.stroke()
   ctx.restore()
 
@@ -104,9 +117,19 @@ function drawCapsuleFrame(ctx, cx, cy, spec, state, isOn) {
   if (!isOn) ctx.globalAlpha = 0.2
 
   if (state === 'idle') {
-    ctx.globalAlpha = (isOn ? 1 : 0.2) * (spec.theme === 'glass' ? 0.86 : 0.7)
+    ctx.globalAlpha = (isOn ? 1 : 0.2) * (isLight ? 0.85 : spec.theme === 'glass' ? 0.86 : 0.7)
     const g = ctx.createLinearGradient(0, by, 0, by + bh)
-    if (spec.theme === 'glass') {
+    if (isLight) {
+      if (spec.theme === 'glass') {
+        g.addColorStop(0, 'rgba(148,163,184,0.72)')
+        g.addColorStop(0.58, 'rgba(100,116,139,0.58)')
+        g.addColorStop(1, 'rgba(71,85,105,0.5)')
+      } else {
+        g.addColorStop(0, '#b4bcc8')
+        g.addColorStop(0.58, '#8d96a6')
+        g.addColorStop(1, '#707a8a')
+      }
+    } else if (spec.theme === 'glass') {
       g.addColorStop(0, 'rgba(218,224,236,0.34)')
       g.addColorStop(0.6, 'rgba(164,172,188,0.22)')
       g.addColorStop(1, 'rgba(120,128,144,0.18)')
@@ -124,8 +147,9 @@ function drawCapsuleFrame(ctx, cx, cy, spec, state, isOn) {
 
   const pal = LED_PALETTE[state] || LED_PALETTE.thinking
   if (isOn && spec.glowBlur > 0 && spec.glowAlpha > 0) {
+    const effectiveGlowAlpha = isLight ? Math.round(spec.glowAlpha * 72) / 100 : spec.glowAlpha
     ctx.shadowBlur = spec.glowBlur * s
-    ctx.shadowColor = `rgba(${pal.glow[0]},${pal.glow[1]},${pal.glow[2]},${spec.glowAlpha})`
+    ctx.shadowColor = `rgba(${pal.glow[0]},${pal.glow[1]},${pal.glow[2]},${effectiveGlowAlpha})`
     ctx.shadowOffsetX = 0
     ctx.shadowOffsetY = 0
   }
@@ -186,6 +210,7 @@ function renderSpriteSheet(doc, spec) {
   return {
     key: ledSpriteCacheKey(spec),
     theme: spec.theme,
+    appearance: spec.appearance,
     width: spec.width,
     height: spec.height,
     dpr: spec.dpr,

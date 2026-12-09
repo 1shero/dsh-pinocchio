@@ -104,7 +104,7 @@ AI 面板是**可选组件**：`pinocchio-ai`（包导出 `dsh-pinocchio/ai`，�
   - `ai/phase-client.js`：协调 `aiPhaseGet` / `OrganizeHistory`（`incremental` / `all` 最多 50 轮 / `recent` 默认 20 轮 / `range`）与 850ms 轮询（容错 5 次瞬态错误），同步推送任务卡至通知中心；
   - `ai/phase-editor.js` & `ai/timeline-drag.js`：纯剪辑式边界编辑状态机与 WAAPI FLIP 磁吸分隔条拖拽（成对调用 `dragShield`）；
   - `ai/timeline-view.js` & `ai/phase-organize-modal.js` & `ai/phase-overlay.js`：均懒加载于 `client-ui-overlays.js`；时间线后台自动翻页上限 `TIMELINE_AUTO_SYNC_MAX_PAGES = 20`（`phase-unit-controller.js`），支持浏览态/编辑态切换与顶层右键/分块依据浮窗；
-  - `ai/phase-sticky-collapse.js` & `ai/collapse-anchor.js`：Scheme B 绘制前同步锚点锁定（`sticky-top` / `header-exact` / `message-click` / `safe-top`）、动态尾部缓冲垫与方向性收起遮罩（`COLLAPSE_EASE = 'cubic-bezier(.32,.72,0,1)'`）。
+  - `ai/phase-sticky-collapse.js` & `ai/collapse-anchor.js`：Scheme B 绘制前同步锚点锁定（`sticky-top` / `header-exact` / `message-click` / `safe-top`）、动态尾部缓冲垫与方向性收起遮罩（`COLLAPSE_EASE = 'cubic-bezier(.32,.72,0,1)'`）；双击切换精简/原文全链路接入 [core/compact-diag.js](../../../src/core/compact-diag.js) 静默诊断探针与 [ui/error-boundary.js](../../../src/ui/error-boundary.js) 错误边界，异常时自动落盘 `localStorage['dsh-fm.compact-diag.v1']` 并可通过 `window.__FM_COMPACT_DIAG__.dump()` 导出。
 
 ### 4.3 Wave 2：Sidechat（顺便问一句）、回复通知、交互历史与孤儿巡查
 

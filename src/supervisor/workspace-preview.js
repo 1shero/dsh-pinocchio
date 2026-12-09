@@ -291,13 +291,25 @@ export function createWorkspacePreview(deps) {
     const previewAvailable = info.workspacePreview !== false && info.workspaceMetrics !== false
     const activeTheme =
       props && props.theme === 'solid' ? 'solid' : snapshot && snapshot.wmTheme === 'solid' ? 'solid' : 'glass'
+    const activeAppearance =
+      props && props.appearance === 'light'
+        ? 'light'
+        : snapshot && snapshot.effectiveAppearance === 'light'
+          ? 'light'
+          : 'dark'
     const activeDpr =
       Number(deps.dpr) > 0
         ? Number(deps.dpr)
         : typeof window !== 'undefined' && Number(window.devicePixelRatio) > 0
           ? window.devicePixelRatio
           : 1
-    const inlineSprite = ledSpriteCache.get({ theme: activeTheme, width: 7, height: 14, dpr: activeDpr })
+    const inlineSprite = ledSpriteCache.get({
+      theme: activeTheme,
+      appearance: activeAppearance,
+      width: 7,
+      height: 14,
+      dpr: activeDpr,
+    })
     const maxLiveStreams = clampPreviewMaxLiveStreams(
       typeof aiSettings.previewMaxLiveStreams === 'number'
         ? aiSettings.previewMaxLiveStreams
@@ -1992,6 +2004,7 @@ export function createWorkspacePreview(deps) {
       } else if (uiState.subagentView === 'dense') {
         const denseSprite = ledSpriteCache.get({
           theme: activeTheme,
+          appearance: activeAppearance,
           width: dims.width,
           height: dims.height,
           dpr: activeDpr,

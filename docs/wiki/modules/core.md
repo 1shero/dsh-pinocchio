@@ -1,6 +1,6 @@
 # core/ 与基础静态/诊断子域
 
-> 本页完整记录 [src/core/](../../../src/core/) 全部 **15** 个 Layer 0 基础模块，以及同样默认归为 Layer 0 的按需分块机制 [src/chunks/](../../../src/chunks/)、[src/plugin/diagnostics.js](../../../src/plugin/diagnostics.js)、[src/diagnostics/workspace-snapshot.js](../../../src/diagnostics/workspace-snapshot.js) 与 [src/selftest.js](../../../src/selftest.js)。
+> 本页完整记录 [src/core/](../../../src/core/) 全部 **16** 个 Layer 0 基础模块，以及同样默认归为 Layer 0 的按需分块机制 [src/chunks/](../../../src/chunks/)、[src/plugin/diagnostics.js](../../../src/plugin/diagnostics.js)、[src/diagnostics/workspace-snapshot.js](../../../src/diagnostics/workspace-snapshot.js) 与 [src/selftest.js](../../../src/selftest.js)。
 
 ---
 
@@ -11,7 +11,7 @@
 
 ---
 
-## 2. `src/core/` 15 个模块全索引
+## 2. `src/core/` 16 个模块全索引
 
 ### 2.1 错误守卫、国际化、路径与格式化
 
@@ -29,6 +29,7 @@
 | `core/bridge.js` | `createBridge({ endpoint })` → `{ rpc, rpcRaw, trace, attachDebug }` | 由 `src/app.js` 注入 `endpoint = '/api/pinocchio/rpc'`。`rpcRaw` 发同源 JSON `POST` 并严格检查 HTTP 状态与 `data.ok === true`，失败抛带 scope 的错误；`rpc` 附带 `rpc-call` / `rpc-ok` / `rpc-fail` 调试记录，并对缺少 scope 的异常补写 `bridge.rpc:<action>`；`trace(kind, extra)` 以即发即弃模式上报 `rpc('report', ...)`。 |
 | `core/debug.js` | `describeTarget`, `summarize`, `createDebugRecorder` | 启用调试开关后将交互事件缓存并每 **500ms** 批量推送至宿主；队列容量超 400 条自动截断保留最新 200 条。`summarize()` 对大型数据结构脱敏摘要（数组转为 `{ count }`、普通对象仅取前 8 个键名）。 |
 | `core/input-trace.js` | `createInputTrace({ rpc, onError })` → `{ bind, unbind, flush }` | 在 `document` 捕获阶段记录 `pointerdown/up`、关键修饰键/功能键 `keydown` 与 `.fm-dialog-btn` 点击（`Enter` 落在输入框时截取前 200 字符），经 400ms 或 200 条阈值由 `rpc('clientEvents')` 批量发送；卸载插件时必须调用 `unbind()`。 |
+| `core/compact-diag.js` | `createCompactDiagProbe({ rpc, build, copyText })` → `{ startToggle, mark, captureFlowSnapshot, recordError, attachWindowListeners, exposeGlobal, dump, copy, clear, readPersisted, dispose }` | 面向 AI 面板双击切换「精简 / 原文」黑屏排查的静默诊断探针（不受 `debug` 开关门控，零模块级可变状态）。在切换链路埋点并在 `pre-commit` / `rAF-1` / `rAF-2` / `160ms` / `420ms` 抓取 `.fm-root` / `.fm-ai-panel` / `.fm-ai-flow` 几何、`scrollTop`、`clipPath`、虚拟列表挂载与遮罩状态，自动检测画布/滚动异常并监听全局 `error` / `unhandledrejection`；同步持久化至 `localStorage['dsh-fm.compact-diag.v1']`，暴露 `window.__FM_COMPACT_DIAG__`（`.dump()` / `.copy()` / `.clear()` / `.readPersisted()`），异常或报错时通过 `rpc('report', { urgent: true })` 直写宿主 `log.jsonl`。 |
 
 ### 2.3 与 Host 共用的 Schema 与事件/Diff 算法（纯跨端共享）
 
@@ -69,3 +70,4 @@
 - **[src/diagnostics/workspace-snapshot.js](../../../src/diagnostics/workspace-snapshot.js)**：导出 `SNAPSHOT_SCHEMA = 'fm-workspace-snapshot'`、`SNAPSHOT_VERSION = 2` 与 `collectWorkspaceSnapshot(deps)`。基于 `state.panelState`、窗口几何和可选 DOM `getBoundingClientRect()` 测量，产出稳定版本的只读结构树，通过 `window.__FM_TEST__.workspaceSnapshot({ measure })` 供 Node 契约与 Playwright 布局断言消费。
 - **[src/plugin/diagnostics.js](../../../src/plugin/diagnostics.js)**：导出 `createDiagnostics(deps)` → `{ sessionApi, report, redactEvent, probeLegacy, probe }`。启动上报在显式开启调试标记时经 `rpc('report', { kind: 'boot', hasHostGlobal, hostCallable, hasRemote, reactVersion, ... })` 检查运行环境；会话探针默认关闭，仅当用户显式设置历史兼容调试探针开关（`localStorage` 沿用历史兼容键缀 `.probe = '1'`）时才会拉起只读抽样。
 - **[src/selftest.js](../../../src/selftest.js)**：导出 `selftestEnabled()` 与 `runSelfTest(api)`。正常启动保持零性能损耗的完全惰性态，仅在 `pinocchio-selftest` 组件启用且浏览器写入历史兼容自检标记（沿用原包前缀 + `.selftest = 'on'`）时激活，随后在临时测试目录验证开窗、框选、冒泡抑制、Tip 提示及 AI 引用 Chips 增删并自动复位标记清理痕迹。
+- **AI 精简切换静默哨兵（[src/core/compact-diag.js](../../../src/core/compact-diag.js) + [src/ui/error-boundary.js](../../../src/ui/error-boundary.js)）**：常驻无日志噪声监听；若发生 React 渲染崩溃由 `DiagnosticErrorBoundary` 拦截并展示可一键复制诊断报告的恢复卡片，若发生无报错黑屏/白屏可通过 DevTools 执行 `window.__FM_COMPACT_DIAG__.dump()` 或读取 `localStorage.getItem('dsh-fm.compact-diag.v1')` 获取最近切换轨迹与多帧 DOM 快照。

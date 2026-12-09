@@ -41,7 +41,23 @@ export function resolvePhaseCollapseAnchor(flow, phaseId, isStickyTarget) {
 
 /** Snapshot visible `.fm-ai-vitem[data-row-key]` top offsets before an expand or structural transition. */
 export function captureWaterfallFlipSnapshot(flow, mode, phaseId = '') {
-  if (isReducedMotionActive()) return null
+  if (isReducedMotionActive()) {
+    return {
+      ok: true,
+      reducedMotion: true,
+      pinnedKey,
+      desiredRelTop: layout.desiredRelTop,
+      neededDelta,
+      lockedScrollTop: cushionPlan.lockedScrollTop,
+      nextCushionPx: cushionPlan.nextCushionPx,
+      actualRelTop,
+      actualRelBot,
+      veilDirection: layout.veilDirection,
+      hasVeil: false,
+      flowClipPath: flow.style ? flow.style.clipPath || '' : '',
+    }
+  }
+  null
   if (!flow || typeof flow.querySelectorAll !== 'function' || typeof flow.getBoundingClientRect !== 'function') {
     return null
   }
@@ -80,12 +96,14 @@ export function runCollapseAnchorLock(req, flow, sessionId, ctx) {
     veilLayerRef,
   } = ctx
   if (!flow || typeof flow.querySelector !== 'function' || typeof flow.getBoundingClientRect !== 'function') {
-    return
+    return { ok: false, reason: 'no-flow' }
   }
   const pinnedKey = req.targetRowKey
   const escaped = pinnedKey.replace(/\\/g, '\\\\').replace(/"/g, '\\"')
   const targetEl = flow.querySelector(`.fm-ai-vitem[data-row-key="${escaped}"]`)
-  if (!targetEl || targetEl.hidden || typeof targetEl.getBoundingClientRect !== 'function') return
+  if (!targetEl || targetEl.hidden || typeof targetEl.getBoundingClientRect !== 'function') {
+    return { ok: false, reason: targetEl ? 'target-hidden' : 'target-not-found', pinnedKey }
+  }
 
   // Step 1: Pre-paint synchronous anchor-lock (0px flyby, runs even under reduced-motion!).
   const frAfter = flow.getBoundingClientRect()
@@ -150,7 +168,22 @@ export function runCollapseAnchorLock(req, flow, sessionId, ctx) {
 
   highlight(pinnedKey)
 
-  if (isReducedMotionActive()) return
+  if (isReducedMotionActive()) {
+    return {
+      ok: true,
+      reducedMotion: true,
+      pinnedKey,
+      desiredRelTop: layout.desiredRelTop,
+      neededDelta,
+      lockedScrollTop: cushionPlan.lockedScrollTop,
+      nextCushionPx: cushionPlan.nextCushionPx,
+      actualRelTop,
+      actualRelBot,
+      veilDirection: layout.veilDirection,
+      hasVeil: false,
+      flowClipPath: flow.style ? flow.style.clipPath || '' : '',
+    }
+  }
 
   // Step 3: Target card in-place morph (phase header stays rock-steady!).
   if (req.ownerPhaseId) {
@@ -239,7 +272,9 @@ export function runCollapseAnchorLock(req, flow, sessionId, ctx) {
   }
 
   // Step 5: Directional 240ms Retracting Content Veil (zero backdrop-filter).
+  let playedVeil = false
   if (req.veilSlice && veilLayerRef.current) {
+    playedVeil = true
     playRetractVeil(veilLayerRef.current, {
       slice: req.veilSlice,
       targetTop: actualRelTop,
@@ -248,6 +283,20 @@ export function runCollapseAnchorLock(req, flow, sessionId, ctx) {
       phaseType: req.phaseType,
       isAlt: req.isAlt,
     })
+  }
+  return {
+    ok: true,
+    reducedMotion: false,
+    pinnedKey,
+    desiredRelTop: layout.desiredRelTop,
+    neededDelta,
+    lockedScrollTop: cushionPlan.lockedScrollTop,
+    nextCushionPx: cushionPlan.nextCushionPx,
+    actualRelTop,
+    actualRelBot,
+    veilDirection: layout.veilDirection,
+    hasVeil: playedVeil,
+    flowClipPath: flow.style ? flow.style.clipPath || '' : '',
   }
 }
 

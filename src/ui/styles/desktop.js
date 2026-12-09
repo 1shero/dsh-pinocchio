@@ -1,9 +1,12 @@
 // Desktop root, wallpapers, 32px slim topbar, top-left minimize tray, drives bar, snap preview, stacks & workspace dock.
 export const DESKTOP_BASE_CSS = [
   '.fm-root{position:relative;box-sizing:border-box;width:100%;height:100%;min-height:0;display:flex;flex-direction:column;overflow:hidden;color:#fff;font:13px/1.5 -apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","HarmonyOS Sans SC","MiSans","Noto Sans SC","Segoe UI","Microsoft YaHei",sans-serif}',
-  '.fm-wall-0{background:radial-gradient(1200px 720px at 18% -10%,#2f558f 0%,#16233a 55%,#0b1220 100%)}',
-  '.fm-wall-1{background:linear-gradient(140deg,#10233b 0%,#1f4062 45%,#0a1120 100%)}',
-  '.fm-wall-2{background:radial-gradient(900px 620px at 82% 6%,#57305f 0%,#251a34 58%,#110d1b 100%)}',
+  '.fm-wall-0{background:radial-gradient(1150px 760px at 16% 10%,rgba(56,118,214,.62) 0%,rgba(28,58,118,.34) 42%,transparent 72%),radial-gradient(920px 680px at 86% 24%,rgba(20,164,178,.42) 0%,rgba(16,74,104,.22) 48%,transparent 76%),radial-gradient(960px 620px at 56% 96%,rgba(109,62,186,.34) 0%,transparent 72%),linear-gradient(155deg,#0d172e 0%,#091122 52%,#060a14 100%)}',
+  '.fm-wall-1{background:radial-gradient(1100px 680px at 22% 16%,rgba(34,197,168,.44) 0%,rgba(15,118,110,.26) 44%,transparent 74%),radial-gradient(960px 640px at 80% 12%,rgba(59,130,246,.38) 0%,rgba(29,78,138,.18) 48%,transparent 76%),radial-gradient(1040px 620px at 52% 94%,rgba(16,88,96,.38) 0%,transparent 74%),linear-gradient(160deg,#0a1d24 0%,#08141c 50%,#050b10 100%)}',
+  '.fm-wall-2{background:radial-gradient(980px 640px at 78% 18%,rgba(236,72,153,.46) 0%,rgba(147,51,234,.28) 44%,transparent 74%),radial-gradient(920px 620px at 18% 76%,rgba(249,115,22,.34) 0%,rgba(190,24,93,.2) 45%,transparent 74%),radial-gradient(1060px 680px at 28% 8%,rgba(79,70,229,.42) 0%,transparent 72%),linear-gradient(150deg,#1a1030 0%,#130b24 54%,#0a0714 100%)}',
+  '.fm-wall-3{background:radial-gradient(960px 620px at 14% 12%,rgba(255,255,255,.92) 0%,rgba(224,242,254,.68) 42%,transparent 74%),radial-gradient(880px 620px at 86% 18%,rgba(186,230,253,.86) 0%,rgba(147,197,253,.46) 46%,transparent 76%),radial-gradient(1100px 600px at 52% 96%,rgba(165,180,252,.7) 0%,rgba(196,181,253,.36) 52%,transparent 78%),linear-gradient(155deg,#e0f2fe 0%,#dbeafe 44%,#ede9fe 78%,#f5f3ff 100%)}',
+  '.fm-wall-4{background:radial-gradient(920px 580px at 18% 16%,rgba(255,237,213,.94) 0%,rgba(254,215,170,.58) 44%,transparent 74%),radial-gradient(860px 560px at 84% 22%,rgba(251,207,232,.78) 0%,rgba(244,114,182,.26) 48%,transparent 76%),radial-gradient(980px 620px at 56% 88%,rgba(147,197,253,.76) 0%,rgba(56,189,248,.38) 48%,transparent 78%),linear-gradient(145deg,#fff7ed 0%,#fce7f3 44%,#dbeafe 100%)}',
+  '.fm-wall-5{background:radial-gradient(920px 640px at 22% 14%,rgba(236,253,245,.95) 0%,rgba(167,243,208,.56) 45%,transparent 75%),radial-gradient(860px 600px at 82% 82%,rgba(186,230,253,.88) 0%,rgba(103,232,249,.42) 48%,transparent 76%),linear-gradient(160deg,#f0fdf4 0%,#e0f2fe 52%,#e0e7ff 100%)}',
   '.fm-wall-custom{background-color:#0b1220;background-size:cover;background-position:center center;background-repeat:no-repeat}',
   '.fm-topbar{position:relative;z-index:90;height:32px;flex:0 0 32px;box-sizing:border-box;display:flex;align-items:center;gap:6px;padding:0 10px;border-bottom:1px solid rgba(255,255,255,.14);background:transparent;user-select:none;-webkit-user-select:none}',
   '.fm-topbar::before{content:"";position:absolute;inset:0;z-index:-1;pointer-events:none;contain:strict;transform:translateZ(0);background:rgba(14,17,25,.42);backdrop-filter:blur(28px) saturate(190%);-webkit-backdrop-filter:blur(28px) saturate(190%)}',
@@ -189,8 +192,9 @@ export const DESKTOP_BASE_CSS = [
   '.fm-toaster-overflow-name{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
   '.fm-toaster-topbar-pin-hint{padding:2px 8px;border-radius:999px;border:1px dashed rgba(245,158,11,.75);background:rgba(245,158,11,.18);color:#fde68a;font-size:10.5px;font-weight:600;white-space:nowrap}',
   '@media (prefers-reduced-motion:reduce){.fm-flip-enter{animation:none!important}.fm-pin-btn{transition:none}.fm-file-op-fill{transition:none}.fm-file-op-fill.indeterminate{animation:none;width:100%}.fm-toaster-led.is-fast,.fm-toaster-led.is-pulse,.fm-toaster-wheel-anchor{animation:none!important}}',
+  '.fm-root[data-fm-reduced-motion="1"] .fm-file-op-fill.indeterminate{animation:none;width:100%}',
   // P2-A: 32px slim topbar brand, top-left minimized capsules, clock-integrated NC & Control Center button
-  '.fm-brand{display:inline-flex;align-items:center;gap:5px;padding:2px 8px;border-radius:999px;font-size:11.5px;font-weight:600;letter-spacing:.04em;flex:0 0 auto}',
+  '.fm-brand{display:inline-flex;align-items:center;gap:5px;border-radius:999px;font-size:11.5px;font-weight:600;letter-spacing:.04em;flex:0 0 auto}',
   '.fm-topbar-sep{width:1px;height:14px;background:rgba(255,255,255,.16);margin:0 2px;flex:0 0 auto}',
   '.fm-min-tray{display:inline-flex;align-items:center;gap:4px;min-width:0;max-width:44%}',
   '.fm-min-cap{display:inline-flex;align-items:center;gap:5px;height:22px;max-width:128px;padding:0 9px;border-radius:999px;border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.09);box-shadow:inset 0 1px 0 rgba(255,255,255,.12);color:#f5f5f7;font:inherit;font-size:11px;font-weight:500;cursor:pointer;white-space:nowrap;transition:background-color 110ms ease,border-color 110ms ease,transform 90ms ease;animation:fm-pop-in 180ms var(--fm-ease-spring,cubic-bezier(.22,1,.36,1)) both}',
@@ -239,6 +243,8 @@ export const DESKTOP_BASE_CSS = [
   '.fm-balance-bubble-head{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12.5px;color:#ffd479}',
   '.fm-balance-bubble-budget .fm-balance-bubble-head{color:#ff9f9a}',
   '.fm-balance-bubble-text{line-height:1.45;color:#f2f2f7;white-space:pre-wrap;word-break:break-word}',
+  '.fm-toast-close{flex:0 0 auto;width:20px;height:20px;padding:0;border:1px solid rgba(255,255,255,.14);border-radius:999px;background:rgba(255,255,255,.08);color:#d1d1d6;font:inherit;font-size:11px;line-height:1;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;transition:background-color 120ms ease,border-color 120ms ease,color 120ms ease}',
+  '.fm-toast-close:hover{background:rgba(255,255,255,.2);border-color:rgba(255,255,255,.28);color:#ffffff}',
   // Eager offscreen positioning shell for always-mounted Notification Center drawer & detached topbar popovers
   // so they never enter `.fm-root` flex flow below `.fm-canvas` before lazy `ui-overlays` CSS loads.
   '.fm-wallpaper-wrap.is-detached{position:static;display:contents}',

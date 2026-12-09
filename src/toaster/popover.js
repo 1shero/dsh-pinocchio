@@ -11,6 +11,7 @@
 import { formatBytes } from '../core/format.js'
 import { createInteractiveCard, createNativePendingCard } from '../ai/interactive-card.js'
 import { folderGlyphSvg } from '../files/workspace-folders.js'
+import { gridViewSvg, listViewSvg } from '../ui/chrome-icons.js'
 import { renderToasterGlyph } from './icons.js'
 import {
   TOASTER_LED_SPECS,
@@ -1462,7 +1463,7 @@ export function createToasterPopover(deps) {
                     title: '列表视图',
                     onClick: () => changeViewMode('list'),
                   },
-                  '☰',
+                  listViewSvg(h, { size: 12 }),
                 ),
                 h(
                   'button',
@@ -1473,7 +1474,7 @@ export function createToasterPopover(deps) {
                     title: '平铺视图',
                     onClick: () => changeViewMode('grid'),
                   },
-                  '⊞',
+                  gridViewSvg(h, { size: 12 }),
                 ),
               )
             : null,

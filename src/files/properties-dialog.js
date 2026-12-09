@@ -87,10 +87,18 @@ export function createPropertiesDialog(deps) {
     if (!hasAsyncPaths && Array.isArray(dialog.fields)) {
       return h(
         'div',
-        { className: 'fm-dialog', onClick: (event) => event.stopPropagation() },
+        {
+          className: 'fm-dialog' + (props.closing ? ' is-closing' : ''),
+          role: 'dialog',
+          'aria-modal': 'true',
+          onClick: (event) => {
+            event.stopPropagation()
+            if (event.target === event.currentTarget) close()
+          },
+        },
         h(
           'div',
-          { className: 'fm-dialog-card fm-props-card' },
+          { className: 'fm-dialog-card fm-props-card', onClick: (event) => event.stopPropagation() },
           h('div', { className: 'fm-dialog-title' }, dialog.title),
           h(
             'div',
@@ -178,7 +186,7 @@ export function createPropertiesDialog(deps) {
     return h(
       'div',
       {
-        className: 'fm-dialog',
+        className: 'fm-dialog' + (props.closing ? ' is-closing' : ''),
         role: 'dialog',
         'aria-modal': 'true',
         'data-fm-properties-pro': '1',

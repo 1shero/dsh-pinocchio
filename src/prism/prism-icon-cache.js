@@ -48,6 +48,7 @@ function normalizeQuery(query, defaultDpr) {
   const opts = query && typeof query === 'object' ? query : {}
   const variant = opts.variant === 'badge' ? 'badge' : 'toolbar'
   const theme = opts.theme === 'glass' ? 'glass' : 'solid'
+  const appearance = opts.appearance === 'light' ? 'light' : 'dark'
   const width = Math.max(12, Math.round(Number(opts.width) || 20))
   const height = Math.max(10, Math.round(Number(opts.height) || 15))
   const rawDpr = opts.dpr !== undefined ? Number(opts.dpr) : Number(defaultDpr)
@@ -59,13 +60,13 @@ function normalizeQuery(query, defaultDpr) {
       return `${String((l && l.color) || '').toLowerCase()}@${b.start.toFixed(2)}-${b.end.toFixed(2)}`
     })
     .join(',')
-  return { variant, theme, width, height, dpr, lenses: sorted, bandKey: bandKey || 'none' }
+  return { variant, theme, appearance, width, height, dpr, lenses: sorted, bandKey: bandKey || 'none' }
 }
 
 /** Deterministic cache key for a Prism spectrum bitmap. */
 export function prismIconCacheKey(query) {
   const spec = normalizeQuery(query, 1)
-  return `${spec.variant}|${spec.theme}|${spec.width}x${spec.height}|${spec.dpr}|${spec.bandKey}`
+  return `${spec.variant}|${spec.theme}|${spec.appearance}|${spec.width}x${spec.height}|${spec.dpr}|${spec.bandKey}`
 }
 
 function drawRoundedEquilateralPrism(ctx, r) {
@@ -90,7 +91,8 @@ function drawRoundedEquilateralPrism(ctx, r) {
 
 function renderPrismBitmap(doc, spec) {
   if (!doc || typeof doc.createElement !== 'function') return null
-  const { variant, theme, width, height, dpr, lenses } = spec
+  const { variant, theme, appearance, width, height, dpr, lenses } = spec
+  const isLight = appearance === 'light'
   const pad = variant === 'badge' ? 3 : 1
   const totalW = width + pad * 2
   const totalH = height + pad * 2
@@ -123,21 +125,26 @@ function renderPrismBitmap(doc, spec) {
   ctx.scale(sx, sy)
 
   if (variant === 'badge') {
-    ctx.shadowColor = 'rgba(0, 0, 0, 0.88)'
-    ctx.shadowBlur = 2.6
+    ctx.shadowColor = isLight ? 'rgba(15, 23, 42, 0.34)' : 'rgba(0, 0, 0, 0.88)'
+    ctx.shadowBlur = isLight ? 2.2 : 2.6
     ctx.shadowOffsetX = 0
     ctx.shadowOffsetY = 1
   }
 
-  // 1) Horizontal White Incident Beam
+  // 1) Horizontal Incident Beam (white in dark mode, crisp slate-indigo in light mode)
   const incGrad = ctx.createLinearGradient(0.6, inHitY, inHitX, inHitY)
-  incGrad.addColorStop(0, 'rgba(248, 250, 252, 0.28)')
-  incGrad.addColorStop(1, 'rgba(255, 255, 255, 0.94)')
+  if (isLight) {
+    incGrad.addColorStop(0, 'rgba(71, 85, 105, 0.28)')
+    incGrad.addColorStop(1, 'rgba(30, 41, 59, 0.88)')
+  } else {
+    incGrad.addColorStop(0, 'rgba(248, 250, 252, 0.28)')
+    incGrad.addColorStop(1, 'rgba(255, 255, 255, 0.94)')
+  }
   ctx.beginPath()
   ctx.moveTo(0.6, inHitY)
   ctx.lineTo(inHitX, inHitY)
   ctx.strokeStyle = incGrad
-  ctx.lineWidth = 1.2
+  ctx.lineWidth = 1.25
   ctx.lineCap = 'round'
   ctx.stroke()
 
@@ -199,9 +206,15 @@ function renderPrismBitmap(doc, spec) {
   ctx.save()
   drawRoundedEquilateralPrism(ctx, 0.7)
   const bodyGrad = ctx.createLinearGradient(bx, ay, cx, cy)
-  bodyGrad.addColorStop(0, theme === 'glass' ? 'rgba(255, 255, 255, 0.30)' : 'rgba(255, 255, 255, 0.22)')
-  bodyGrad.addColorStop(0.5, 'rgba(186, 230, 253, 0.10)')
-  bodyGrad.addColorStop(1, 'rgba(255, 255, 255, 0.03)')
+  if (isLight) {
+    bodyGrad.addColorStop(0, variant === 'badge' ? 'rgba(255, 255, 255, 0.90)' : 'rgba(255, 255, 255, 0.78)')
+    bodyGrad.addColorStop(0.55, 'rgba(219, 234, 254, 0.54)')
+    bodyGrad.addColorStop(1, 'rgba(191, 219, 254, 0.34)')
+  } else {
+    bodyGrad.addColorStop(0, theme === 'glass' ? 'rgba(255, 255, 255, 0.30)' : 'rgba(255, 255, 255, 0.22)')
+    bodyGrad.addColorStop(0.5, 'rgba(186, 230, 253, 0.10)')
+    bodyGrad.addColorStop(1, 'rgba(255, 255, 255, 0.03)')
+  }
   ctx.fillStyle = bodyGrad
   ctx.fill()
 
@@ -211,14 +224,14 @@ function renderPrismBitmap(doc, spec) {
   ctx.lineTo(bx, by)
   ctx.lineTo((bx + cx) / 2, by)
   ctx.closePath()
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.07)'
+  ctx.fillStyle = isLight ? 'rgba(255, 255, 255, 0.42)' : 'rgba(255, 255, 255, 0.07)'
   ctx.fill()
 
   if (groups.length === 0) {
     ctx.beginPath()
     ctx.moveTo(inHitX, inHitY)
     ctx.lineTo(10.35, 7.12)
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.24)'
+    ctx.strokeStyle = isLight ? 'rgba(51, 65, 85, 0.36)' : 'rgba(255, 255, 255, 0.24)'
     ctx.lineWidth = 0.85
     ctx.stroke()
   } else {
@@ -226,8 +239,13 @@ function renderPrismBitmap(doc, spec) {
       const topPt = prismDispersionPointAt(grp.start)
       const botPt = prismDispersionPointAt(grp.end)
       const fanGrad = ctx.createLinearGradient(inHitX, inHitY, botPt.hx, botPt.hy)
-      fanGrad.addColorStop(0, 'rgba(255, 255, 255, 0.44)')
-      fanGrad.addColorStop(1, 'rgba(255, 255, 255, 0.13)')
+      if (isLight) {
+        fanGrad.addColorStop(0, 'rgba(30, 41, 59, 0.16)')
+        fanGrad.addColorStop(1, 'rgba(0, 122, 255, 0.20)')
+      } else {
+        fanGrad.addColorStop(0, 'rgba(255, 255, 255, 0.44)')
+        fanGrad.addColorStop(1, 'rgba(255, 255, 255, 0.13)')
+      }
       ctx.beginPath()
       ctx.moveTo(inHitX, inHitY)
       ctx.lineTo(topPt.hx, topPt.hy)
@@ -242,11 +260,17 @@ function renderPrismBitmap(doc, spec) {
   // Crisp crystal bevel outline
   drawRoundedEquilateralPrism(ctx, 0.7)
   const edgeGrad = ctx.createLinearGradient(bx, ay, cx, cy)
-  edgeGrad.addColorStop(0, 'rgba(255, 255, 255, 0.96)')
-  edgeGrad.addColorStop(0.58, 'rgba(226, 232, 240, 0.82)')
-  edgeGrad.addColorStop(1, 'rgba(186, 198, 218, 0.72)')
+  if (isLight) {
+    edgeGrad.addColorStop(0, 'rgba(15, 23, 42, 0.88)')
+    edgeGrad.addColorStop(0.58, 'rgba(51, 65, 85, 0.82)')
+    edgeGrad.addColorStop(1, 'rgba(71, 85, 105, 0.76)')
+  } else {
+    edgeGrad.addColorStop(0, 'rgba(255, 255, 255, 0.96)')
+    edgeGrad.addColorStop(0.58, 'rgba(226, 232, 240, 0.82)')
+    edgeGrad.addColorStop(1, 'rgba(186, 198, 218, 0.72)')
+  }
   ctx.strokeStyle = edgeGrad
-  ctx.lineWidth = 1.25
+  ctx.lineWidth = isLight ? 1.3 : 1.25
   ctx.lineJoin = 'round'
   ctx.stroke()
 
@@ -256,7 +280,7 @@ function renderPrismBitmap(doc, spec) {
   if (!url) return null
 
   return {
-    key: `${variant}|${theme}|${width}x${height}|${dpr}|${spec.bandKey}`,
+    key: `${variant}|${theme}|${appearance}|${width}x${height}|${dpr}|${spec.bandKey}`,
     url,
     displayW: totalW,
     displayH: totalH,
@@ -296,7 +320,7 @@ export function createPrismIconCache(deps) {
 
   function get(query) {
     const spec = normalizeQuery(query, resolveDpr())
-    const key = `${spec.variant}|${spec.theme}|${spec.width}x${spec.height}|${spec.dpr}|${spec.bandKey}`
+    const key = `${spec.variant}|${spec.theme}|${spec.appearance}|${spec.width}x${spec.height}|${spec.dpr}|${spec.bandKey}`
     if (entries.has(key)) {
       hits += 1
       const cached = entries.get(key)

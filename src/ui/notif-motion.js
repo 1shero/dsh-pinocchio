@@ -5,6 +5,13 @@
 
 function prefersReducedMotion() {
   try {
+    if (
+      typeof document !== 'undefined' &&
+      typeof document.querySelector === 'function' &&
+      document.querySelector('.fm-root[data-fm-reduced-motion="1"]')
+    ) {
+      return true
+    }
     return (
       typeof window !== 'undefined' &&
       typeof window.matchMedia === 'function' &&

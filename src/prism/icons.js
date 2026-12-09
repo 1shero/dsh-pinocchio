@@ -16,13 +16,15 @@ export function renderPrismSpectrumIcon(h, options = {}) {
   const cache = opts.cache || null
   const variant = opts.variant === 'badge' ? 'badge' : 'toolbar'
   const theme = opts.theme === 'glass' ? 'glass' : 'solid'
+  const appearance = opts.appearance === 'light' ? 'light' : 'dark'
+  const isLight = appearance === 'light'
   const width = Math.max(12, Math.round(Number(opts.width) || 20))
   const height = Math.max(10, Math.round(Number(opts.height) || 15))
   const sorted = sortLensesByVisibleSpectrum(opts.lenses || [])
   const extraClass = opts.className ? ` ${opts.className}` : ''
 
   if (cache && typeof cache.get === 'function') {
-    const sprite = cache.get({ variant, theme, width, height, lenses: sorted })
+    const sprite = cache.get({ variant, theme, appearance, width, height, lenses: sorted })
     if (sprite && sprite.url) {
       return h('span', {
         className: 'prism-icon-sprite' + extraClass,
@@ -65,13 +67,13 @@ export function renderPrismSpectrumIcon(h, options = {}) {
         }),
       )
     }
-    // Internal white dispersion fan inside prism body
+    // Internal dispersion fan inside prism body
     bandNodes.push(
       h('polygon', {
         key: `fan-${gIdx}`,
         points: `${inHitX},${inHitY} ${topPt.hx.toFixed(2)},${topPt.hy.toFixed(2)} ${botPt.hx.toFixed(2)},${botPt.hy.toFixed(2)}`,
-        fill: '#ffffff',
-        fillOpacity: 0.22,
+        fill: isLight ? '#1e293b' : '#ffffff',
+        fillOpacity: isLight ? 0.14 : 0.22,
       }),
     )
   }
@@ -92,16 +94,20 @@ export function renderPrismSpectrumIcon(h, options = {}) {
       y1: inHitY,
       x2: inHitX,
       y2: inHitY,
-      stroke: 'rgba(255,255,255,0.9)',
+      stroke: isLight ? 'rgba(30,41,59,0.85)' : 'rgba(255,255,255,0.9)',
       strokeWidth: 1.2,
       strokeLinecap: 'round',
     }),
     ...bandNodes,
     h('path', {
       d: `M${ax} ${ay} L${cx} ${cy} L${bx} ${by} Z`,
-      fill: theme === 'glass' ? 'rgba(255,255,255,0.18)' : 'rgba(255,255,255,0.13)',
-      stroke: 'rgba(241,245,249,0.92)',
-      strokeWidth: 1.2,
+      fill: isLight
+        ? 'rgba(241,245,249,0.75)'
+        : theme === 'glass'
+          ? 'rgba(255,255,255,0.18)'
+          : 'rgba(255,255,255,0.13)',
+      stroke: isLight ? 'rgba(15,23,42,0.86)' : 'rgba(241,245,249,0.92)',
+      strokeWidth: 1.25,
       strokeLinejoin: 'round',
     }),
   )
@@ -334,7 +340,7 @@ export function renderPrismProgressRingIcon(h, percent = 0, done = false) {
       cx: 8,
       cy: 8,
       r,
-      stroke: done ? '#34d399' : '#60a5fa',
+      stroke: done ? 'var(--fm-green, #30d158)' : 'var(--fm-accent, #0a84ff)',
       strokeWidth: 2,
       strokeLinecap: 'round',
       strokeDasharray: c.toFixed(2),
@@ -344,7 +350,7 @@ export function renderPrismProgressRingIcon(h, percent = 0, done = false) {
     done
       ? h('path', {
           d: 'M5.6 8.2l1.6 1.6 3.2-3.4',
-          stroke: '#34d399',
+          stroke: 'var(--fm-green, #30d158)',
           strokeWidth: 1.5,
           strokeLinecap: 'round',
           strokeLinejoin: 'round',

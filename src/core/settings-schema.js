@@ -16,8 +16,8 @@ export const AI_SUMMARY_MAX_TOKENS = Object.freeze({ min: 100, max: 4000, defaul
 /** Configurable concurrent live `session/follow` stream ceiling for the M9.4 workspace preview pane. */
 export const AI_PREVIEW_MAX_LIVE_STREAMS = Object.freeze({ min: 1, max: 32, default: 10 })
 
-/** Built-in gradient wallpaper preset count (indices 0..2). */
-export const WALLPAPER_PRESET_COUNT = 3
+/** Built-in gradient wallpaper preset count (indices 0..5: 3 dark + 3 light). */
+export const WALLPAPER_PRESET_COUNT = 6
 
 /** Configurable background dimming overlay percentage (0..60%). */
 export const WALLPAPER_DIM = Object.freeze({ min: 0, max: 60, default: 0 })

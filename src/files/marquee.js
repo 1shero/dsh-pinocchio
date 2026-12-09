@@ -27,16 +27,23 @@ export function createMarquee(deps) {
     const box = document.createElement('div')
     box.className = 'fm-marquee'
     const under = layer === 'under-windows'
+    const fmRoot = body.closest ? body.closest('.fm-root') : null
+    const isLightAppearance =
+      Boolean(fmRoot && fmRoot.getAttribute && fmRoot.getAttribute('data-fm-appearance') === 'light') ||
+      Boolean(document.body && document.body.getAttribute('data-fm-appearance') === 'light')
+    const isBrightWall = Boolean(fmRoot && fmRoot.getAttribute && fmRoot.getAttribute('data-fm-bright-wall') === '1')
+    const lightTint =
+      'border:1px solid rgba(0,122,255,.72);background:rgba(0,122,255,.14);box-shadow:inset 0 0 0 .5px rgba(255,255,255,.45);border-radius:3px;pointer-events:none;'
+    const darkTint =
+      'border:1px solid rgba(255,255,255,.44);background:rgba(255,255,255,.1);box-shadow:inset 0 0 0 .5px rgba(255,255,255,.18);border-radius:3px;pointer-events:none;'
     if (under) {
       // Absolute inside the canvas: earlier in paint order than the windows,
       // so the box stays behind them.
-      box.style.cssText =
-        'position:absolute;border:1px solid rgba(255,255,255,.44);background:rgba(255,255,255,.1);box-shadow:inset 0 0 0 .5px rgba(255,255,255,.18);border-radius:3px;pointer-events:none;z-index:0'
+      box.style.cssText = 'position:absolute;' + (isBrightWall ? lightTint : darkTint) + 'z-index:0'
       boxHost = body.closest('.fm-canvas') || body
       boxHost.insertBefore(box, boxHost.firstChild)
     } else {
-      box.style.cssText =
-        'position:fixed;border:1px solid rgba(255,255,255,.44);background:rgba(255,255,255,.1);box-shadow:inset 0 0 0 .5px rgba(255,255,255,.18);border-radius:3px;pointer-events:none;z-index:600'
+      box.style.cssText = 'position:fixed;' + (isLightAppearance ? lightTint : darkTint) + 'z-index:600'
       document.body.appendChild(box)
     }
 

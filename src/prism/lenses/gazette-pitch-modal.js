@@ -9,6 +9,7 @@
  *
  * Zero module-level mutable state.
  */
+import { newspaperSvg } from '../../ui/chrome-icons.js'
 import {
   GAZETTE_ARC_OPTIONS,
   GAZETTE_CLIENT_FULL_READ_LIMITS,
@@ -641,7 +642,7 @@ export function createGazettePitchModal(deps = {}) {
         h(
           'div',
           { className: 'prism-modal-head' },
-          h('div', { className: 'prism-modal-title' }, '🗞️ 编辑部选题定稿台'),
+          h('div', { className: 'prism-modal-title' }, newspaperSvg(h, { size: 14 }), '编辑部选题定稿台'),
           h(
             'button',
             {

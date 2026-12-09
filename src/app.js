@@ -104,8 +104,10 @@ import {
   sanitizeWallpaperSetting,
 } from './core/settings-schema.js'
 import { createBridge } from './core/bridge.js'
+import { createCompactDiagProbe } from './core/compact-diag.js'
 import { createDebugRecorder, describeTarget } from './core/debug.js'
 import { createInputTrace } from './core/input-trace.js'
+import { createDiagnosticErrorBoundary } from './ui/error-boundary.js'
 import { createDragShield } from './windows/drag-shield.js'
 import { createWindowViewState } from './windows/view-state.js'
 import { createPanelRuntime } from './windows/panel-runtime.js'
@@ -224,7 +226,7 @@ import {
 import { createSessionActions } from './ai/session-actions.js'
 import { pushTestMuxFrames, testMuxWebSocket } from './ai/test-mux.js'
 import { createComposer } from './ai/composer.js'
-import { createDrafts, draftSnapshot, isBlankDraft, windowDraftKey } from './ai/drafts.js'
+import { createDrafts, draftKey, draftSnapshot, isBlankDraft } from './ai/drafts.js'
 import { rowHasText, segmentRows, rowUsage, rowText, toolSummary, toolDiff, groupEditStats } from './ai/rows.js'
 
 // Ported verbatim from the single-file client.js implementation.
@@ -716,6 +718,21 @@ export default function factory(require) {
   const trace = bridge.trace
   const debugLog = (event, fields) => debug.log(event, fields)
   const inputTrace = createInputTrace({ rpc })
+  const compactDiag = createCompactDiagProbe({
+    rpc,
+    build: BUILD,
+    copyText: (text) => copyToSystemClipboard(text),
+  })
+  const { DiagnosticErrorBoundary } = createDiagnosticErrorBoundary({
+    React,
+    h,
+    onError: (err, info, scope) =>
+      compactDiag.recordError('react-boundary:' + scope, err, {
+        componentStack: info && info.componentStack ? info.componentStack : '',
+      }),
+    getDump: () => compactDiag.dump(),
+    copyText: (text) => copyToSystemClipboard(text),
+  })
 
   // Pure conversation fold. The factory owns the one-shot shape-trace flags;
   // the module has no state of its own (scripts/check-module-state.mjs).
@@ -2819,6 +2836,7 @@ export default function factory(require) {
   }
 
   async function boot() {
+    drafts.clearLegacyFolderDrafts()
     patch({ loading: true, error: null })
     try {
       const info = await rpc('info')
@@ -3903,7 +3921,22 @@ export default function factory(require) {
     if (opts.prismLens) {
       nextPatch.prismLens = opts.prismLens
     }
-    patchWindow(id, nextPatch)
+    const composerTransition =
+      !reloadingSame && current && current.path ? prepareComposerForPathChange(id, value.path) : null
+    if (composerTransition && composerTransition.windowPatch) {
+      Object.assign(nextPatch, composerTransition.windowPatch)
+    }
+    if (composerTransition && composerTransition.clearComposer) {
+      const prevSyncing = syncingComposer
+      syncingComposer = true
+      try {
+        patchWindow(id, nextPatch)
+      } finally {
+        syncingComposer = prevSyncing
+      }
+    } else {
+      patchWindow(id, nextPatch)
+    }
     const afterWin = rawWindow(id)
     if (afterWin && afterWin.kind !== 'trash') {
       const synced = syncActiveTabFromWindow(afterWin)
@@ -4966,6 +4999,7 @@ export default function factory(require) {
     resetWindowAi,
     baseName,
     samePath,
+    onReferencesChanged: (id) => syncWindowDraft(id),
     isAiPanelVisible: (id) => {
       if (parseSidechatTargetId(id)) return true
       const found = panelRuntime.unitOf(id)
@@ -5281,24 +5315,124 @@ export default function factory(require) {
   // localStorage failures are silent by contract.
   const drafts = createDrafts()
 
-  /** File the window's composer under the key it currently belongs to. */
+  /**
+   * Resolve the persistent draft storage key for `winId`:
+   * - bound session -> `session:<sessionId>`
+   * - explicit `+` new-session mode inside a registered workspace -> `new-session:<workspacePath>`
+   * - cold-start / session-less plain folder -> `''` (never persisted)
+   */
+  function draftKeyOfWindow(winId, winOverride) {
+    const scSid = parseSidechatTargetId(winId)
+    if (scSid) return draftKey({ sessionId: scSid })
+    const foundUnit = panelRuntime.unitOf(winId)
+    const hostId = foundUnit ? foundUnit.windowId : winId
+    const rawWin = rawWindow(hostId) || winOverride
+    if (!rawWin || rawWin.kind === 'trash') return ''
+    const isNew = panelRuntime.isNewSessionMode(hostId)
+    const mw = panelRuntime.stateWindow(hostId)
+    const activeSid = isNew
+      ? ''
+      : String(
+          panelRuntime.activeSessionOf(hostId) ||
+            (activeUnitOf(hostId) && activeUnitOf(hostId).sessionId) ||
+            (winOverride && aiOfWindow(winOverride) && aiOfWindow(winOverride).sessionId) ||
+            '',
+        )
+    if (activeSid) return draftKey({ sessionId: activeSid })
+    if (isNew) {
+      const mountedWs = resolveMountedWorkspacePath((mw && mw.workspacePath) || rawWin.path || '')
+      return mountedWs ? draftKey({ newSession: true, workspacePath: mountedWs }) : ''
+    }
+    return ''
+  }
+
+  /** File the window's composer under the key it currently belongs to (no-op for cold-start folders). */
   function saveWindowDraft(win) {
     if (!win || !aiOfWindow(win)) return
+    const key = draftKeyOfWindow(win.id, win)
+    if (!key) return
     const snapshot = draftSnapshot(win)
-    // A blank box only clears a draft through composer.setWindowInput; here
-    // it may mean an in-flight send, whose snapshot must stay restorable.
     if (isBlankDraft(snapshot)) return
-    drafts.save(windowDraftKey(win), snapshot)
+    drafts.save(key, snapshot)
+  }
+
+  /** Sync live composer state (including clearing when now blank) for reference edits. */
+  function syncWindowDraft(id) {
+    const win = referenceWindow(id)
+    if (!win || !aiOfWindow(win)) return false
+    const key = draftKeyOfWindow(win.id, win)
+    if (!key) return false
+    return drafts.save(key, draftSnapshot(win))
+  }
+
+  /**
+   * Decide and apply draft/composer transitions BEFORE a window's path changes
+   * (before `panelRuntime.reconcile()` drops the previous workspace's AI units).
+   *
+   * - Cold-start / session-less window: never persists to storage; keeps text,
+   *   manual reference chips and attachments across directory/tab switches so
+   *   files can be gathered from multiple folders until sent or window closed.
+   * - Bound session or registered workspace `+` mode staying inside the same
+   *   workspace (subfolder navigation): preserves text, manual chips and attachments.
+   * - Leaving a workspace (or switching workspaces): saves the outgoing session
+   *   or `+` draft first, then clears the composer so nothing leaks into the new
+   *   directory or wipes sibling windows.
+   */
+  function prepareComposerForPathChange(winId, nextPath) {
+    const rawWin = rawWindow(winId)
+    if (!rawWin || rawWin.kind === 'trash' || !nextPath || samePath(rawWin.path, nextPath)) {
+      return { clearComposer: false, windowPatch: null }
+    }
+    const mw = panelRuntime.stateWindow(winId)
+    const oldWsPath = (mw && mw.workspacePath) || resolveMountedWorkspacePath(rawWin.path) || ''
+    const oldRegisteredWs = oldWsPath ? resolveMountedWorkspacePath(oldWsPath) : ''
+    const newRegisteredWs = resolveMountedWorkspacePath(nextPath) || ''
+    const wasNewSession = panelRuntime.isNewSessionMode(winId)
+    const currentSession = wasNewSession
+      ? ''
+      : String(panelRuntime.activeSessionOf(winId) || (activeUnitOf(winId) && activeUnitOf(winId).sessionId) || '')
+    const hasWorkspaceOwner = Boolean(currentSession) || Boolean(wasNewSession && oldRegisteredWs)
+    const stayingInSameWorkspace = Boolean(
+      oldRegisteredWs && newRegisteredWs && samePath(oldRegisteredWs, newRegisteredWs),
+    )
+    if (!hasWorkspaceOwner || stayingInSameWorkspace) {
+      const comp = rawWin.composer || null
+      if (comp && (comp.mentions || comp.slash)) {
+        return {
+          clearComposer: false,
+          windowPatch: {
+            composer: Object.assign({}, comp, { mentions: null, slash: null, slashCaret: -1 }),
+          },
+        }
+      }
+      return { clearComposer: false, windowPatch: null }
+    }
+    const outgoingKey = currentSession
+      ? draftKey({ sessionId: currentSession })
+      : draftKey({ newSession: true, workspacePath: oldRegisteredWs })
+    if (outgoingKey) {
+      const view = windowView(rawWin)
+      const snapshot = draftSnapshot(view)
+      if (!isBlankDraft(snapshot)) drafts.save(outgoingKey, snapshot)
+    }
+    return {
+      clearComposer: true,
+      windowPatch: {
+        input: '',
+        composer: emptyComposer(),
+      },
+    }
   }
 
   function resetWindowAi(id) {
     const win = windowById(id)
     if (!win || !aiOfWindow(win)) return
-    const hadSession = Boolean(aiOfWindow(win).sessionId)
-    panelRuntime.setNewSessionMode(id, false)
+    const wasNewSession = panelRuntime.isNewSessionMode(id)
+    const hadSession = Boolean(!wasNewSession && aiOfWindow(win).sessionId)
     // Dropping the binding re-keys the composer: file the text under the
-    // session it belonged to so a later session never inherits it.
-    if (hadSession) saveWindowDraft(win)
+    // session (or workspace `+`) it belonged to before clearing newSessionMode.
+    if (hadSession || wasNewSession) saveWindowDraft(win)
+    panelRuntime.setNewSessionMode(id, false)
     if (
       aiOfWindow(win).following &&
       aiOfWindow(win).sessionId &&
@@ -5327,23 +5461,27 @@ export default function factory(require) {
     }
     patchWindowAi(
       id,
-      Object.assign(sessionPatch, {
-        // Image chips hold live upload state for one Session only; a reset
-        // drops them with the draft they belonged to.
-        attachments: [],
-        // The `@` and `/` menus belong to the composer that was just unbound.
-        mentions: null,
-        slash: null,
-        slashCatalog: null,
-        slashCaret: -1,
-        slashSeq: 0,
-        slashPending: '',
-        slashNotified: false,
-      }),
+      Object.assign(
+        sessionPatch,
+        {
+          // Image chips hold live upload state for one Session only; a reset
+          // drops them with the draft they belonged to.
+          attachments: [],
+          // The `@` and `/` menus belong to the composer that was just unbound.
+          mentions: null,
+          slash: null,
+          slashCatalog: null,
+          slashCaret: -1,
+          slashSeq: 0,
+          slashPending: '',
+          slashNotified: false,
+        },
+        hadSession || wasNewSession ? { references: [], autoFolderRef: '', dismissedAutoFolderRef: '' } : {},
+      ),
     )
     // The composer belongs to the session: the saved draft is restorable
     // when it is picked again, but the new-session state starts empty.
-    if (hadSession) patchWindow(id, { input: '' })
+    if (hadSession || wasNewSession) patchWindow(id, { input: '' })
   }
 
   // Last known conversations, most-recently-used first, so re-opening a tab
@@ -5398,6 +5536,7 @@ export default function factory(require) {
     resetWindowAi,
     flowNodes,
     drafts,
+    isRegisteredWorkspace: (targetPath) => Boolean(resolveMountedWorkspacePath(targetPath)),
     runtime: panelRuntime,
     showAiPanel,
     activeSessionOf: (winId) => panelRuntime.activeSessionOf(winId),
@@ -5837,6 +5976,7 @@ export default function factory(require) {
     debugLog,
     newRequestId,
     drafts,
+    draftKeyForWindow: (id, win) => draftKeyOfWindow(id, win),
     // Canonical session/queue wiring: the composer is window-level and all
     // sends go through the workspace single-in-flight FIFO.
     runtime: composerRuntime,
@@ -6151,6 +6291,13 @@ export default function factory(require) {
     },
   }
 
+  function applyTabComposerTransition(winId, updatedWin) {
+    if (!winId || !updatedWin || updatedWin.kind === 'trash' || !updatedWin.path) return updatedWin
+    const transition = prepareComposerForPathChange(winId, updatedWin.path)
+    if (!transition || !transition.windowPatch) return updatedWin
+    return Object.assign({}, updatedWin, transition.windowPatch)
+  }
+
   function replaceWindowRecord(winId, updatedWin) {
     if (!winId || !updatedWin) return
     patch({
@@ -6170,6 +6317,7 @@ export default function factory(require) {
       loadWindow(winId, nextWin.path, { record: false })
     } else if (nextWin.path) {
       refreshDiskSpaceForWindow(winId, nextWin.path)
+      syncSubfolderAutoReference(winId)
       setTimeout(() => {
         sessionActions
           .attachFolderSession(winId)
@@ -6185,7 +6333,8 @@ export default function factory(require) {
       if (!win || win.kind === 'trash') return null
       const dest = targetPath || win.path
       const res = openFileTab(win, { path: dest, activate: opts.activate !== false })
-      replaceWindowRecord(winId, res.win)
+      const nextWin = opts.activate !== false ? applyTabComposerTransition(winId, res.win) : res.win
+      replaceWindowRecord(winId, nextWin)
       if (opts.activate !== false && dest) {
         loadWindow(winId, dest, { record: false })
       }
@@ -6200,16 +6349,18 @@ export default function factory(require) {
         return
       }
       if (!res.changed) return
-      replaceWindowRecord(winId, res.win)
-      afterTabActivated(winId, res.win)
+      const nextWin = applyTabComposerTransition(winId, res.win)
+      replaceWindowRecord(winId, nextWin)
+      afterTabActivated(winId, nextWin)
     },
     switchTab(winId, tabId) {
       const win = rawWindow(winId)
       if (!win || win.kind === 'trash') return
       const res = switchFileTab(win, tabId)
       if (!res.changed) return
-      replaceWindowRecord(winId, res.win)
-      afterTabActivated(winId, res.win)
+      const nextWin = applyTabComposerTransition(winId, res.win)
+      replaceWindowRecord(winId, nextWin)
+      afterTabActivated(winId, nextWin)
     },
     cycleTab(winId, delta) {
       const win = rawWindow(winId)
@@ -6229,7 +6380,14 @@ export default function factory(require) {
     moveTabBetweenWindows(fromWinId, tabId, toWinId, toIndex) {
       const res = moveFileTabBetweenWindows(state.windows, { fromWinId, tabId, toWinId, toIndex, activate: true })
       if (!res.moved) return false
-      patch({ windows: res.windows, focusId: toWinId, tabMergeTargetWinId: null })
+      if (res.closedSourceWinId) {
+        const closingWin = rawWindow(res.closedSourceWinId)
+        if (closingWin && closingWin.kind !== 'trash') saveWindowDraft(windowView(closingWin))
+      }
+      const nextWindows = res.windows.map((item) =>
+        item && item.id === toWinId ? applyTabComposerTransition(toWinId, item) : item,
+      )
+      patch({ windows: nextWindows, focusId: toWinId, tabMergeTargetWinId: null })
       if (res.closedSourceWinId) {
         panelRuntime.unregisterWindow(res.closedSourceWinId)
         bodyNodes.delete(res.closedSourceWinId)
@@ -6244,7 +6402,14 @@ export default function factory(require) {
     mergeWindowTabs(fromWinId, toWinId, toIndex) {
       const res = mergeAllTabsBetweenWindows(state.windows, { fromWinId, toWinId, toIndex, activate: true })
       if (!res.merged) return false
-      patch({ windows: res.windows, focusId: toWinId, tabMergeTargetWinId: null })
+      if (res.closedSourceWinId) {
+        const closingWin = rawWindow(res.closedSourceWinId)
+        if (closingWin && closingWin.kind !== 'trash') saveWindowDraft(windowView(closingWin))
+      }
+      const nextWindows = res.windows.map((item) =>
+        item && item.id === toWinId ? applyTabComposerTransition(toWinId, item) : item,
+      )
+      patch({ windows: nextWindows, focusId: toWinId, tabMergeTargetWinId: null })
       if (res.closedSourceWinId) {
         panelRuntime.unregisterWindow(res.closedSourceWinId)
         bodyNodes.delete(res.closedSourceWinId)
@@ -7420,6 +7585,7 @@ export default function factory(require) {
     markdownProvider,
     copyText: copyToSystemClipboard,
     contextMenu,
+    compactDiag,
   })
 
   const aiTurnJumpers = new Map()
@@ -8953,6 +9119,8 @@ export default function factory(require) {
     getSettings: () => state.settings,
     saveAiSettings: (aiPatch) => saveAiSettings(aiPatch),
     onOpenUsageLedger: openAiUsageLedger,
+    compactDiag,
+    ErrorBoundary: DiagnosticErrorBoundary,
     onSidechat: openSidechatBubble,
     getDragSelection: drag.getSelection,
     setDropTarget: drag.setTarget,
@@ -9823,6 +9991,7 @@ export default function factory(require) {
       h,
       React,
       rpc,
+      createPortal,
       closeDesktopMenu: () => patch({ menu: null }),
       onNotify: (opts) => notificationCenter.showNotice(opts),
     })
@@ -9998,6 +10167,7 @@ export default function factory(require) {
   const desktop = createDesktop({
     h,
     React,
+    ErrorBoundary: DiagnosticErrorBoundary,
     useStore,
     getState: () => state,
     patch,
@@ -10620,8 +10790,15 @@ export default function factory(require) {
     // this factory and are released in `finally` so one failing surface cannot
     // strand them.
     try {
+      compactDiag.exposeGlobal()
+      compactDiag.attachWindowListeners()
+    } catch {
+      /* Diagnostic hook is best effort. */
+    }
+    try {
       ctx.effect(() => () => {
         try {
+          compactDiag.dispose()
           inputTrace.unbind()
           debug.dispose()
           polling.dispose()
@@ -11509,41 +11686,45 @@ export default function factory(require) {
           patch({ upstreamSelectionBar: null })
         }
         const onUpstreamMouseUp = (event) => {
-          const tgt = event && event.target
-          if (tgt && typeof tgt.closest === 'function' && tgt.closest('.fm-upstream-sel-bar')) return
-          if (!state.active || state.managerOpen || !(state.info && state.info.upstream)) return
-          if (typeof window === 'undefined' || typeof window.getSelection !== 'function') return
-          const sel = window.getSelection()
-          if (!sel || sel.isCollapsed) {
-            if (state.upstreamSelectionBar) patch({ upstreamSelectionBar: null })
-            return
-          }
-          const anchor = captureSelectionAnchor({ selection: sel, state })
-          if (!anchor) {
-            if (state.upstreamSelectionBar) patch({ upstreamSelectionBar: null })
-            return
-          }
-          let rect = null
           try {
-            if (sel.rangeCount > 0) rect = sel.getRangeAt(0).getBoundingClientRect()
-          } catch {
-            rect = null
+            const tgt = event && event.target
+            if (tgt && typeof tgt.closest === 'function' && tgt.closest('.fm-upstream-sel-bar')) return
+            if (!state.active || state.managerOpen || !(state.info && state.info.upstream)) return
+            if (typeof window === 'undefined' || typeof window.getSelection !== 'function') return
+            const sel = window.getSelection()
+            if (!sel || sel.isCollapsed) {
+              if (state.upstreamSelectionBar) patch({ upstreamSelectionBar: null })
+              return
+            }
+            const anchor = captureSelectionAnchor({ selection: sel, state })
+            if (!anchor) {
+              if (state.upstreamSelectionBar) patch({ upstreamSelectionBar: null })
+              return
+            }
+            let rect = null
+            try {
+              if (sel.rangeCount > 0) rect = sel.getRangeAt(0).getBoundingClientRect()
+            } catch {
+              rect = null
+            }
+            if (!rect || (rect.width === 0 && rect.height === 0)) return
+            const pos = clampSelectionBarPosition(
+              rect,
+              { width: window.innerWidth || 1280, height: window.innerHeight || 720 },
+              { width: 186, height: 34 },
+            )
+            patch({
+              upstreamSelectionBar: {
+                left: pos.left,
+                top: pos.top,
+                anchor,
+                promptOpen: false,
+                nonce: Date.now(),
+              },
+            })
+          } catch (err) {
+            compactDiag.recordError('upstream-mouseup', err)
           }
-          if (!rect || (rect.width === 0 && rect.height === 0)) return
-          const pos = clampSelectionBarPosition(
-            rect,
-            { width: window.innerWidth || 1280, height: window.innerHeight || 720 },
-            { width: 186, height: 34 },
-          )
-          patch({
-            upstreamSelectionBar: {
-              left: pos.left,
-              top: pos.top,
-              anchor,
-              promptOpen: false,
-              nonce: Date.now(),
-            },
-          })
         }
         window.addEventListener('keydown', onKey, true)
         window.addEventListener('pointerdown', onPointer, true)

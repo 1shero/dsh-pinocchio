@@ -9,6 +9,7 @@
  * Zero module-level mutable state.
  */
 import { renderPrismRefreshIcon } from './icons.js'
+import { diagnosticsPulseSvg, settingsGearSvg } from '../ui/chrome-icons.js'
 import {
   DEFAULT_BRIEFING_LENS,
   DEFAULT_GAZETTE_LENS,
@@ -1403,7 +1404,8 @@ export function createPrismSettingsModal(deps = {}) {
                   }
                 },
               },
-              diagBusy ? '检查中…' : '🩺 运行环境自检（零 Token）',
+              diagBusy ? null : diagnosticsPulseSvg(h, { size: 12 }),
+              diagBusy ? '检查中…' : '运行环境自检（零 Token）',
             ),
           ),
           h(
@@ -1662,7 +1664,7 @@ export function createPrismSettingsModal(deps = {}) {
         h(
           'div',
           { className: 'prism-modal-head' },
-          h('div', { className: 'prism-modal-title' }, '⚙️ 棱镜设置与真实 Token 账本'),
+          h('div', { className: 'prism-modal-title' }, settingsGearSvg(h, { size: 14 }), '棱镜设置与真实 Token 账本'),
           h(
             'button',
             {

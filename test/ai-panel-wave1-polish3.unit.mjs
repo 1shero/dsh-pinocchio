@@ -943,7 +943,7 @@ await run('AiUsageLedgerModal pure formatters, modal render, and AI settings ent
   // Ledger styles present in lazy overlays chunk + light themes.
   assert.ok(OVERLAYS_CSS.includes('.fm-ai-ledger-card{'))
   assert.ok(LIGHT_THEME_CSS.includes('.fm-ai-ledger-card{'))
-  assert.ok(LIGHT_THEME_CSS.includes('.fm-ai-ledger-btn.is-danger{background:#dc2626'))
+  assert.ok(LIGHT_THEME_CSS.includes('.fm-ai-ledger-btn.is-danger{background:#ff3b30'))
 })
 
 await run(

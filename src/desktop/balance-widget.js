@@ -12,7 +12,7 @@ import {
   formatMoney,
   usageModelLabel,
 } from './balance-helpers.js'
-import { usePresenceQueue } from '../ui/presence.js'
+import { usePresence, usePresenceQueue } from '../ui/presence.js'
 import { createBalanceModals } from './balance-modals.js'
 
 const POLL_INTERVAL_MS = 60000
@@ -46,6 +46,7 @@ export function createBalanceWidget(deps) {
   const h = deps.h
   const React = deps.React
   const rpc = deps.rpc
+  const createPortal = typeof deps.createPortal === 'function' ? deps.createPortal : null
   const closeDesktopMenu = typeof deps.closeDesktopMenu === 'function' ? deps.closeDesktopMenu : null
   const onNotify = typeof deps.onNotify === 'function' ? deps.onNotify : null
   const now = typeof deps.now === 'function' ? deps.now : () => Date.now()
@@ -61,6 +62,7 @@ export function createBalanceWidget(deps) {
     const [mode, setMode] = React.useState(null) // null | 'status' | 'menu'
     const popItems = usePresenceQueue(React, mode || '', mode, 135)
     const [modal, setModal] = React.useState(null) // null | { kind: 'more' | 'reconcile' | 'alert' | 'budget' | 'key' }
+    const modalPres = usePresence(React, Boolean(modal), 140, modal)
     const [bubbles, setBubbles] = React.useState([])
     const [nowMs, setNowMs] = React.useState(() => now())
 
@@ -671,26 +673,30 @@ export function createBalanceWidget(deps) {
     }
 
     function renderActiveModal() {
-      if (!modal) return null
-      if (modal.kind === 'more') {
-        return h(modals.MoreRecordsModal, {
+      const activeModal = modalPres.mounted ? modalPres.value : null
+      if (!activeModal) return null
+      const closing = modalPres.closing
+      let node = null
+      if (activeModal.kind === 'more') {
+        node = h(modals.MoreRecordsModal, {
           initialRecords: records,
+          closing,
           onClose: () => setModal(null),
         })
-      }
-      if (modal.kind === 'reconcile') {
-        return h(modals.ReconcileModal, {
+      } else if (activeModal.kind === 'reconcile') {
+        node = h(modals.ReconcileModal, {
+          closing,
           onClose: () => setModal(null),
           onSaved: () => {
             refreshBalance(true)
             fetchRecords()
           },
         })
-      }
-      if (modal.kind === 'alert' || modal.kind === 'budget') {
-        return h(modals.ReminderSettingsModal, {
-          kind: modal.kind,
+      } else if (activeModal.kind === 'alert' || activeModal.kind === 'budget') {
+        node = h(modals.ReminderSettingsModal, {
+          kind: activeModal.kind,
           settings,
+          closing,
           onClose: () => setModal(null),
           onTestBubble: (preview) => pushBubble(preview),
           onSaved: (nextSettings) => {
@@ -699,10 +705,10 @@ export function createBalanceWidget(deps) {
             refreshBalance(false)
           },
         })
-      }
-      if (modal.kind === 'key') {
-        return h(modals.ApiKeyModal, {
+      } else if (activeModal.kind === 'key') {
+        node = h(modals.ApiKeyModal, {
           hasKey: Boolean(balance && balance.hasKey),
+          closing,
           onClose: () => setModal(null),
           onSaved: () => {
             refreshBalance(true)
@@ -710,7 +716,12 @@ export function createBalanceWidget(deps) {
           },
         })
       }
-      return null
+      if (!node) return null
+      if (createPortal && typeof document !== 'undefined' && typeof document.querySelector === 'function') {
+        const rootEl = document.querySelector('.fm-root')
+        if (rootEl) return createPortal(node, rootEl)
+      }
+      return node
     }
 
     return h(

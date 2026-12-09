@@ -69,6 +69,8 @@ export const PREVIEW_CSS = [
   '.fm-diff-status.is-r,.fm-diff-status.is-c{background:rgba(245,158,11,.2);color:#fcd34d}',
   '.fm-diff-file-path{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
   '.fm-diff-counts{display:inline-flex;align-items:center;gap:6px;flex:0 0 auto;font-variant-numeric:tabular-nums}',
+  '.prism-diff-add{color:var(--ed-diff-add,#6ee7b7);font-weight:600}',
+  '.prism-diff-del{color:var(--ed-diff-del,#fca5a5);font-weight:600}',
   '.fm-diff-badge{display:inline-flex;align-items:center;padding:1px 6px;border-radius:999px;font-size:9.5px;font-weight:500;background:rgba(148,163,184,.16);color:#9ca3af}',
   '.fm-diff-badge.is-bin{background:rgba(167,139,250,.16);color:#c4b5fd}',
   '.fm-diff-state-note{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 10px;font-size:11px;color:#98989f}',

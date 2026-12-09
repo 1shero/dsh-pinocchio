@@ -10,6 +10,8 @@
  */
 import { UPSTREAM_CARD_HEIGHT, UPSTREAM_CARD_WIDTH, computeEdgeBezier, computeLayeredLayout } from './layout.js'
 import { filterVisibleBoardGraph, formatSourceCoord } from './format.js'
+import { usePresence } from '../ui/presence.js'
+import { focusCardSvg, gridViewSvg } from '../ui/chrome-icons.js'
 
 const WHEEL_PERSIST_DEBOUNCE_MS = 350
 
@@ -60,6 +62,8 @@ export function createUpstreamBoardCanvas(deps = {}) {
     const [zoom, setZoom] = React.useState(Math.max(0.5, Math.min(1.6, Number(initVp.zoom) || 1)))
     const [dragPreview, setDragPreview] = React.useState(null) // { nodeId, x, y }
     const [followUpDraft, setFollowUpDraft] = React.useState('')
+    const selectedNodeForPres = allNodes.find((n) => n && n.nodeId === selectedNodeId) || null
+    const drawerPres = usePresence(React, Boolean(drawerOpen && selectedNodeForPres), 160, selectedNodeForPres)
 
     const boardElRef = React.useRef(null)
     const stageElRef = React.useRef(null)
@@ -478,18 +482,20 @@ export function createUpstreamBoardCanvas(deps = {}) {
                 onAutoArrange()
               },
             },
-            '⊞ 自动整理',
+            gridViewSvg(h, { size: 12 }),
+            '自动整理',
           ),
         ),
       ),
-      drawerOpen && selectedNode
+      drawerPres.mounted && drawerPres.value
         ? (() => {
-            const meta = UPSTREAM_KIND_META[selectedNode.kind] || UPSTREAM_KIND_META.concept
-            const isOrigin = selectedNode.nodeId === originNodeId
+            const drawerNode = drawerPres.value
+            const meta = UPSTREAM_KIND_META[drawerNode.kind] || UPSTREAM_KIND_META.concept
+            const isOrigin = drawerNode.nodeId === originNodeId
             return h(
               'aside',
               {
-                className: 'fm-upstream-drawer',
+                className: 'fm-upstream-drawer' + (drawerPres.closing ? ' is-closing' : ''),
                 'data-upstream-drawer': '1',
                 onPointerDown: (e) => e && e.stopPropagation && e.stopPropagation(),
               },
@@ -508,19 +514,19 @@ export function createUpstreamBoardCanvas(deps = {}) {
                   '×',
                 ),
               ),
-              h('div', { className: 'fm-upstream-drawer-title' }, selectedNode.label),
+              h('div', { className: 'fm-upstream-drawer-title' }, drawerNode.label),
               h(
                 'div',
                 { className: 'fm-upstream-drawer-summary' },
-                selectedNode.summary150 || selectedNode.brief35 || '暂无详细说明',
+                drawerNode.summary150 || drawerNode.brief35 || '暂无详细说明',
               ),
-              selectedNode.sourceVerified && selectedNode.sourcePath
+              drawerNode.sourceVerified && drawerNode.sourcePath
                 ? h(
                     'div',
                     { className: 'fm-upstream-source-card', 'data-upstream-verified-source': '1' },
-                    h('div', { className: 'fm-upstream-source-coord' }, formatSourceCoord(selectedNode)),
-                    selectedNode.sourceQuote
-                      ? h('pre', { className: 'fm-upstream-source-quote' }, selectedNode.sourceQuote)
+                    h('div', { className: 'fm-upstream-source-coord' }, formatSourceCoord(drawerNode)),
+                    drawerNode.sourceQuote
+                      ? h('pre', { className: 'fm-upstream-source-quote' }, drawerNode.sourceQuote)
                       : null,
                     h(
                       'button',
@@ -528,7 +534,7 @@ export function createUpstreamBoardCanvas(deps = {}) {
                         type: 'button',
                         className: 'fm-upstream-jump-btn',
                         'data-upstream-jump-btn': '1',
-                        onClick: () => onJumpToSource(selectedNode),
+                        onClick: () => onJumpToSource(drawerNode),
                       },
                       '↗ 直达原文',
                     ),
@@ -543,7 +549,7 @@ export function createUpstreamBoardCanvas(deps = {}) {
                     type: 'button',
                     className: 'fm-upstream-act-btn is-primary',
                     disabled: busy,
-                    onClick: () => onExpandNode(selectedNode.nodeId, ''),
+                    onClick: () => onExpandNode(drawerNode.nodeId, ''),
                   },
                   '↖ 继续向上溯流',
                 ),
@@ -551,19 +557,20 @@ export function createUpstreamBoardCanvas(deps = {}) {
                   'button',
                   {
                     type: 'button',
-                    className: 'fm-upstream-act-btn' + (selectedNode.understood ? ' is-done' : ''),
-                    onClick: () => onToggleUnderstood(selectedNode.nodeId, !selectedNode.understood),
+                    className: 'fm-upstream-act-btn' + (drawerNode.understood ? ' is-done' : ''),
+                    onClick: () => onToggleUnderstood(drawerNode.nodeId, !drawerNode.understood),
                   },
-                  selectedNode.understood ? '✓ 已懂' : '✓ 我懂了',
+                  drawerNode.understood ? '✓ 已懂' : '✓ 我懂了',
                 ),
                 h(
                   'button',
                   {
                     type: 'button',
                     className: 'fm-upstream-act-btn',
-                    onClick: () => onEnterFocus(selectedNode.nodeId),
+                    onClick: () => onEnterFocus(drawerNode.nodeId),
                   },
-                  '📄 单卡精读',
+                  focusCardSvg(h, { size: 12 }),
+                  '单卡精读',
                 ),
                 !isOrigin
                   ? h(
@@ -572,7 +579,7 @@ export function createUpstreamBoardCanvas(deps = {}) {
                         type: 'button',
                         className: 'fm-upstream-act-btn is-danger',
                         disabled: busy,
-                        onClick: () => onDeleteNode(selectedNode.nodeId),
+                        onClick: () => onDeleteNode(drawerNode.nodeId),
                       },
                       '删除',
                     )
@@ -587,7 +594,7 @@ export function createUpstreamBoardCanvas(deps = {}) {
                     const q = String(followUpDraft || '').trim()
                     if (!q || busy) return
                     setFollowUpDraft('')
-                    onExpandNode(selectedNode.nodeId, q)
+                    onExpandNode(drawerNode.nodeId, q)
                   },
                 },
                 h('input', {

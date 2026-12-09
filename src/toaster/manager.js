@@ -1538,8 +1538,8 @@ export function createToasterManager(deps) {
                           if (typeof toasterClient.openExternal === 'function') toasterClient.openExternal(cfgPath)
                         },
                       },
-                      h('span', { className: 'fm-toaster-path-btn-ico' }, '📄'),
-                      h('span', { className: 'fm-toaster-path-btn-text' }, cfgPath),
+                      h('span', { className: 'fm-toaster-path-ico' }, '📄'),
+                      h('span', { className: 'fm-toaster-path-text' }, cfgPath),
                     )
                   : h('span', { className: 'fm-toaster-dev-meta' }, '保存后自动生成单卡 toaster.json'),
                 cfgDir
@@ -1612,8 +1612,8 @@ export function createToasterManager(deps) {
                                 }
                               },
                             },
-                            h('span', { className: 'fm-toaster-path-btn-ico' }, '🧩'),
-                            h('span', { className: 'fm-toaster-path-btn-text' }, codeEntry),
+                            h('span', { className: 'fm-toaster-path-ico' }, '🧩'),
+                            h('span', { className: 'fm-toaster-path-text' }, codeEntry),
                           )
                         : h(
                             'span',

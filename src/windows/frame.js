@@ -2105,6 +2105,7 @@ export function createWindowFrame(deps) {
                   lenses: prismAppliedLenses,
                   variant: 'toolbar',
                   theme: isGlassTheme ? 'glass' : 'solid',
+                  appearance: fullState && fullState.effectiveAppearance === 'light' ? 'light' : 'dark',
                   width: 20,
                   height: 15,
                 }),

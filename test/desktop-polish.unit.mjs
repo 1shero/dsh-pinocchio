@@ -687,7 +687,8 @@ function makeMemoryStorage(initial = {}) {
   const wpNodes = walk(wpTree)
   check(
     'wallpaper-panel-renders-3-presets',
-    wpNodes.filter((n) => n.props && n.props['data-fm-wallpaper-preset'] !== undefined).length === 3,
+    wpNodes.filter((n) => n.props && n.props['data-fm-wallpaper-preset'] !== undefined).length ===
+      WALLPAPER_PRESETS.length,
   )
   wpNodes.find((n) => n.props && n.props['data-fm-wallpaper-preset'] === '2').props.onClick()
   wpNodes.find((n) => n.props && n.props['data-fm-wallpaper-custom'] === 'wp-1').props.onClick()
