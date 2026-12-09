@@ -120,9 +120,29 @@ export function createToasterLiveStream(deps = {}) {
     }
   }
 
+  function syncEntryFormatted(entry) {
+    if (!entry || entry.closed) return
+    if (entry.dirty) {
+      entry.lines = formatLinesFromEntry(entry)
+      entry.activity = resolveActivityFromEntry(entry)
+      entry.dirty = false
+    }
+  }
+
+  function hasOtherOpenEntryForSession(sessionId, excludeEntry) {
+    if (!sessionId) return false
+    for (const other of entries.values()) {
+      if (other && other !== excludeEntry && !other.closed && other.sessionId === sessionId) {
+        return true
+      }
+    }
+    return false
+  }
+
   function scheduleNotify(entry) {
-    if (disposed) return
+    if (disposed || !entry || entry.closed) return
     if (throttleMs <= 0) {
+      syncEntryFormatted(entry)
       entry.lastEmit = now()
       notify()
       return
@@ -133,6 +153,7 @@ export function createToasterLiveStream(deps = {}) {
         clearTimeout(entry.emitTimer)
         entry.emitTimer = 0
       }
+      syncEntryFormatted(entry)
       entry.lastEmit = now()
       notify()
       return
@@ -141,6 +162,8 @@ export function createToasterLiveStream(deps = {}) {
       entry.emitTimer = setTimeout(
         () => {
           entry.emitTimer = 0
+          if (disposed || entry.closed) return
+          syncEntryFormatted(entry)
           entry.lastEmit = now()
           notify()
         },
@@ -163,7 +186,9 @@ export function createToasterLiveStream(deps = {}) {
     }
     if (entry.drainPumpStarted && rpc) {
       entry.drainPumpStarted = false
-      Promise.resolve(rpc('sessionStop', { sessionId: entry.sessionId })).catch(() => {})
+      if (!hasOtherOpenEntryForSession(entry.sessionId, entry)) {
+        Promise.resolve(rpc('sessionStop', { sessionId: entry.sessionId })).catch(() => {})
+      }
     }
     if (entry.handle && typeof entry.handle.close === 'function') {
       try {
@@ -202,12 +227,12 @@ export function createToasterLiveStream(deps = {}) {
       }
       entry.live = applyStreamFrame(entry.live, stream)
     } else if (kind === 'event') {
-      entry.live = applyProcessEvent(entry.live, classified.event)
+      const evRes = applyProcessEvent(entry.live, classified.event)
+      if (evRes && evRes.action === 'clear') entry.lastChunkKind = ''
     } else {
       return
     }
-    entry.lines = formatLinesFromEntry(entry)
-    entry.activity = resolveActivityFromEntry(entry)
+    entry.dirty = true
     scheduleNotify(entry)
   }
 
@@ -229,11 +254,25 @@ export function createToasterLiveStream(deps = {}) {
       try {
         if (!entry.drainPumpStarted) {
           await rpc('sessionFollow', { sessionId: entry.sessionId, activate: false })
-          if (disposed || entry.closed) return
+          if (disposed || entry.closed) {
+            if (!hasOtherOpenEntryForSession(entry.sessionId, entry)) {
+              Promise.resolve(rpc('sessionStop', { sessionId: entry.sessionId })).catch(() => {})
+            }
+            return
+          }
           entry.drainPumpStarted = true
         }
         const res = await rpc('sessionDrain', { sessionId: entry.sessionId, cursor: entry.drainCursor || 0 })
         if (!res || entry.closed) return
+        if (res.missing) {
+          entry.missingStreak = (entry.missingStreak || 0) + 1
+          if (entry.missingStreak >= 3) {
+            entry.drainPumpStarted = false
+            stopPoll()
+          }
+          return
+        }
+        entry.missingStreak = 0
         if (res.reset) {
           entry.drainCursor = 0
           entry.live = emptyAttempt()
@@ -241,7 +280,7 @@ export function createToasterLiveStream(deps = {}) {
         if (Number.isFinite(Number(res.cursor))) entry.drainCursor = Number(res.cursor)
         const frames = Array.isArray(res.frames) ? res.frames : Array.isArray(res.events) ? res.events : []
         for (const f of frames) applyFrame(entry, f)
-        if (res.finished && !res.missing) {
+        if (res.finished) {
           stopPoll()
         }
       } catch {
@@ -281,6 +320,8 @@ export function createToasterLiveStream(deps = {}) {
       drainStarted: false,
       drainPumpStarted: false,
       closed: false,
+      dirty: false,
+      missingStreak: 0,
       handle: null,
     }
     entries.set(jobId, entry)
@@ -385,6 +426,7 @@ export function createToasterLiveStream(deps = {}) {
   function getJobStream(jobId) {
     const entry = entries.get(String(jobId || ''))
     if (!entry) return { lines: [], activity: 'running' }
+    syncEntryFormatted(entry)
     return {
       lines: entry.lines.slice(-PROCESS_LINE_MAX),
       activity: entry.activity || 'running',
@@ -395,7 +437,9 @@ export function createToasterLiveStream(deps = {}) {
     const primary = primaryByToaster.get(String(toasterId || ''))
     if (!primary) return ''
     const entry = entries.get(primary.jobId)
-    return entry ? entry.activity || 'running' : 'running'
+    if (!entry) return 'running'
+    syncEntryFormatted(entry)
+    return entry.activity || 'running'
   }
 
   function subscribe(fn) {

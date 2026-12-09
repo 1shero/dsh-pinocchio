@@ -5,9 +5,10 @@
 // never share selection highlights. `state.selection` and `state.anchor` mirror
 // the currently focused surface for keyboard/clipboard/mutation commands.
 import { fmError, guard } from '../core/errors.js'
+import { isPathUnder, samePath as canonicalSamePath } from '../core/paths.js'
 
 function defaultSamePath(left, right) {
-  return String(left || '').toLowerCase() === String(right || '').toLowerCase()
+  return canonicalSamePath(left, right)
 }
 
 function resolveSurfaceId(state, targetId) {
@@ -58,18 +59,36 @@ export function surfaceAnchor(state, targetId) {
   return current.anchor || null
 }
 
+function remapPathValue(item, oldPath, newPath, samePath) {
+  if (!item || !oldPath || !newPath) return item
+  if (samePath(item, oldPath)) return newPath
+  if (isPathUnder(oldPath, item)) {
+    const cleanFrom = String(oldPath).replace(/[\\/]+$/, '')
+    const cleanTo = String(newPath).replace(/[\\/]+$/, '')
+    const tail = String(item)
+      .slice(cleanFrom.length)
+      .replace(/^[\\/]+/, '')
+    if (!tail) return cleanTo
+    const sep = cleanTo.indexOf('\\') >= 0 ? '\\' : '/'
+    return cleanTo + sep + tail
+  }
+  return item
+}
+
 function remapList(prevSel, prevAnchor, oldPath, newPath, samePath) {
   const list = Array.isArray(prevSel) ? prevSel : []
   const nextSel = []
   const seen = new Set()
   for (const item of list) {
-    const mapped = newPath && samePath(item, oldPath) ? newPath : item
-    const key = String(mapped || '').toLowerCase()
+    const mapped = remapPathValue(item, oldPath, newPath, samePath)
+    const key = String(mapped || '')
+      .replace(/\//g, '\\')
+      .toLowerCase()
     if (!mapped || seen.has(key)) continue
     seen.add(key)
     nextSel.push(mapped)
   }
-  const nextAnchor = newPath && prevAnchor && samePath(prevAnchor, oldPath) ? newPath : prevAnchor || null
+  const nextAnchor = prevAnchor ? remapPathValue(prevAnchor, oldPath, newPath, samePath) : null
   return { selection: nextSel, anchor: nextAnchor }
 }
 
@@ -90,11 +109,44 @@ export function remapSelectionInState(state, oldPath, newPath, samePath = defaul
     update.desktopSelection = desk.selection
     update.desktopAnchor = desk.anchor
   }
-  if (Array.isArray(current.windows) && current.windows.some((win) => win && Array.isArray(win.selection))) {
+  if (
+    Array.isArray(current.windows) &&
+    current.windows.some(
+      (win) =>
+        win &&
+        (Array.isArray(win.selection) ||
+          (Array.isArray(win.tabs) && win.tabs.some((t) => t && Array.isArray(t.selection)))),
+    )
+  ) {
     update.windows = current.windows.map((win) => {
-      if (!win || !Array.isArray(win.selection)) return win
-      const next = remapList(win.selection, win.anchor, oldPath, newPath, samePath)
-      return Object.assign({}, win, { selection: next.selection, anchor: next.anchor })
+      if (!win) return win
+      const next = Array.isArray(win.selection)
+        ? remapList(win.selection, win.anchor, oldPath, newPath, samePath)
+        : null
+      const patched = Object.assign({}, win)
+      if (next) {
+        patched.selection = next.selection
+        patched.anchor = next.anchor
+      }
+      if (Array.isArray(win.tabs)) {
+        patched.tabs = win.tabs.map((tab) => {
+          if (!tab) return tab
+          const tabSel = Array.isArray(tab.selection)
+            ? remapList(tab.selection, tab.anchor, oldPath, newPath, samePath)
+            : null
+          const mappedPreview = tab.previewPath
+            ? remapPathValue(tab.previewPath, oldPath, newPath, samePath)
+            : tab.previewPath
+          if (!tabSel && mappedPreview === tab.previewPath) return tab
+          return Object.assign(
+            {},
+            tab,
+            tabSel ? { selection: tabSel.selection, anchor: tabSel.anchor } : {},
+            mappedPreview !== tab.previewPath ? { previewPath: mappedPreview } : {},
+          )
+        })
+      }
+      return patched
     })
   }
   return update
@@ -104,7 +156,7 @@ export function remapSelectionInState(state, oldPath, newPath, samePath = defaul
 export function pruneSelectionInState(state, removedPaths, samePath = defaultSamePath) {
   const current = state && typeof state === 'object' ? state : {}
   const removed = Array.isArray(removedPaths) ? removedPaths : []
-  const isRemoved = (item) => removed.some((target) => samePath(item, target))
+  const isRemoved = (item) => removed.some((target) => samePath(item, target) || isPathUnder(target, item))
   const focused = pruneList(current.selection, current.anchor, isRemoved, samePath)
   const update = { selection: focused.selection, anchor: focused.anchor }
   if (Array.isArray(current.desktopSelection)) {
@@ -112,11 +164,43 @@ export function pruneSelectionInState(state, removedPaths, samePath = defaultSam
     update.desktopSelection = desk.selection
     update.desktopAnchor = desk.anchor
   }
-  if (Array.isArray(current.windows) && current.windows.some((win) => win && Array.isArray(win.selection))) {
+  if (
+    Array.isArray(current.windows) &&
+    current.windows.some(
+      (win) =>
+        win &&
+        (Array.isArray(win.selection) ||
+          (Array.isArray(win.tabs) && win.tabs.some((t) => t && Array.isArray(t.selection)))),
+    )
+  ) {
     update.windows = current.windows.map((win) => {
-      if (!win || !Array.isArray(win.selection)) return win
-      const next = pruneList(win.selection, win.anchor, isRemoved, samePath)
-      return Object.assign({}, win, { selection: next.selection, anchor: next.anchor })
+      if (!win) return win
+      const next = Array.isArray(win.selection) ? pruneList(win.selection, win.anchor, isRemoved, samePath) : null
+      const patched = Object.assign({}, win)
+      if (next) {
+        patched.selection = next.selection
+        patched.anchor = next.anchor
+      }
+      if (patched.previewPath && isRemoved(patched.previewPath)) {
+        patched.previewPath = ''
+        patched.previewData = null
+        patched.previewDiffData = null
+      }
+      if (Array.isArray(win.tabs)) {
+        patched.tabs = win.tabs.map((tab) => {
+          if (!tab) return tab
+          const tabSel = Array.isArray(tab.selection) ? pruneList(tab.selection, tab.anchor, isRemoved, samePath) : null
+          const nextPreviewPath = tab.previewPath && isRemoved(tab.previewPath) ? '' : tab.previewPath
+          if (!tabSel && nextPreviewPath === tab.previewPath) return tab
+          return Object.assign(
+            {},
+            tab,
+            tabSel ? { selection: tabSel.selection, anchor: tabSel.anchor } : {},
+            nextPreviewPath !== tab.previewPath ? { previewPath: nextPreviewPath } : {},
+          )
+        })
+      }
+      return patched
     })
   }
   return update
@@ -235,7 +319,7 @@ export function createSelectionService(deps) {
 
   function ensureSelected(path, targetId) {
     const sid = resolveSurfaceId(getState(), targetId)
-    if (getSelection(sid).indexOf(path) < 0) selectOnly(path, sid)
+    if (!getSelection(sid).some((p) => defaultSamePath(p, path))) selectOnly(path, sid)
   }
 
   function clearSelection(targetId) {
@@ -288,16 +372,16 @@ export function createSelectionService(deps) {
   function toggleSelected(path, targetId) {
     const sid = resolveSurfaceId(getState(), targetId)
     const current = getSelection(sid)
-    const has = current.indexOf(path) >= 0
-    setSelection(has ? current.filter((item) => item !== path) : current.concat([path]), path, sid)
+    const has = current.some((item) => defaultSamePath(item, path))
+    setSelection(has ? current.filter((item) => !defaultSamePath(item, path)) : current.concat([path]), path, sid)
     refreshPreviewForSelection(sid)
   }
 
   function selectRangeTo(path, ordered, targetId) {
     const sid = resolveSurfaceId(getState(), targetId)
     const anchor = getAnchor(sid)
-    const from = ordered.findIndex((entry) => entry.path === anchor)
-    const to = ordered.findIndex((entry) => entry.path === path)
+    const from = ordered.findIndex((entry) => entry && defaultSamePath(entry.path, anchor))
+    const to = ordered.findIndex((entry) => entry && defaultSamePath(entry.path, path))
     if (from < 0 || to < 0) return selectOnly(path, sid)
     const low = Math.min(from, to)
     const high = Math.max(from, to)

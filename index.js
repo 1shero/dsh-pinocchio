@@ -22,6 +22,7 @@ import {
   statMeta,
   thumb,
   index as searchTree,
+  validateSingleEntryName,
   archive,
   ensureDirectory,
 } from './lib/core.js'
@@ -39,7 +40,7 @@ import { classifyPreview, previewActive, readTextLineWindow, textReadLimit } fro
 import { aiActive } from './lib/ai.js'
 import { workspaceManagerActive } from './lib/workspace-manager.js'
 import { balanceActive } from './lib/balance.js'
-import { toasterActive } from './lib/toaster.js'
+import { onToasterActiveChange, toasterActive } from './lib/toaster.js'
 import { prismActive } from './lib/prism.js'
 import { upstreamActive } from './lib/upstream.js'
 import { pdfError, renderPdfPreview } from './lib/pdf.js'
@@ -1029,6 +1030,13 @@ export async function executeSlashCommand(input) {
 }
 
 function prepareToasterFileMutation(paths) {
+  if (dirWatchService && typeof dirWatchService.releasePaths === 'function') {
+    try {
+      dirWatchService.releasePaths(paths)
+    } catch {
+      /* best effort */
+    }
+  }
   if (toasterService && typeof toasterService.prepareFileMutation === 'function') {
     try {
       toasterService.prepareFileMutation(paths)
@@ -1160,7 +1168,7 @@ async function pasteInto(body) {
   if (steps.length > 0) pushHistory(historyEntry('paste', steps, mode === 'move' ? '移动' : '复制'))
   const moved = steps.filter((s) => s.kind === 'move').map((s) => ({ from: s.from, to: s.to }))
   const added = steps.map((s) => s.to).filter(Boolean)
-  if (moved.length > 0 || added.length > 0) {
+  if (moved.length > 0 || added.length > 0 || (mode === 'move' && sources.length > 0)) {
     await notifyToasterFileMutation({ moved, deleted: [], added })
   }
   return { mode, destination: body.destination, done, failed }
@@ -1239,9 +1247,10 @@ async function applyStep(step, forward, options = {}) {
   }
   if (step.kind === 'trash') {
     if (forward) {
-      const rec = await trash.trash(step.path, { signal, onProgress })
+      const targetPath = options && options.overridePath ? options.overridePath : step.path
+      const rec = await trash.trash(targetPath, { signal, onProgress })
       if (rec && rec.id) step.id = rec.id
-      return step.path
+      return targetPath
     }
     const restored = await trash.restore(step.id, { signal, onProgress })
     return restored.destination
@@ -2227,22 +2236,34 @@ async function dispatch(action, payload) {
     case 'historyState':
       return { undo: HISTORY.undo.length, redo: HISTORY.redo.length }
     case 'newFolder': {
-      const directory = String(body.dir || '')
-      const name = String(body.name || '新建文件夹').trim()
+      const directory = String(body.dir || '').trim()
       if (!directory) throw new Error('缺少目录')
-      if (!name || /[\\/:*?"<>|]/.test(name)) throw new Error('名称包含非法字符 \\ / : * ? " < > |')
-      const target = path.join(path.resolve(directory), name)
-      await rawFsp.mkdir(target, { recursive: false })
+      const name = validateSingleEntryName(body.name || '新建文件夹', 'newFolder')
+      const resolvedDir = path.resolve(directory)
+      const target = path.join(resolvedDir, name)
+      beginToasterInAppWrite([resolvedDir])
+      try {
+        await rawFsp.mkdir(target, { recursive: false })
+      } finally {
+        endToasterInAppWrite([resolvedDir])
+      }
+      await notifyToasterFileMutation({ moved: [], deleted: [], added: [target] })
       return { path: target }
     }
     case 'newFile': {
-      const directory = String(body.dir || '')
-      const name = String(body.name || '新建文本文档.txt').trim()
+      const directory = String(body.dir || '').trim()
       if (!directory) throw new Error('缺少目录')
-      if (!name || /[\\/:*?"<>|]/.test(name)) throw new Error('名称包含非法字符 \\ / : * ? " < > |')
-      const target = path.join(path.resolve(directory), name)
-      // 'wx' fails instead of overwriting an existing file.
-      await rawFsp.writeFile(target, '', { encoding: 'utf8', flag: 'wx' })
+      const name = validateSingleEntryName(body.name || '新建文本文档.txt', 'newFile')
+      const resolvedDir = path.resolve(directory)
+      const target = path.join(resolvedDir, name)
+      beginToasterInAppWrite([resolvedDir])
+      try {
+        // 'wx' fails instead of overwriting an existing file.
+        await rawFsp.writeFile(target, '', { encoding: 'utf8', flag: 'wx' })
+      } finally {
+        endToasterInAppWrite([resolvedDir])
+      }
+      await notifyToasterFileMutation({ moved: [], deleted: [], added: [target] })
       return { path: target }
     }
     case 'openTerminal': {
@@ -2299,14 +2320,18 @@ async function dispatch(action, payload) {
     case 'list':
       return listTree(body.path)
     case 'rename': {
+      const parentDir = body.path ? path.dirname(path.resolve(String(body.path))) : ''
       prepareToasterFileMutation([body.path])
+      if (parentDir) beginToasterInAppWrite([parentDir])
       let renamed = null
       try {
         renamed = await renameTree(body.path, body.name, { conflict: body.conflict })
       } catch (error) {
+        if (parentDir) endToasterInAppWrite([parentDir])
         await notifyToasterFileMutation({})
         throw error
       }
+      if (parentDir) endToasterInAppWrite([parentDir])
       pushHistory(historyEntry('rename', [{ kind: 'rename', from: body.path, to: renamed.destination }], '重命名'))
       await notifyToasterFileMutation({ moved: [{ from: body.path, to: renamed.destination }], deleted: [] })
       return renamed
@@ -2356,7 +2381,7 @@ async function dispatch(action, payload) {
           ? [{ from: result.source || body.source, to: result.destination }]
           : []
       const added = result && result.destination && !result.skipped ? [result.destination] : []
-      if (moved.length > 0 || added.length > 0) {
+      if (moved.length > 0 || added.length > 0 || mode === 'move') {
         await notifyToasterFileMutation({ moved, deleted: [], added })
       }
       return result
@@ -3702,6 +3727,8 @@ async function dispatch(action, payload) {
       if (renamed.length > 0) {
         pushHistory(historyEntry('batchRename', [{ kind: 'batchRename', pairs: renamed }], '批量重命名'))
         await notifyToasterFileMutation({ moved: renamed, deleted: [], added: [] })
+      } else if (sources.length > 0) {
+        await notifyToasterFileMutation({})
       }
       return { renamed }
     }
@@ -4442,6 +4469,15 @@ export function apply(ctx) {
   const chatForActivation = supervisorChatService
   const balanceForActivation = balanceService
   const toasterForActivation = toasterService
+  let unsubscribeToasterActive = onToasterActiveChange((active) => {
+    if (
+      toasterService === toasterForActivation &&
+      toasterForActivation &&
+      typeof toasterForActivation.syncActiveState === 'function'
+    ) {
+      toasterForActivation.syncActiveState(active)
+    }
+  })
   const prismForActivation = prismService
   const upstreamForActivation = upstreamService
   const turnSummaryServiceForActivation = aiTurnSummaryService
@@ -4593,6 +4629,14 @@ function activate(
       if (balanceService === balanceForActivation) balanceService = null
     }
     if (toasterForActivation) {
+      if (unsubscribeToasterActive) {
+        try {
+          unsubscribeToasterActive()
+        } catch {
+          /* Best effort. */
+        }
+        unsubscribeToasterActive = null
+      }
       try {
         toasterForActivation.dispose()
       } catch {
@@ -4659,6 +4703,9 @@ function activate(
       appendLog,
       handle,
       resolveWallpaper: (id) => wallpaperStore.resolveFile(id),
+      beforeOverwrite: (paths) => prepareToasterFileMutation(paths),
+      beginWrite: (dirs) => beginToasterInAppWrite(dirs),
+      endWrite: (dirs) => endToasterInAppWrite(dirs),
       onUploaded: async ({ path: filePath, dir }) => {
         if (filePath) {
           pushHistory(historyEntry('upload', [{ kind: 'created', path: filePath }], '拖入导入'))

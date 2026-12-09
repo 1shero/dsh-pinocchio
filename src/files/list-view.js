@@ -77,12 +77,14 @@ export function createFileList(deps) {
     const virtualSlice = props.virtualSlice && props.virtualSlice.virtualized ? props.virtualSlice : null
     const visibleRows = virtualSlice ? sourceRows.slice(virtualSlice.startIndex, virtualSlice.endIndex) : sourceRows
 
-    function renderRow(row) {
+    function renderRow(row, localIdx) {
       const entry = row && row.entry ? row.entry : row
+      const absIdx = (virtualSlice ? virtualSlice.startIndex : 0) + localIdx
       return h(entryItem.EntryItem, {
         key: entry.path,
         entry,
         list: true,
+        zebraOdd: absIdx % 2 === 0,
         depth: row && typeof row.depth === 'number' ? row.depth : 0,
         expanded: Boolean(row && row.expanded),
         treeLoading: Boolean(row && row.loading),

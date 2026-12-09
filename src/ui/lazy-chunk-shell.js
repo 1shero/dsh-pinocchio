@@ -38,7 +38,9 @@ export function createLazyChunkShell(deps) {
         return undefined
       }
       let alive = true
-      setSnap({ status: 'loading', mod: null, error: '' })
+      setSnap((prev) =>
+        prev && prev.mod ? { status: 'ready', mod: prev.mod, error: '' } : { status: 'loading', mod: null, error: '' },
+      )
       chunkLoader
         .loadChunk(name)
         .then((mod) => {
@@ -50,7 +52,11 @@ export function createLazyChunkShell(deps) {
         })
         .catch((err) => {
           if (!alive) return
-          setSnap({ status: 'error', mod: null, error: String((err && err.message) || err || '加载失败') })
+          setSnap((prev) =>
+            prev && prev.mod
+              ? prev
+              : { status: 'error', mod: null, error: String((err && err.message) || err || '加载失败') },
+          )
         })
       return () => {
         alive = false

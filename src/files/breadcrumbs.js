@@ -4,10 +4,11 @@ import { baseName } from '../core/paths.js'
 import { formatDiskBytes } from '../core/format.js'
 
 function normKey(value) {
-  return String(value || '')
+  const raw = String(value || '')
     .replace(/\//g, '\\')
-    .replace(/\\+$/, '')
     .toLowerCase()
+  if (raw === '\\') return '\\'
+  return raw.replace(/\\+$/, '')
 }
 
 /**
@@ -15,12 +16,19 @@ function normKey(value) {
  * ancestor segments `{ label, path }`.
  */
 export function splitPathBreadcrumbs(rawPath) {
-  const input = String(rawPath || '').trim()
+  let input = String(rawPath || '').trim()
   if (!input) return []
 
-  // UNC path: \\server\share\sub\dir
-  if (/^\\\\[^\\]+\\[^\\]+/.test(input)) {
-    const clean = input.replace(/\\+$/, '')
+  // Strip Windows extended-length prefix (`\\?\UNC\...` -> `\\...`, `\\?\C:\...` -> `C:\...`).
+  if (/^\\\\\?\\UNC\\/i.test(input)) {
+    input = '\\\\' + input.slice(8)
+  } else if (/^\\\\\?\\[A-Za-z]:/.test(input)) {
+    input = input.slice(4)
+  }
+
+  // UNC path: \\server\share\sub\dir or //server/share/sub/dir (mixed slashes normalized)
+  if (/^(?:\\\\|\/\/)[^\\/]+[\\/][^\\/]+/.test(input)) {
+    const clean = input.replace(/\//g, '\\').replace(/\\+$/, '')
     const parts = clean.slice(2).split('\\').filter(Boolean)
     if (parts.length < 2) return [{ label: clean, path: clean }]
     const root = '\\\\' + parts[0] + '\\' + parts[1]
@@ -33,8 +41,8 @@ export function splitPathBreadcrumbs(rawPath) {
     return out
   }
 
-  // Windows drive path: C:\Users\Name\...
-  if (/^[A-Za-z]:/.test(input)) {
+  // Windows drive path: C:\Users\Name\... or C: (drive root), reject drive-relative `C:foo`.
+  if (/^[A-Za-z]:(?:[\\/]|$)/.test(input)) {
     const normalized = input.replace(/\//g, '\\').replace(/\\+$/, '')
     const parts = normalized.split('\\').filter(Boolean)
     if (parts.length === 0) return []
@@ -48,7 +56,7 @@ export function splitPathBreadcrumbs(rawPath) {
     return out
   }
 
-  // POSIX path: /Users/name/...
+  // POSIX path: /Users/name/... (excluding single-segment leading `//host` without share)
   if (input.startsWith('/')) {
     const clean = input.replace(/\/+$/, '')
     if (!clean) return [{ label: '/', path: '/' }]

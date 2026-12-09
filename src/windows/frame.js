@@ -42,6 +42,7 @@ import {
   sortLensesByVisibleSpectrum,
 } from '../prism/state.js'
 import { useFlipList } from '../ui/flip-motion.js'
+import { notifyOverlayScrollbarHide, notifyOverlayScrollbarSync } from '../ui/overlay-scrollbar.js'
 import { usePresence } from '../ui/presence.js'
 
 export function approxChromeTextPx(text) {
@@ -187,6 +188,7 @@ export function createWindowFrame(deps) {
   const onOpenSidechatHistoryMenu =
     typeof deps.onOpenSidechatHistoryMenu === 'function' ? deps.onOpenSidechatHistoryMenu : null
   const onSearchRecursive = typeof deps.onSearchRecursive === 'function' ? deps.onSearchRecursive : null
+  const onCancelSearch = typeof deps.onCancelSearch === 'function' ? deps.onCancelSearch : null
   const onSpringOpenFolder = typeof deps.onSpringOpenFolder === 'function' ? deps.onSpringOpenFolder : null
   const copyText = typeof deps.copyText === 'function' ? deps.copyText : null
   const workspaceFolders = deps.workspaceFolders || null
@@ -277,9 +279,11 @@ export function createWindowFrame(deps) {
     const fileBodyInnerRef = React.useRef(null)
     const tabHoverTimerRef = React.useRef(0)
     const tabHoverIdRef = React.useRef('')
+    const tabDragCleanupRef = React.useRef(null)
     const crumbSpringTimerRef = React.useRef(0)
     const crumbSpringPathRef = React.useRef('')
     const zoomHudTimerRef = React.useRef(0)
+    const prevVirtualizedRef = React.useRef(false)
     const [locPopOpen, setLocPopOpen] = React.useState(false)
     const [locPopPos, setLocPopPos] = React.useState({ left: 12, top: 76 })
     const [viewZoomPopOpen, setViewZoomPopOpen] = React.useState(false)
@@ -289,9 +293,13 @@ export function createWindowFrame(deps) {
     const [zoomHudText, setZoomHudText] = React.useState('')
     const [activeColIdx, setActiveColIdx] = React.useState(0)
     const pathDrafts = viewState && viewState.pathDrafts ? viewState.pathDrafts : null
-    const readSavedFileScrollTop = () => {
+    const winScrollKey = (modeOverride) => {
+      const m = modeOverride || (win.viewMode === 'list' ? 'list' : win.viewMode === 'column' ? 'column' : 'grid')
+      return String(win.id || '') + '|' + String(win.activeTabId || '') + '|' + m + '|' + String(win.path || '')
+    }
+    const readSavedFileScrollTop = (modeOverride) => {
       if (!scrollMemory || !win || !win.id) return 0
-      const saved = scrollMemory.get(win.id + '|' + win.path)
+      const saved = scrollMemory.get(winScrollKey(modeOverride)) || scrollMemory.get(win.id + '|' + win.path)
       const top = saved && typeof saved === 'object' ? Number(saved.top) : Number(saved)
       return Number.isFinite(top) && top > 0 ? top : 0
     }
@@ -425,20 +433,13 @@ export function createWindowFrame(deps) {
 
     const fileBodyRef = React.useRef(null)
 
-    // Attach iOS-style rubber-band elastic overscroll to Grid & List views.
-    React.useEffect(() => {
-      const scroller = fileBodyRef.current
-      const inner = fileBodyInnerRef.current
-      if (!scroller || !inner) return undefined
-      return attachElasticScroll(scroller, inner, {
-        axis: 'y',
-        isReducedMotion,
-      })
-    }, [win.id, win.viewMode, win.kind])
-
     React.useEffect(() => {
       return () => {
         if (tabHoverTimerRef.current) clearTimeout(tabHoverTimerRef.current)
+        if (tabDragCleanupRef.current) {
+          tabDragCleanupRef.current()
+          tabDragCleanupRef.current = null
+        }
         if (crumbSpringTimerRef.current) clearTimeout(crumbSpringTimerRef.current)
         if (zoomHudTimerRef.current) clearTimeout(zoomHudTimerRef.current)
       }
@@ -452,51 +453,6 @@ export function createWindowFrame(deps) {
         setZoomHudText('')
       }, 1200)
     }
-
-    // Track file-body viewport dimensions so virtualized grid/list slicing matches layout.
-    React.useEffect(() => {
-      const node = fileBodyRef.current
-      if (!node) return undefined
-      const measure = () => {
-        const nextW = Number(node.clientWidth) || 380
-        const nextH = Number(node.clientHeight) || 360
-        setBodySize((prev) =>
-          prev && prev.width === nextW && prev.height === nextH ? prev : { width: nextW, height: nextH },
-        )
-      }
-      measure()
-      if (typeof ResizeObserver === 'undefined') return undefined
-      const observer = new ResizeObserver(measure)
-      observer.observe(node)
-      return () => observer.disconnect()
-    }, [win.id, win.path, win.viewMode, win.sidebarExpanded, win.prismOpen, win.w, win.h])
-
-    React.useEffect(() => {
-      const savedFileScrollTop = readSavedFileScrollTop()
-      setVirtScrollTop(savedFileScrollTop)
-      return () => {
-        if (virtRafRef.current && typeof cancelAnimationFrame === 'function') {
-          cancelAnimationFrame(virtRafRef.current)
-          virtRafRef.current = 0
-        }
-      }
-    }, [win.id, win.path, win.viewMode])
-
-    // Re-renders (z-order changes, toasts) rebuild the body node, which resets
-    // scrollTop/scrollLeft. Restore from memory after every render of this window.
-    React.useEffect(() => {
-      const node = bodyNodes.get(win.id)
-      const saved = scrollMemory.get(win.id + '|' + win.path)
-      if (!node || saved === undefined || saved === null) return
-      const top = typeof saved === 'number' ? saved : Number(saved.top)
-      const left = typeof saved === 'number' ? null : Number(saved.left)
-      if (Number.isFinite(top) && Math.abs(node.scrollTop - top) > 1) {
-        node.scrollTop = top
-      }
-      if (left !== null && Number.isFinite(left) && Math.abs(node.scrollLeft - left) > 1) {
-        node.scrollLeft = left
-      }
-    })
 
     const isTrash = win.kind === 'trash'
     const entries = win.entries || []
@@ -635,8 +591,13 @@ export function createWindowFrame(deps) {
     const effectiveViewMode = viewMode === 'column' && searchActiveEarly ? 'list' : viewMode
     const listTreeRows =
       !isTrash && effectiveViewMode === 'list' && !searchActiveEarly
-        ? flattenListTree(visibleRaw, expandedDirs, dirEntriesCache, (list) =>
-            fileList.sortEntries(list, sortKey, sortDir, dirsFirst),
+        ? flattenListTree(ordered, expandedDirs, dirEntriesCache, (list) =>
+            fileList.sortEntries(
+              filterWindowEntries(list, { showHidden, query: '', typeFilter: searchType }),
+              sortKey,
+              sortDir,
+              dirsFirst,
+            ),
           )
         : null
     const flatOrderedEntries = listTreeRows ? listTreeRows.map((row) => row.entry) : ordered
@@ -653,6 +614,80 @@ export function createWindowFrame(deps) {
             cols: gridCols,
             rowHeight: effectiveViewMode === 'grid' ? winZoom.cellH + 6 : undefined,
           })
+
+    React.useEffect(() => {
+      const scroller = fileBodyRef.current
+      const inner = fileBodyInnerRef.current
+      if (!scroller || !inner) return undefined
+      return attachElasticScroll(scroller, inner, {
+        axis: 'y',
+        isReducedMotion,
+      })
+    }, [win.id, win.activeTabId, effectiveViewMode, win.kind, prismOpen, filesVisible])
+
+    const prevBodySizeRef = React.useRef({ width: 0, height: 0 })
+    React.useEffect(() => {
+      const node = fileBodyRef.current
+      if (!node) return undefined
+      const measure = () => {
+        const nextW = Number(node.clientWidth) || 380
+        const nextH = Number(node.clientHeight) || 360
+        const prevMeasured = prevBodySizeRef.current
+        const resized = prevMeasured.width > 0 && (prevMeasured.width !== nextW || prevMeasured.height !== nextH)
+        prevBodySizeRef.current = { width: nextW, height: nextH }
+        setBodySize((prev) =>
+          prev && prev.width === nextW && prev.height === nextH ? prev : { width: nextW, height: nextH },
+        )
+        if (resized) notifyOverlayScrollbarSync(node)
+      }
+      measure()
+      if (typeof ResizeObserver === 'undefined') return undefined
+      const observer = new ResizeObserver(measure)
+      observer.observe(node)
+      return () => observer.disconnect()
+    }, [
+      win.id,
+      win.activeTabId,
+      win.path,
+      effectiveViewMode,
+      win.sidebarExpanded,
+      prismOpen,
+      filesVisible,
+      win.w,
+      win.h,
+    ])
+
+    React.useEffect(() => {
+      const savedFileScrollTop = readSavedFileScrollTop(effectiveViewMode)
+      setVirtScrollTop(savedFileScrollTop)
+      return () => {
+        if (virtRafRef.current && typeof cancelAnimationFrame === 'function') {
+          cancelAnimationFrame(virtRafRef.current)
+          virtRafRef.current = 0
+        }
+      }
+    }, [win.id, win.activeTabId, win.path, effectiveViewMode])
+
+    React.useEffect(() => {
+      const node = bodyNodes.get(win.id)
+      const transitioning = Boolean(virtSlice.virtualized && !prevVirtualizedRef.current)
+      prevVirtualizedRef.current = Boolean(virtSlice.virtualized)
+      if (!node) return
+      if (transitioning && node.scrollTop > 0) {
+        setVirtScrollTop(node.scrollTop)
+      }
+      const saved = scrollMemory.get(winScrollKey(effectiveViewMode)) || scrollMemory.get(win.id + '|' + win.path)
+      if (saved === undefined || saved === null) return
+      const top = typeof saved === 'number' ? saved : Number(saved.top)
+      const left = typeof saved === 'number' ? null : Number(saved.left)
+      if (Number.isFinite(top) && Math.abs(node.scrollTop - top) > 1) {
+        node.scrollTop = top
+      }
+      if (left !== null && Number.isFinite(left) && Math.abs(node.scrollLeft - left) > 1) {
+        node.scrollLeft = left
+      }
+    }, [win.id, win.activeTabId, win.path, effectiveViewMode, prismOpen, filesVisible, virtSlice.virtualized])
+
     const visibleOrderedForFlip = virtSlice.virtualized
       ? flatOrderedEntries.slice(virtSlice.startIndex, virtSlice.endIndex)
       : flatOrderedEntries
@@ -670,9 +705,11 @@ export function createWindowFrame(deps) {
       '|' +
       String(win.path || '') +
       '|' +
-      viewMode +
+      effectiveViewMode +
       '|' +
-      (viewMode === 'grid' ? String(gridCols) : '1') +
+      (effectiveViewMode === 'grid' ? String(gridCols) : '1') +
+      '|' +
+      (virtSlice.virtualized ? virtSlice.startIndex + ':' + virtSlice.endIndex : 'all') +
       '|' +
       (openingAnim ? 'o1' : 'o0')
     useFlipList({
@@ -680,7 +717,7 @@ export function createWindowFrame(deps) {
       containerRef: fileBodyRef,
       orderSignature: fileOrderSignature,
       contextKey: fileFlipContextKey,
-      axis: viewMode === 'list' ? 'y' : 'both',
+      axis: effectiveViewMode === 'list' ? 'y' : 'both',
       maxEnterItems: virtSlice.virtualized ? 48 : 16,
       disabled: isTrash || prismOpen || !filesVisible || win.entries === null || Boolean(getState().renaming),
     })
@@ -782,6 +819,24 @@ export function createWindowFrame(deps) {
     const sidebarPres = usePresence(React, sidebarOpenNow, 155)
     const sidebarInitialOpenRef = React.useRef(sidebarOpenNow)
     if (!sidebarOpenNow) sidebarInitialOpenRef.current = false
+    const prevSidebarStateRef = React.useRef({
+      closing: Boolean(sidebarPres.closing),
+      expanded: Boolean(win.sidebarExpanded),
+    })
+    if (React && typeof React.useLayoutEffect === 'function') {
+      React.useLayoutEffect(() => {
+        const curClosing = Boolean(sidebarPres.closing)
+        const curExpanded = Boolean(win.sidebarExpanded)
+        const prev = prevSidebarStateRef.current
+        if (prev.closing === curClosing && prev.expanded === curExpanded) return
+        prevSidebarStateRef.current = { closing: curClosing, expanded: curExpanded }
+        const bodyEl = fileBodyRef.current
+        if (!bodyEl) return
+        const stageEl =
+          (typeof bodyEl.closest === 'function' && bodyEl.closest('.fm-file-stage')) || bodyEl.parentElement || bodyEl
+        notifyOverlayScrollbarHide(stageEl)
+      }, [sidebarPres.closing, Boolean(win.sidebarExpanded)])
+    }
 
     function togglePane(id) {
       if (isTrash) return
@@ -1095,11 +1150,12 @@ export function createWindowFrame(deps) {
     }
 
     function selectedPath(path) {
-      return windowSelection().indexOf(path) >= 0
+      return windowSelection().some((p) => samePath(p, path))
     }
 
     function renamingFor(path) {
-      return getState().renaming && getState().renaming.path === path ? getState().renaming : null
+      const r = getState().renaming
+      return r && samePath(r.path, path) ? r : null
     }
 
     function selectEntry(event, item) {
@@ -1400,7 +1456,14 @@ export function createWindowFrame(deps) {
       })
     }
 
+    function isTextControlTarget(target) {
+      if (!target) return false
+      const tag = String(target.tagName || '').toUpperCase()
+      return tag === 'INPUT' || tag === 'TEXTAREA' || Boolean(target.isContentEditable)
+    }
+
     function suppressContextMenu(event) {
+      if (event && isTextControlTarget(event.target)) return
       if (event) {
         if (typeof event.preventDefault === 'function') event.preventDefault()
         if (typeof event.stopPropagation === 'function') event.stopPropagation()
@@ -1449,13 +1512,27 @@ export function createWindowFrame(deps) {
           },
         },
       ]
-      if (openWindow && tab.path) {
+      const canTearOff = Boolean(list.length > 1 && tabActions && typeof tabActions.tearOffTab === 'function')
+      const canFallbackOpen = Boolean(
+        list.length > 1 && openWindow && tab.path && tabActions && typeof tabActions.closeTab === 'function',
+      )
+      if (canTearOff || canFallbackOpen || (openWindow && tab.path)) {
         items.push(
           { separator: true },
           {
             id: 'file-tab.open-new-window',
             label: '在新窗口打开',
-            onClick: () => openWindow(tab.path),
+            disabled: !canTearOff && !canFallbackOpen,
+            onClick: () => {
+              if (tabActions && typeof tabActions.tearOffTab === 'function') {
+                tabActions.tearOffTab(win.id, tab.id)
+                return
+              }
+              if (openWindow && tab.path) {
+                openWindow(tab.path)
+                if (tabActions && typeof tabActions.closeTab === 'function') tabActions.closeTab(win.id, tab.id)
+              }
+            },
           },
         )
       }
@@ -1521,6 +1598,7 @@ export function createWindowFrame(deps) {
     }
 
     function openBreadcrumbBlankMenu(event) {
+      if (event && isTextControlTarget(event.target)) return
       if (event) {
         if (typeof event.preventDefault === 'function') event.preventDefault()
         if (typeof event.stopPropagation === 'function') event.stopPropagation()
@@ -1721,13 +1799,7 @@ export function createWindowFrame(deps) {
           : toolbarResponsive.prismIconOnly
             ? '1'
             : '0',
-        onContextMenu: (event) => {
-          if (event) {
-            if (typeof event.preventDefault === 'function') event.preventDefault()
-            if (typeof event.stopPropagation === 'function') event.stopPropagation()
-          }
-          patch({ menu: null })
-        },
+        onContextMenu: suppressContextMenu,
       },
       !isTrash
         ? h(
@@ -1983,11 +2055,13 @@ export function createWindowFrame(deps) {
                     onKeyDown: (event) => {
                       event.stopPropagation()
                       if (event.key === 'Escape') {
+                        if (onCancelSearch) onCancelSearch(win.id)
                         patchWindow(win.id, {
                           searchQuery: '',
                           searchRecursive: false,
                           searchType: 'all',
                           searchResults: null,
+                          searchLoading: false,
                         })
                         if (event.currentTarget && typeof event.currentTarget.blur === 'function')
                           event.currentTarget.blur()
@@ -2003,11 +2077,13 @@ export function createWindowFrame(deps) {
                           title: '清除搜索',
                           onClick: (event) => {
                             event.stopPropagation()
+                            if (onCancelSearch) onCancelSearch(win.id)
                             patchWindow(win.id, {
                               searchQuery: '',
                               searchRecursive: false,
                               searchType: 'all',
                               searchResults: null,
+                              searchLoading: false,
                             })
                           },
                         },
@@ -2149,6 +2225,10 @@ export function createWindowFrame(deps) {
       if (event.target && typeof event.target.closest === 'function' && event.target.closest('.fm-file-tab-close')) {
         return
       }
+      if (tabDragCleanupRef.current) {
+        tabDragCleanupRef.current()
+        tabDragCleanupRef.current = null
+      }
       const startX = event.clientX
       const startY = event.clientY
       const stripEl =
@@ -2157,10 +2237,24 @@ export function createWindowFrame(deps) {
       let ghostEl = null
       let currentMergeWinId = null
       let lastInsertIdx = tabIdx
+      let closed = false
 
       function cleanupGhost() {
         if (ghostEl && ghostEl.parentNode) ghostEl.parentNode.removeChild(ghostEl)
         ghostEl = null
+      }
+
+      function removeListenersAndUi() {
+        if (closed) return
+        closed = true
+        window.removeEventListener('pointermove', onMove, true)
+        window.removeEventListener('pointerup', onEnd, true)
+        window.removeEventListener('pointercancel', onCancel, true)
+        window.removeEventListener('blur', onCancel)
+        if (tabDragCleanupRef.current === onCancel) tabDragCleanupRef.current = null
+        if (shield && typeof shield.hide === 'function') shield.hide()
+        cleanupGhost()
+        if (typeof tabActions.setMergeTarget === 'function') tabActions.setMergeTarget(null)
       }
 
       function findMergeWin(cx, cy) {
@@ -2237,15 +2331,15 @@ export function createWindowFrame(deps) {
         }
       }
 
+      const onCancel = () => {
+        dragging = false
+        removeListenersAndUi()
+      }
+
       const onEnd = (endEvt) => {
-        window.removeEventListener('pointermove', onMove, true)
-        window.removeEventListener('pointerup', onEnd, true)
-        window.removeEventListener('pointercancel', onEnd, true)
-        window.removeEventListener('blur', onEnd)
-        if (shield && typeof shield.hide === 'function') shield.hide()
-        cleanupGhost()
-        if (typeof tabActions.setMergeTarget === 'function') tabActions.setMergeTarget(null)
-        if (!dragging) return
+        const wasDragging = dragging
+        removeListenersAndUi()
+        if (!wasDragging) return
 
         const cx = endEvt ? endEvt.clientX : startX
         const cy = endEvt ? endEvt.clientY : startY
@@ -2270,10 +2364,11 @@ export function createWindowFrame(deps) {
         }
       }
 
+      tabDragCleanupRef.current = onCancel
       window.addEventListener('pointermove', onMove, true)
       window.addEventListener('pointerup', onEnd, true)
-      window.addEventListener('pointercancel', onEnd, true)
-      window.addEventListener('blur', onEnd)
+      window.addEventListener('pointercancel', onCancel, true)
+      window.addEventListener('blur', onCancel)
     }
 
     function renderFilePanel(order) {
@@ -2367,6 +2462,10 @@ export function createWindowFrame(deps) {
                       const hasInternal = Boolean(drag && !drag.isEmpty())
                       const isExt = isExternalFileDrag(event, hasInternal)
                       if (!hasInternal && !isExt) return
+                      if (!isExt && (!tab.path || drag.blocked(tab.path))) {
+                        if (event.currentTarget) event.currentTarget.classList.remove('fm-drop')
+                        return
+                      }
                       event.preventDefault()
                       event.stopPropagation()
                       if (event.dataTransfer) event.dataTransfer.dropEffect = isExt || event.ctrlKey ? 'copy' : 'move'
@@ -2447,6 +2546,21 @@ export function createWindowFrame(deps) {
           )
         : null
 
+      const columnChain =
+        !isTrash && effectiveViewMode === 'column' && columnView
+          ? buildColumnChain(
+              win.path,
+              Array.isArray(win.columnTrail) ? win.columnTrail : [],
+              Object.assign({}, dirEntriesCache, { [win.path]: visibleRaw }),
+              (list) =>
+                fileList.sortEntries(
+                  filterWindowEntries(list, { showHidden, query: '', typeFilter: searchType }),
+                  sortKey,
+                  sortDir,
+                  dirsFirst,
+                ),
+            )
+          : []
       const breadcrumbs = !isTrash && !prismOpen ? splitPathBreadcrumbs(win.path) : []
       const crumbPlan = compressBreadcrumbSegments(breadcrumbs, {
         maxVisible: filesPanelWidth > 0 && filesPanelWidth < 520 ? 3 : 4,
@@ -2454,17 +2568,32 @@ export function createWindowFrame(deps) {
       })
       let selectedBytes = 0
       if (hasFileSelection) {
-        const selSet = new Set(selectedPaths)
-        for (const item of flatOrderedEntries) {
-          if (item && !item.dir && selSet.has(item.path)) {
-            selectedBytes += Number(item.size) || 0
-          }
+        const bytesPool = flatOrderedEntries.slice()
+        for (const colObj of columnChain) {
+          if (colObj && Array.isArray(colObj.entries)) bytesPool.push(...colObj.entries)
+        }
+        const seenSizePaths = []
+        for (const item of bytesPool) {
+          if (!item || item.dir || !item.path) continue
+          if (!selectedPaths.some((sp) => samePath(sp, item.path))) continue
+          if (seenSizePaths.some((sp) => samePath(sp, item.path))) continue
+          seenSizePaths.push(item.path)
+          selectedBytes += Number(item.size) || 0
         }
       }
+      const activeColObj =
+        effectiveViewMode === 'column' && columnChain.length > 0
+          ? columnChain[Math.min(Math.max(0, Number(activeColIdx) || 0), columnChain.length - 1)]
+          : null
+      const statusTotalCount = activeColObj
+        ? activeColObj.entries.length
+        : listTreeRows
+          ? listTreeRows.length
+          : ordered.length
       const diskInfo = fullState && fullState.diskSpaceByWin ? fullState.diskSpaceByWin[win.id] : null
       const crumbCompact = Boolean((filesPanelWidth > 0 && filesPanelWidth < 480) || crumbPlan.isCompressed)
       const statusMeta = formatBreadcrumbStatusMeta({
-        totalCount: ordered.length,
+        totalCount: statusTotalCount,
         selectedCount,
         selectedBytes,
         freeBytes: diskInfo ? diskInfo.freeBytes : null,
@@ -2624,7 +2753,10 @@ export function createWindowFrame(deps) {
               {
                 type: 'button',
                 className: 'fm-mini-pill' + (!searchRecursive ? ' active' : ''),
-                onClick: () => patchWindow(win.id, { searchRecursive: false, searchResults: null }),
+                onClick: () => {
+                  if (onCancelSearch) onCancelSearch(win.id)
+                  patchWindow(win.id, { searchRecursive: false, searchResults: null, searchLoading: false })
+                },
               },
               '当前目录',
             ),
@@ -2688,16 +2820,6 @@ export function createWindowFrame(deps) {
           onExternalDrop,
         })
 
-      const columnChain =
-        !isTrash && effectiveViewMode === 'column' && columnView
-          ? buildColumnChain(
-              win.path,
-              Array.isArray(win.columnTrail) ? win.columnTrail : [],
-              Object.assign({}, dirEntriesCache, { [win.path]: visibleRaw }),
-              (list) => fileList.sortEntries(list, sortKey, sortDir, dirsFirst),
-            )
-          : []
-
       const gridZoomStyle =
         !isTrash && effectiveViewMode === 'grid'
           ? {
@@ -2717,6 +2839,10 @@ export function createWindowFrame(deps) {
               activeColIdx,
               surfaceId: win.id,
               isSelected: selectedPath,
+              renamingFor,
+              onRenameChange: (targetPath, value) => patch({ renaming: { path: targetPath, value } }),
+              onCommitRename: () => mutations.commitRename().catch(() => {}),
+              onCancelRename: () => mutations.cancelRename(),
               isReducedMotion,
               onSelectEntry: (event, entry, colIdx, colEntries) => {
                 setActiveColIdx(colIdx)
@@ -2826,7 +2952,7 @@ export function createWindowFrame(deps) {
                 onScroll: (event) => {
                   const top = event.currentTarget.scrollTop
                   const left = event.currentTarget.scrollLeft
-                  scrollMemory.set(win.id + '|' + win.path, { top, left })
+                  scrollMemory.set(winScrollKey(effectiveViewMode), { top, left })
                   if (virtSlice.virtualized) {
                     if (typeof requestAnimationFrame === 'function') {
                       if (virtRafRef.current) cancelAnimationFrame(virtRafRef.current)
@@ -3032,6 +3158,9 @@ export function createWindowFrame(deps) {
                     key: 'toaster-rail',
                     win,
                     narrowOverlay,
+                    narrowCollapsed: Boolean(narrowOverlay && win.toasterRailNarrowCollapsed),
+                    onNarrowCollapsedChange: (next) =>
+                      patchWindow(win.id, { toasterRailNarrowCollapsed: Boolean(next) }),
                     onBeforeExpand: onBeforeExpandToasterRail,
                   })
                 : null,
@@ -3041,6 +3170,9 @@ export function createWindowFrame(deps) {
                     key: 'toaster-rail',
                     win,
                     narrowOverlay,
+                    narrowCollapsed: Boolean(narrowOverlay && win.toasterRailNarrowCollapsed),
+                    onNarrowCollapsedChange: (next) =>
+                      patchWindow(win.id, { toasterRailNarrowCollapsed: Boolean(next) }),
                     onBeforeExpand: onBeforeExpandToasterRail,
                   })
                 : null,

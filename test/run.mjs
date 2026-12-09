@@ -180,6 +180,11 @@ const LEGACY = [
   'test/macos-phase2-controls.unit.mjs',
   // Phase 3 macOS motion choreography, reduced-motion fixes, SF SVG chrome icons & copy polish.
   'test/macos-phase3-polish.unit.mjs',
+  'test/file-panel-host-fixes.unit.mjs',
+  'test/file-panel-client-fixes.unit.mjs',
+  'test/desktop-cursor-and-tab-detach.unit.mjs',
+  'test/toaster-host-fixes.unit.mjs',
+  'test/toaster-client-fixes.unit.mjs',
 ]
 
 const AI = [
@@ -368,6 +373,11 @@ const FAST = [
   'test/light-mode-phase1.unit.mjs',
   'test/macos-phase2-controls.unit.mjs',
   'test/macos-phase3-polish.unit.mjs',
+  'test/file-panel-host-fixes.unit.mjs',
+  'test/file-panel-client-fixes.unit.mjs',
+  'test/desktop-cursor-and-tab-detach.unit.mjs',
+  'test/toaster-host-fixes.unit.mjs',
+  'test/toaster-client-fixes.unit.mjs',
 ]
 
 const GROUPS = {

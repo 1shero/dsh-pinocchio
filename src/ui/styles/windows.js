@@ -5,7 +5,7 @@ export const WINDOWS_CHROME_CSS = [
   '.fm-win{user-select:none;-webkit-user-select:none}',
   // Drag shield: keeps every pointer hit inside this document while a window is
   // being dragged, so the PDF reader's guest view cannot starve the drag.
-  '.fm-drag-shield{position:fixed;inset:0;z-index:2147483647;cursor:move;background:transparent;touch-action:none;user-select:none;-webkit-user-select:none}',
+  '.fm-drag-shield{position:fixed;inset:0;z-index:2147483647;cursor:default;background:transparent;touch-action:none;user-select:none;-webkit-user-select:none}',
   // Text the user may want to copy keeps selection even though the window chrome
   // disables it. Keep this list in sync with the AI/preview row classes.
   '.fm-win .fm-ai-text,.fm-win .fm-ai-md,.fm-win .fm-ai-bubble,.fm-win .fm-ai-compact-bubble,.fm-win .fm-ai-compact-body,.fm-win .fm-ai-user-compact-bubble,.fm-win .fm-ai-user-folded-bubble,.fm-win .fm-ai-code,.fm-win .fm-ai-code-body,.fm-win .fm-ai-pre,.fm-win .fm-ai-tool-detail,.fm-win .fm-ai-details,.fm-win .fm-ai-turn-trigger,.fm-win .fm-ai-error,.fm-win .fm-ai-notice,.fm-win .fm-preview-text,.fm-win .fm-preview-md,.fm-win .fm-preview-code,.fm-win .fm-code-virtual,.fm-win .fm-code-virtual-row,.fm-win input,.fm-win textarea,.fm-win pre{user-select:text;-webkit-user-select:text}',
@@ -36,13 +36,13 @@ export const WINDOWS_CHROME_CSS = [
   '.fm-win>.fm-queue-dock{position:relative;z-index:5}',
   '.fm-win>.fm-cmd{position:relative;z-index:25}',
   '.fm-root[data-fm-theme="glass"] .fm-win>.fm-win-head,.fm-root[data-fm-theme="glass"] .fm-win>.fm-tabs-wrap,.fm-root[data-fm-theme="glass"] .fm-win>.fm-tabs,.fm-root[data-fm-theme="glass"] .fm-win>.fm-attachments,.fm-root[data-fm-theme="glass"] .fm-win>.fm-chips,.fm-root[data-fm-theme="glass"] .fm-win>.fm-queue-dock,.fm-root[data-fm-theme="glass"] .fm-win>.fm-cmd{transform:translateZ(0);backface-visibility:hidden}',
-  '.fm-win-head{position:relative;display:flex;align-items:center;gap:8px;height:38px;padding:0 12px;background:linear-gradient(180deg,#303035 0%,#26262a 100%);border-bottom:1px solid #141416;box-shadow:inset 0 1px 0 rgba(255,255,255,.1);box-sizing:border-box;flex:0 0 auto;cursor:move;touch-action:none;overflow:hidden}',
+  '.fm-win-head{position:relative;display:flex;align-items:center;gap:8px;height:38px;padding:0 12px;background:linear-gradient(180deg,#303035 0%,#26262a 100%);border-bottom:1px solid #141416;box-shadow:inset 0 1px 0 rgba(255,255,255,.1);box-sizing:border-box;flex:0 0 auto;cursor:default;touch-action:none;overflow:hidden}',
   '.fm-root[data-fm-theme="glass"] .fm-win-head{background:rgba(255,255,255,.065);border-bottom-color:rgba(255,255,255,.15);box-shadow:inset 0 1px 0 rgba(255,255,255,.22)}',
   '.fm-head-left{flex:1 1 0;min-width:max-content;display:flex;align-items:center;gap:6px}',
   '.fm-head-right{flex:1 1 0;min-width:max-content;display:flex;align-items:center;justify-content:flex-end;gap:5px}',
   // macOS top-left Traffic Light window controls (Close #ff5f57, Minimize #febc2e, Maximize #28c840)
   '.fm-traffic-lights{display:inline-flex;align-items:center;gap:7px;flex:0 0 auto;padding:2px 1px}',
-  '.fm-tl-btn{position:relative;width:12px;height:12px;padding:0;border:0;border-radius:999px;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;flex:0 0 auto;box-shadow:inset 0 0 0 .5px rgba(0,0,0,.22);transition:background-color 120ms ease,box-shadow 120ms ease,filter 100ms ease,transform 90ms ease}',
+  '.fm-tl-btn{position:relative;width:12px;height:12px;padding:0;border:0;border-radius:999px;display:inline-flex;align-items:center;justify-content:center;cursor:default;flex:0 0 auto;box-shadow:inset 0 0 0 .5px rgba(0,0,0,.22);transition:background-color 120ms ease,box-shadow 120ms ease,filter 100ms ease,transform 90ms ease}',
   '.fm-tl-btn.is-close{background:#ff5f57;color:#5b0c09}',
   '.fm-tl-btn.is-min{background:#febc2e;color:#6a4400}',
   '.fm-tl-btn.is-max{background:#28c840;color:#064d14}',
@@ -51,13 +51,13 @@ export const WINDOWS_CHROME_CSS = [
   '.fm-tl-btn:active{filter:brightness(.88);transform:scale(.92)}',
   '.fm-win.is-inactive-surface .fm-traffic-lights:not(:hover) .fm-tl-btn{background:rgba(255,255,255,.22);box-shadow:inset 0 0 0 .5px rgba(255,255,255,.12)}',
   '.fm-head-sep{width:1px;height:14px;background:rgba(255,255,255,.14);margin:0 3px;flex:0 0 auto}',
-  '.fm-head-btn{flex:0 0 auto;height:22px;max-width:118px;box-sizing:border-box;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border:1px solid rgba(0,0,0,.44);border-radius:999px;background:linear-gradient(180deg,#3c3c41 0%,#313136 100%);box-shadow:0 1px 1.5px rgba(0,0,0,.28),inset 0 1px 0 rgba(255,255,255,.1);color:#e5e5ea;font:inherit;font-size:11px;font-weight:500;padding:0 9px;cursor:pointer;transition:background-color 110ms ease,border-color 110ms ease,color 110ms ease}',
+  '.fm-head-btn{flex:0 0 auto;height:22px;max-width:118px;box-sizing:border-box;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border:1px solid rgba(0,0,0,.44);border-radius:999px;background:linear-gradient(180deg,#3c3c41 0%,#313136 100%);box-shadow:0 1px 1.5px rgba(0,0,0,.28),inset 0 1px 0 rgba(255,255,255,.1);color:#e5e5ea;font:inherit;font-size:11px;font-weight:500;padding:0 9px;cursor:default;transition:background-color 110ms ease,border-color 110ms ease,color 110ms ease}',
   '.fm-head-btn:hover{background:linear-gradient(180deg,#48484e 0%,#3b3b41 100%);color:#ffffff}',
   '.fm-root[data-fm-theme="glass"] .fm-head-btn{border-color:rgba(255,255,255,.16);background:rgba(255,255,255,.1);box-shadow:0 1px 2px rgba(0,0,0,.2),inset 0 1px 0 rgba(255,255,255,.18);color:#f2f2f7}',
   '.fm-root[data-fm-theme="glass"] .fm-head-btn:hover{background:rgba(255,255,255,.18);color:#ffffff}',
   '.fm-head-btn.fm-head-model-compact{width:26px;padding:0;display:inline-flex;align-items:center;justify-content:center}',
   '.fm-win-title{flex:0 1 auto;min-width:0;max-width:100%;text-align:center;font-size:12.5px;font-weight:600;letter-spacing:.01em;color:#f5f5f7;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;pointer-events:none}',
-  '.fm-icon-btn{position:relative;width:26px;height:22px;padding:0;display:inline-flex;align-items:center;justify-content:center;border:1px solid rgba(0,0,0,.48);border-radius:6px;background:linear-gradient(180deg,#3c3c41 0%,#313136 100%);box-shadow:0 1px 1.5px rgba(0,0,0,.28),inset 0 1px 0 rgba(255,255,255,.1);color:#d1d1d6;font:inherit;font-size:12px;cursor:pointer;box-sizing:border-box;flex:0 0 auto}',
+  '.fm-icon-btn{position:relative;width:26px;height:22px;padding:0;display:inline-flex;align-items:center;justify-content:center;border:1px solid rgba(0,0,0,.48);border-radius:6px;background:linear-gradient(180deg,#3c3c41 0%,#313136 100%);box-shadow:0 1px 1.5px rgba(0,0,0,.28),inset 0 1px 0 rgba(255,255,255,.1);color:#d1d1d6;font:inherit;font-size:12px;cursor:default;box-sizing:border-box;flex:0 0 auto}',
   '.fm-icon-btn:hover:not(:disabled){background:linear-gradient(180deg,#48484e 0%,#3b3b41 100%);color:#ffffff}',
   '.fm-icon-btn:disabled{opacity:.38;cursor:default}',
   '.fm-icon-btn.active{background:rgba(255,255,255,.18);border-color:rgba(255,255,255,.32);color:#ffffff}',
@@ -107,14 +107,14 @@ export const WINDOWS_LAYOUT_CSS = [
   '.fm-file-toolbar .fm-file-sel-group{flex:0 1 auto;min-width:0}',
   '.fm-panel-toggles{display:inline-flex;align-items:center;padding:2px;border-radius:999px;background:#17171a;border:1px solid rgba(255,255,255,.07);box-shadow:inset 0 1px 2px rgba(0,0,0,.5);gap:1px;margin-right:2px}',
   '.fm-root[data-fm-theme="glass"] .fm-panel-toggles{background:rgba(0,0,0,.26);border-color:rgba(255,255,255,.14)}',
-  '.fm-panel-toggle{width:26px;height:20px;border:0;border-radius:999px;background:transparent;box-shadow:none;color:#98989f;opacity:1;cursor:grab;transition:background-color 130ms ease,color 130ms ease,box-shadow 130ms ease,transform 90ms ease}',
+  '.fm-panel-toggle{width:26px;height:20px;border:0;border-radius:999px;background:transparent;box-shadow:none;color:#98989f;opacity:1;cursor:default;transition:background-color 130ms ease,color 130ms ease,box-shadow 130ms ease,transform 90ms ease}',
   '.fm-root .fm-panel-toggles .fm-panel-toggle[data-fm-panel-toggle]{width:26px;height:20px;padding:0;border:0;border-radius:999px}',
   '.fm-panel-toggle:hover:not(:disabled){background:rgba(255,255,255,.08);color:#e5e5ea}',
   '.fm-panel-toggle.active{background:linear-gradient(180deg,#48484e 0%,#3a3a40 100%);border-radius:999px;color:#ffffff;box-shadow:0 1px 2px rgba(0,0,0,.45),inset 0 1px 0 rgba(255,255,255,.16);opacity:1}',
   '.fm-root[data-fm-theme="glass"] .fm-panel-toggle{background:transparent;border:0;border-radius:999px;box-shadow:none;color:#a1a1a8}',
   '.fm-root[data-fm-theme="glass"] .fm-panel-toggle:hover:not(:disabled){background:rgba(255,255,255,.1);color:#f2f2f7}',
   '.fm-root[data-fm-theme="glass"] .fm-panel-toggle.active{background:rgba(255,255,255,.22);border-radius:999px;color:#ffffff;box-shadow:0 1px 3px rgba(0,0,0,.22)}',
-  '.fm-panel-toggle:active{cursor:grabbing}',
+  '.fm-panel-toggle:active{cursor:default}',
   // Disabled means "the last visible panel cannot be closed", not "the panel
   // is off": keep the open-state icon color and only suppress the pointer.
   '.fm-panel-toggle:disabled{cursor:default;opacity:1}',

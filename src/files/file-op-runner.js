@@ -31,6 +31,8 @@ export function createFileOpRunner(deps) {
     : DEFAULT_POLL_INTERVAL_MS
 
   const activeTimers = new Map()
+  const cancelledPlaceholders = new Set()
+  let disposed = false
   let noticeSeq = 0
 
   function isSupported() {
@@ -212,13 +214,21 @@ export function createFileOpRunner(deps) {
         throw new Error('文件任务启动失败')
       }
     } catch (error) {
-      if (placeholderId) removeJob(placeholderId)
+      if (placeholderId) {
+        cancelledPlaceholders.delete(placeholderId)
+        removeJob(placeholderId)
+      }
       throw error
     }
 
     const jobId = String(started.jobId)
-    upsertJob(Object.assign({}, started, { visible: delay === 0 }))
+    const earlyCancelled = placeholderId && cancelledPlaceholders.has(placeholderId)
+    if (placeholderId) cancelledPlaceholders.delete(placeholderId)
+    upsertJob(Object.assign({}, started, { visible: delay === 0 || earlyCancelled }))
     if (placeholderId) removeJob(placeholderId)
+    if (earlyCancelled) {
+      rpc('fileOpCancel', { jobId }).catch(() => {})
+    }
 
     if (delay > 0) {
       const timer = setTimeout(() => {
@@ -235,6 +245,7 @@ export function createFileOpRunner(deps) {
     let threw = false
     try {
       while (
+        !disposed &&
         latest &&
         (latest.status === 'running' || latest.status === 'cancelling' || latest.status === 'rolling-back')
       ) {
@@ -246,8 +257,9 @@ export function createFileOpRunner(deps) {
               : pollIntervalMs
         pollStep += 1
         await sleep(waitMs)
+        if (disposed) break
         const next = await rpc('fileOpStatus', { jobId })
-        if (!next) break
+        if (!next || disposed) break
         latest = next
         const forceVisible = next.status === 'cancelling' || next.status === 'rolling-back'
         upsertJob(forceVisible ? Object.assign({}, next, { visible: true }) : next)
@@ -271,6 +283,10 @@ export function createFileOpRunner(deps) {
     if (existing) {
       upsertJob(Object.assign({}, existing, { status: 'cancelling', visible: true }))
     }
+    if (id.startsWith('fop-local-')) {
+      cancelledPlaceholders.add(id)
+      return { ok: true, pendingCancel: true }
+    }
     try {
       return await rpc('fileOpCancel', { jobId: id })
     } catch (error) {
@@ -279,6 +295,8 @@ export function createFileOpRunner(deps) {
   }
 
   function dispose() {
+    disposed = true
+    cancelledPlaceholders.clear()
     for (const timer of activeTimers.values()) clearTimeout(timer)
     activeTimers.clear()
   }

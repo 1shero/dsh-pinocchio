@@ -162,6 +162,7 @@ export function createMenus(deps) {
             .then((value) => {
               refreshPath(directory)
               refreshHistoryState()
+              if (onFilesMutated) onFilesMutated([(value && value.path) || directory])
               setTip((kind === 'folder' ? '已新建文件夹 ' : '已新建文件 ') + baseName((value && value.path) || name))
             })
             .catch((error) => setTip(describeError(error)))

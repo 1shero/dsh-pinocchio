@@ -15,6 +15,17 @@ import {
   detectSnapZone,
 } from './window-tiling.js'
 
+const GRIP_CURSORS = {
+  nw: 'nwse-resize',
+  se: 'nwse-resize',
+  ne: 'nesw-resize',
+  sw: 'nesw-resize',
+  n: 'ns-resize',
+  s: 'ns-resize',
+  w: 'col-resize',
+  e: 'col-resize',
+}
+
 /**
  * Pure hit-test: true ONLY when `(clientX, clientY)` sits inside an eligible
  * target folder window's file-panel tab-strip merge zone (never over its AI
@@ -604,7 +615,7 @@ export function createWindowDrag(deps) {
       } catch (error) {
         /* Capture is best effort. */
       }
-      shield.show()
+      shield.show(GRIP_CURSORS[corner] || 'nwse-resize')
       window.addEventListener('pointermove', onGripMove, true)
       window.addEventListener('pointerup', finishGrip, true)
       window.addEventListener('pointercancel', finishGrip, true)

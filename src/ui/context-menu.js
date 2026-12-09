@@ -33,7 +33,7 @@ export const MENU_GROUPS = Object.freeze({
 })
 
 export const READABLE_TEXT_SELECTOR =
-  '.fm-ai, .fm-ai-panel, .fm-sidechat-float, .fm-preview, .fm-preview-body, .fm-wm-sup-wrap, .fm-wm-pv-session-card, .fm-wm-pv-pop-body, .fm-wm-pv-sub-wide-body, .fm-wm-card-ai, .fm-dialog-card, .prism-canvas, .fm-upstream-float'
+  '.fm-ai, .fm-ai-panel, .fm-sidechat-float, .fm-preview, .fm-preview-body, .fm-wm-sup-wrap, .fm-wm-pv-session-card, .fm-wm-pv-pop-body, .fm-wm-pv-sub-wide-body, .fm-wm-card-ai, .fm-dialog-card, .prism-canvas, .fm-upstream-float, .fm-toaster-popover, .fm-toaster-notif-card, .fm-toaster-err-reason, .fm-toaster-float-win'
 
 const EDITABLE_TEXT_SELECTOR = 'input, textarea, select, [contenteditable="true"], [role="textbox"]'
 

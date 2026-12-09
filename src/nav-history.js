@@ -146,8 +146,12 @@ function remapPathOnce(entry, from, to) {
   if (!isPathUnder(from, entry)) return entry
   const cleanFrom = String(from).replace(/[\\/]+$/, '')
   const cleanTo = String(to).replace(/[\\/]+$/, '')
-  const suffix = String(entry).slice(cleanFrom.length)
-  return cleanTo + suffix
+  const tail = String(entry)
+    .slice(cleanFrom.length)
+    .replace(/^[\\/]+/, '')
+  if (!tail) return cleanTo
+  const sep = cleanTo.indexOf('\\') >= 0 ? '\\' : '/'
+  return cleanTo + sep + tail
 }
 
 /**
@@ -161,7 +165,10 @@ function remapPathOnce(entry, from, to) {
 export function remapHistory(history, index, moves) {
   const list = Array.isArray(history) ? history.slice() : []
   const at = typeof index === 'number' && index >= 0 && index < list.length ? index : list.length - 1
-  const pairs = (Array.isArray(moves) ? moves : []).filter((m) => m && m.from && m.to)
+  const pairs = (Array.isArray(moves) ? moves : [])
+    .filter((m) => m && m.from && m.to)
+    .slice()
+    .sort((a, b) => String(b.from).length - String(a.from).length)
   if (list.length === 0 || pairs.length === 0) {
     return { history: list, index: list.length === 0 ? -1 : at, changed: false }
   }
@@ -173,6 +180,7 @@ export function remapHistory(history, index, moves) {
       if (candidate !== next) {
         next = candidate
         changed = true
+        break
       }
     }
     return { path: next, orig }
@@ -227,6 +235,9 @@ export async function stepHistoryWithSkip(options) {
     }
     if (result && result.missing) {
       const cleaned = pruneHistory(curHistory, curIndex, [candidate], { includeDescendants })
+      if (!cleaned.changed) {
+        return { status: 'none', history: curHistory, index: curIndex, pruned }
+      }
       curHistory = cleaned.history
       curIndex = cleaned.index
       pruned = true

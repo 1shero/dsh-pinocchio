@@ -3,6 +3,7 @@
 // Owns the dragged selection, drop highlight, follow-cursor badge and the
 // "drop here would be a no-op" rule.
 import { guard } from '../core/errors.js'
+import { isPathUnder } from '../core/paths.js'
 import { surfaceSelection } from './selection.js'
 
 export function createDragService(deps) {
@@ -23,6 +24,7 @@ export function createDragService(deps) {
   let dragFromDock = false
   let hoveredFilePanelWinId = ''
   let lastEmittedFilePanelWinId = ''
+  let lastClientPos = null
   const dragListeners = new Set()
   const toasterDragListeners = new Set()
   const filePanelHoverListeners = new Set()
@@ -112,13 +114,30 @@ export function createDragService(deps) {
   let badgeMoveHandler = null
   let dragEndHandler = null
   let dropResetHandler = null
+  let blurResetHandler = null
   let autoBody = null
   let autoDir = 0
   let autoFrame = 0
   let autoBound = false
+  let autoBlurHandler = null
+  let autoLeaveHandler = null
   let hoverBound = false
 
+  function updateClientPos(event) {
+    if (!event) return
+    const x = Number(event.clientX)
+    const y = Number(event.clientY)
+    if (Number.isFinite(x) && Number.isFinite(y) && (x !== 0 || y !== 0)) {
+      lastClientPos = { x, y }
+    }
+  }
+
+  function getLastClientPos() {
+    return lastClientPos ? { x: lastClientPos.x, y: lastClientPos.y } : null
+  }
+
   function onHoverDragEvent(event) {
+    updateClientPos(event)
     if (wheelLatched || selection.length === 0 || toasterDrag) return
     hoveredFilePanelWinId = resolveFilePanelWinIdFromTarget(event && event.target)
     emitFilePanelHoverIfChanged()
@@ -163,6 +182,13 @@ export function createDragService(deps) {
     if (autoBound) {
       document.removeEventListener('dragover', onAutoDragOver, true)
       document.removeEventListener('wheel', onAutoWheel, true)
+      if (autoBlurHandler && typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+        window.removeEventListener('blur', autoBlurHandler)
+      }
+      if (autoLeaveHandler && typeof document !== 'undefined')
+        document.removeEventListener('dragleave', autoLeaveHandler)
+      autoBlurHandler = null
+      autoLeaveHandler = null
       autoBound = false
     }
   }
@@ -211,8 +237,16 @@ export function createDragService(deps) {
 
   function startAutoScroll() {
     if (autoBound || typeof document === 'undefined') return
+    autoBlurHandler = () => stopAutoScroll()
+    autoLeaveHandler = (evt) => {
+      if (evt && !evt.relatedTarget) stopAutoScroll()
+    }
     document.addEventListener('dragover', onAutoDragOver, true)
     document.addEventListener('wheel', onAutoWheel, { capture: true, passive: false })
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener('blur', autoBlurHandler)
+    }
+    document.addEventListener('dragleave', autoLeaveHandler)
     autoBound = true
   }
 
@@ -244,13 +278,15 @@ export function createDragService(deps) {
     return originFrame
   }
 
-  /** True when dropping here would be a no-op or would drop a multi-selection into itself. */
-  function blocked(destination) {
+  /** True when dropping here would be a no-op or would drop a folder into itself/descendant. */
+  function blocked(destination, options) {
     if (!destination || selection.length === 0) return true
-    // A multi-file selection must not be dropped onto one of its own selected
-    // folders: moving a folder into itself is never what the user meant.
-    if (selection.length > 1 && selection.some((path) => samePath(path, destination))) return true
-    return selection.every((path) => samePath(dirName(path), destination) || samePath(path, destination))
+    if (selection.some((path) => samePath(path, destination) || isPathUnder(path, destination))) {
+      return true
+    }
+    const isCopy = Boolean((options && (options.copy || options.ctrlKey)) || customDefaultMode === 'copy')
+    if (isCopy) return false
+    return selection.every((path) => samePath(dirName(path), destination))
   }
 
   function showTipAt(element, label, prefix = '移动到 ') {
@@ -317,6 +353,7 @@ export function createDragService(deps) {
       badge.style.pointerEvents = 'none'
       document.body.appendChild(badge)
       badgeMoveHandler = (event) => {
+        updateClientPos(event)
         if (!badge) return
         badge.style.left = event.clientX + 14 + 'px'
         badge.style.top = event.clientY + 14 + 'px'
@@ -356,6 +393,7 @@ export function createDragService(deps) {
     shiftAtStart = false
     wheelLatched = false
     dragFromDock = false
+    lastClientPos = null
     hoveredFilePanelWinId = ''
     emitFilePanelHoverIfChanged()
     if (wasActive) emitDragActive(false)
@@ -417,6 +455,7 @@ export function createDragService(deps) {
       fromTopbar: Boolean(payload.fromTopbar),
     }
     bind()
+    updateClientPos(event)
     const x = Number(event && event.clientX) || 0
     const y = Number(event && event.clientY) || 0
     showBadge(1, x, y, `${toasterDrag.icon} ${toasterDrag.name}`)
@@ -441,8 +480,12 @@ export function createDragService(deps) {
     // Capture-phase drop cleanup runs before React's onDrop: it must not clear
     // the selection the handler is about to consume.
     dropResetHandler = () => resetVisual()
+    blurResetHandler = () => reset()
     document.addEventListener('dragend', dragEndHandler)
     document.addEventListener('drop', dropResetHandler, true)
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener('blur', blurResetHandler)
+    }
   }
 
   /** Begin a drag from an item; reads the originating surface's selection (caller ensured it). */
@@ -486,6 +529,7 @@ export function createDragService(deps) {
         ? String(surfaceId)
         : '')
     bind()
+    updateClientPos(event)
     startAutoScroll()
     if (selection.length > 0) {
       startHoverTracking()
@@ -524,6 +568,7 @@ export function createDragService(deps) {
     hoveredFilePanelWinId =
       resolveFilePanelWinIdFromTarget(target) || resolveFilePanelWinIdFromTarget(event && event.target)
     bind()
+    updateClientPos(event)
     startAutoScroll()
     if (selection.length > 0) {
       startHoverTracking()
@@ -544,18 +589,21 @@ export function createDragService(deps) {
 
   /** Drop the current selection into `destination`; returns false for a no-op. */
   function dropInto(destination, event) {
-    if (isEmpty() || blocked(destination)) return false
-    const mode = customDefaultMode || (event && event.ctrlKey ? 'copy' : 'move')
+    const mode = event && event.ctrlKey ? 'copy' : customDefaultMode || 'move'
+    if (isEmpty() || blocked(destination, { copy: mode === 'copy' })) return false
     const cb = customOnDropComplete
-    clipboard.dropPathsOn(selection.slice(), destination, mode)
+    clipboard.dropPathsOn(selection.slice(), destination, mode, {
+      onComplete: cb
+        ? (result) => {
+            const done = Array.isArray(result && result.done) ? result.done.filter((d) => !d || !d.skipped) : []
+            const failed = Array.isArray(result && result.failed) ? result.failed : []
+            if (done.length > 0 && failed.length === 0) {
+              return cb(destination, mode, result)
+            }
+          }
+        : undefined,
+    })
     reset()
-    if (cb) {
-      try {
-        cb(destination, mode)
-      } catch {
-        /* best effort */
-      }
-    }
     return true
   }
 
@@ -571,7 +619,15 @@ export function createDragService(deps) {
     stopHoverTracking()
     if (dragEndHandler) document.removeEventListener('dragend', dragEndHandler)
     if (dropResetHandler) document.removeEventListener('drop', dropResetHandler, true)
+    if (blurResetHandler && typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+      window.removeEventListener('blur', blurResetHandler)
+    }
     if (badgeMoveHandler) document.removeEventListener('dragover', badgeMoveHandler, true)
+    dragEndHandler = null
+    dropResetHandler = null
+    blurResetHandler = null
+    badgeMoveHandler = null
+    cleanupBound = false
     if (badge && badge.parentNode) badge.parentNode.removeChild(badge)
     if (tipNode && tipNode.parentNode) tipNode.parentNode.removeChild(tipNode)
     badge = null
@@ -585,6 +641,7 @@ export function createDragService(deps) {
     getGrabOffset,
     getOriginSurface,
     getActiveFilePanelWinId,
+    getLastClientPos,
     isDockSourceDrag,
     count,
     isEmpty,

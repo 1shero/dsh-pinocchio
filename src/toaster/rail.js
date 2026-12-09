@@ -12,7 +12,9 @@
 import { createWorkspaceFolders } from '../files/workspace-folders.js'
 import { resolveAppliedLensesForPath } from '../prism/state.js'
 import { useFlipList } from '../ui/flip-motion.js'
+import { notifyOverlayScrollbarHide } from '../ui/overlay-scrollbar.js'
 import { usePresence } from '../ui/presence.js'
+import { attachWindowPointerDrag } from './float-bounds.js'
 import { renderWatchedFolderGlyph } from './folder-badges.js'
 import { renderToasterChromeSvg, renderToasterGlyph } from './icons.js'
 import {
@@ -223,7 +225,8 @@ export function createToasterRail(deps) {
     }
     const columns = clampRailColumns(railPrefs.columns)
     const side = normalizeRailSide(railPrefs.side)
-    const collapsed = Boolean(railPrefs.collapsed)
+    const isOverlay = Boolean(props && props.narrowOverlay)
+    const collapsed = Boolean(railPrefs.collapsed) || Boolean(isOverlay && props && props.narrowCollapsed)
     const wsKey = toasterClient.resolveWorkspaceKey(win)
     const dockKey = typeof toasterClient.resolveDockKey === 'function' ? toasterClient.resolveDockKey(win) : wsKey
     const openPop = state.toasterPopover || null
@@ -257,6 +260,25 @@ export function createToasterRail(deps) {
     const allCardsAutoOpenedRef = React.useRef(false)
     const winIdRef = React.useRef(String((win && win.id) || ''))
     winIdRef.current = String((win && win.id) || '')
+    const splitCleanupRef = React.useRef(null)
+    const prevStreamSigRef = React.useRef('')
+    const railCardsRef = React.useRef([])
+    const prevRailLayoutSigRef = React.useRef(`${collapsed ? 1 : 0}|${columns}|${side}`)
+    const hideStageScrollbars = () => {
+      const railEl = railRef.current
+      if (!railEl) return
+      const stageEl =
+        (typeof railEl.closest === 'function' && railEl.closest('.fm-file-stage')) || railEl.parentElement || railEl
+      notifyOverlayScrollbarHide(stageEl)
+    }
+    if (React && typeof React.useLayoutEffect === 'function') {
+      React.useLayoutEffect(() => {
+        const nextSig = `${collapsed ? 1 : 0}|${columns}|${side}`
+        if (prevRailLayoutSigRef.current === nextSig) return
+        prevRailLayoutSigRef.current = nextSig
+        hideStageScrollbars()
+      }, [collapsed, columns, side])
+    }
 
     const toasters = Array.isArray(toasterState.toasters) ? toasterState.toasters : []
     const allActiveToasters = toasters
@@ -289,6 +311,7 @@ export function createToasterRail(deps) {
       },
     })
     const railCards = cardReorder.items
+    railCardsRef.current = railCards
     const draggingCardId = cardReorder.draggingId
 
     const dockColumns = Math.max(1, Math.min(columns, Math.max(1, baseDockItems.length)))
@@ -313,8 +336,26 @@ export function createToasterRail(deps) {
 
     React.useEffect(() => {
       if (!liveStream) return undefined
-      return liveStream.subscribe(() => setStreamTick((n) => (n + 1) % 100000))
+      const computeSig = () =>
+        railCardsRef.current.map((c) => `${c.id}:${liveStream.getCardActivity(c.id) || ''}`).join('|')
+      prevStreamSigRef.current = computeSig()
+      return liveStream.subscribe(() => {
+        const nextSig = computeSig()
+        if (nextSig === prevStreamSigRef.current) return
+        prevStreamSigRef.current = nextSig
+        setStreamTick((n) => (n + 1) % 100000)
+      })
     }, [liveStream])
+
+    React.useEffect(
+      () => () => {
+        if (typeof splitCleanupRef.current === 'function') {
+          splitCleanupRef.current()
+          splitCleanupRef.current = null
+        }
+      },
+      [],
+    )
 
     React.useEffect(() => {
       if (Number.isFinite(Number(railPrefs.splitRatio))) {
@@ -487,28 +528,43 @@ export function createToasterRail(deps) {
         {
           label: '侧栏列数：1 列',
           checked: columns === 1,
-          onClick: () => toasterClient.updatePlacement({ op: 'railPrefs', columns: 1 }, win),
+          onClick: () => {
+            hideStageScrollbars()
+            toasterClient.updatePlacement({ op: 'railPrefs', columns: 1 }, win)
+          },
         },
         {
           label: '侧栏列数：2 列',
           checked: columns === 2,
-          onClick: () => toasterClient.updatePlacement({ op: 'railPrefs', columns: 2 }, win),
+          onClick: () => {
+            hideStageScrollbars()
+            toasterClient.updatePlacement({ op: 'railPrefs', columns: 2 }, win)
+          },
         },
         {
           label: '侧栏列数：3 列',
           checked: columns === 3,
-          onClick: () => toasterClient.updatePlacement({ op: 'railPrefs', columns: 3 }, win),
+          onClick: () => {
+            hideStageScrollbars()
+            toasterClient.updatePlacement({ op: 'railPrefs', columns: 3 }, win)
+          },
         },
         { separator: true },
         {
           label: '位置：文件面板右侧',
           checked: side === 'right',
-          onClick: () => toasterClient.updatePlacement({ op: 'railPrefs', side: 'right' }, win),
+          onClick: () => {
+            hideStageScrollbars()
+            toasterClient.updatePlacement({ op: 'railPrefs', side: 'right' }, win)
+          },
         },
         {
           label: '位置：文件面板左侧',
           checked: side === 'left',
-          onClick: () => toasterClient.updatePlacement({ op: 'railPrefs', side: 'left' }, win),
+          onClick: () => {
+            hideStageScrollbars()
+            toasterClient.updatePlacement({ op: 'railPrefs', side: 'left' }, win)
+          },
         },
         { separator: true },
         {
@@ -674,13 +730,9 @@ export function createToasterRail(deps) {
         latest = ratio
         setSplitRatio(ratio)
       }
-      const onUp = () => {
-        window.removeEventListener('pointermove', onMove)
-        window.removeEventListener('pointerup', onUp)
+      attachWindowPointerDrag(splitCleanupRef, onMove, () => {
         toasterClient.updatePlacement({ op: 'railPrefs', splitRatio: latest }, win)
-      }
-      window.addEventListener('pointermove', onMove)
-      window.addEventListener('pointerup', onUp)
+      })
     }
 
     function canCardAcceptFileDrop(toaster) {
@@ -757,7 +809,7 @@ export function createToasterRail(deps) {
           ? railRef.current.getBoundingClientRect()
           : null
       const gridEl = toasterGridRef.current
-      const useFixedAnchors = Boolean(railRect && gridEl && typeof gridEl.querySelector === 'function')
+      const useFixedAnchors = Boolean(railRect && gridEl && typeof gridEl.querySelectorAll === 'function')
       if (useFixedAnchors) {
         const tagEstW = 180
         const spaceLeft = railRect.left - 10
@@ -769,9 +821,14 @@ export function createToasterRail(deps) {
           tagSide === 'left'
             ? { left: Math.max(8, Math.min(vw - 24, Math.round(railRect.right + 10))) + 'px' }
             : { right: Math.max(8, Math.min(vw - 24, Math.round(vw - railRect.left + 10))) + 'px' }
+        const elById = new Map()
+        for (const node of gridEl.querySelectorAll('[data-toaster-id]')) {
+          const id = node && typeof node.getAttribute === 'function' ? node.getAttribute('data-toaster-id') : ''
+          if (id) elById.set(id, node)
+        }
         const tags = []
         for (const card of compatible) {
-          const el = gridEl.querySelector(`[data-toaster-id="${String(card.id).replace(/"/g, '\\"')}"]`)
+          const el = elById.get(String(card.id)) || null
           const cardRect = el && typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect() : null
           if (!cardRect || cardRect.bottom < railRect.top || cardRect.top > railRect.bottom) continue
           const isOver = dragOverToasterId === card.id
@@ -846,8 +903,14 @@ export function createToasterRail(deps) {
             onMouseLeave: hideHoverCallout,
             onClick: () => {
               hideHoverCallout()
+              hideStageScrollbars()
               if (typeof props.onBeforeExpand === 'function') props.onBeforeExpand(win)
-              toasterClient.updatePlacement({ op: 'railPrefs', collapsed: false }, win)
+              if (isOverlay && !railPrefs.collapsed && typeof props.onNarrowCollapsedChange === 'function') {
+                props.onNarrowCollapsedChange(false)
+              } else {
+                if (typeof props.onNarrowCollapsedChange === 'function') props.onNarrowCollapsedChange(false)
+                toasterClient.updatePlacement({ op: 'railPrefs', collapsed: false }, win)
+              }
             },
           }),
         )
@@ -870,6 +933,7 @@ export function createToasterRail(deps) {
             if (!hoverExpandTimerRef.current) {
               hoverExpandTimerRef.current = setTimeout(() => {
                 hoverExpandTimerRef.current = 0
+                hideStageScrollbars()
                 toasterClient.updatePlacement({ op: 'railPrefs', collapsed: false }, win)
               }, 300)
             }
@@ -895,8 +959,14 @@ export function createToasterRail(deps) {
             title: '展开面包机与停放区',
             onClick: () => {
               hideHoverCallout()
+              hideStageScrollbars()
               if (typeof props.onBeforeExpand === 'function') props.onBeforeExpand(win)
-              toasterClient.updatePlacement({ op: 'railPrefs', collapsed: false }, win)
+              if (isOverlay && !railPrefs.collapsed && typeof props.onNarrowCollapsedChange === 'function') {
+                props.onNarrowCollapsedChange(false)
+              } else {
+                if (typeof props.onNarrowCollapsedChange === 'function') props.onNarrowCollapsedChange(false)
+                toasterClient.updatePlacement({ op: 'railPrefs', collapsed: false }, win)
+              }
             },
           },
           renderToasterChromeSvg(h, side === 'left' ? 'chevRight' : 'chevLeft', { size: 12 }),
@@ -1076,7 +1146,8 @@ export function createToasterRail(deps) {
             event.stopPropagation()
             setDragOverToasterId('')
             const dropped = drag.getSelection().slice()
-            drag.hideTip()
+            if (typeof drag.reset === 'function') drag.reset()
+            else drag.hideTip()
             if (dropped.length > 0) {
               toasterClient.handleDropOnToaster(toaster.id, dropped, win)
             }
@@ -1178,7 +1249,8 @@ export function createToasterRail(deps) {
                   allCardsAutoOpenedRef.current = false
                   setAllCardsOpen(false)
                   const dropped = drag.getSelection().slice()
-                  drag.hideTip()
+                  if (typeof drag.reset === 'function') drag.reset()
+                  else drag.hideTip()
                   if (dropped.length > 0) toasterClient.handleDropOnToaster(card.id, dropped, win)
                 },
               },
@@ -1269,8 +1341,11 @@ export function createToasterRail(deps) {
             setPinDropOver(false)
             if (draggingDockId || draggingCardId) return
             const dropped = drag.getSelection().slice()
-            drag.hideTip()
-            drag.hideBadge()
+            if (typeof drag.reset === 'function') drag.reset()
+            else {
+              drag.hideTip()
+              drag.hideBadge()
+            }
             setWindowDragging(false)
             if (dropped.length > 0) {
               toasterClient.dockOp({ op: 'pin', paths: dropped, scope: 'global' }, win)
@@ -1284,7 +1359,6 @@ export function createToasterRail(deps) {
 
     const showAllCardsDragHeader = Boolean(isFileDragActive && allActiveToasters.length > 0)
     const railW = railWidthForColumns(columns)
-    const isOverlay = Boolean(props && props.narrowOverlay)
     const useExpandedFragment = !isOverlay && typeof window !== 'undefined' && Boolean(React && React.Fragment)
     const inlineNodeOverlays = !isOverlay && !useExpandedFragment
     const allCardsDrawerNode = portalToRoot(renderAllCardsDrawer())
@@ -1394,9 +1468,14 @@ export function createToasterRail(deps) {
                 title: '收起侧栏',
                 onClick: () => {
                   hideHoverCallout()
+                  hideStageScrollbars()
                   allCardsAutoOpenedRef.current = false
                   setAllCardsOpen(false)
-                  toasterClient.updatePlacement({ op: 'railPrefs', collapsed: true }, win)
+                  if (isOverlay && typeof props.onNarrowCollapsedChange === 'function') {
+                    props.onNarrowCollapsedChange(true)
+                  } else {
+                    toasterClient.updatePlacement({ op: 'railPrefs', collapsed: true }, win)
+                  }
                 },
               },
               renderToasterChromeSvg(h, side === 'left' ? 'chevLeft' : 'chevRight', { size: 11.5 }),
@@ -1501,8 +1580,11 @@ export function createToasterRail(deps) {
                   event.stopPropagation()
                   setPinDropOver(false)
                   const dropped = drag.getSelection().slice()
-                  drag.hideTip()
-                  drag.hideBadge()
+                  if (typeof drag.reset === 'function') drag.reset()
+                  else {
+                    drag.hideTip()
+                    drag.hideBadge()
+                  }
                   setWindowDragging(false)
                   if (dropped.length > 0) {
                     toasterClient.dockOp({ op: 'pin', paths: dropped, scope: 'global' }, win)
@@ -1631,6 +1713,7 @@ export function createToasterRail(deps) {
                           event.stopPropagation()
                           hideHoverCallout()
                           if (sortMode) return
+                          if (!item.dir && event && Number(event.detail) >= 2) return
                           toasterClient.openDockedItem(item, win)
                         },
                         onDoubleClick: (event) => {
@@ -1696,7 +1779,11 @@ export function createToasterRail(deps) {
                           event.preventDefault()
                           event.stopPropagation()
                           setFolderDropOverId(item.id)
-                          drag.showTipAt(event.currentTarget, item.name, event.ctrlKey ? '复制到 ' : '移动到 ')
+                          drag.showTipAt(
+                            event.currentTarget,
+                            item.name,
+                            event.ctrlKey || isDockSourceDrag ? '复制到 ' : '移动到 ',
+                          )
                         },
                         onDragOver: (event) => {
                           if (sortMode && dockReorder.isDragging()) {
@@ -1726,7 +1813,9 @@ export function createToasterRail(deps) {
                           if (dockReorder.isDragging() || !drag || drag.isEmpty() || drag.blocked(item.path)) return
                           event.preventDefault()
                           event.stopPropagation()
-                          if (event.dataTransfer) event.dataTransfer.dropEffect = event.ctrlKey ? 'copy' : 'move'
+                          if (event.dataTransfer) {
+                            event.dataTransfer.dropEffect = event.ctrlKey || isDockSourceDrag ? 'copy' : 'move'
+                          }
                           if (folderDropOverId !== item.id) setFolderDropOverId(item.id)
                         },
                         onDragLeave: (event) => {
@@ -1828,7 +1917,11 @@ export function createToasterRail(deps) {
                                 key: 'chip-' + item.path,
                                 className: 'fm-dock-chip-slot',
                                 ref: (node) => {
-                                  if (node) icons.paintChipIcon(node, item)
+                                  if (!node) return
+                                  const chipKey = String(item.path || '') + '|' + String(item.dir ? 1 : 0)
+                                  if (node.__fmChipKey === chipKey) return
+                                  node.__fmChipKey = chipKey
+                                  icons.paintChipIcon(node, item)
                                 },
                               })
                             : renderToasterGlyph(h, 'doc', { size: 17 }),

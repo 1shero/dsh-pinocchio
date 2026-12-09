@@ -24,7 +24,7 @@
  */
 import { topStackedWindow } from '../windows/window-stack.js'
 import { isValidTileZone } from '../windows/window-tiling.js'
-import { sanitizePersistedTabs } from '../files/tabs-state.js'
+import { sanitizePersistedTabs, syncActiveTabFromWindow } from '../files/tabs-state.js'
 
 export const DESKTOP_CACHE_KEY = 'fm.desktop-cache.v1'
 export const DESKTOP_CACHE_VERSION = 1
@@ -166,9 +166,12 @@ export function snapshotWindow(win, panelSummaryOverride) {
     anchor: cacheText(win.anchor),
   }
   if (Array.isArray(win.tabs) && win.tabs.length > 0) {
-    const cleanTabs = sanitizePersistedTabs(win.tabs, base)
+    const syncedWin = syncActiveTabFromWindow(win)
+    const cleanTabs = sanitizePersistedTabs(syncedWin.tabs, base)
     base.tabs = cleanTabs
-    base.activeTabId = cleanTabs.some((t) => t.id === win.activeTabId) ? String(win.activeTabId) : cleanTabs[0].id
+    base.activeTabId = cleanTabs.some((t) => t.id === syncedWin.activeTabId)
+      ? String(syncedWin.activeTabId)
+      : cleanTabs[0].id
   }
   const colWidths = cacheColumnWidths(win.columnWidths)
   if (colWidths) base.columnWidths = colWidths

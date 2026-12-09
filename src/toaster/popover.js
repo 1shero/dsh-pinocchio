@@ -192,8 +192,9 @@ export function buildPopoverContextMenuItems({
   const paths = outputs.map((o) => o.path).filter(Boolean)
   const trashSelected = () => {
     if ((outputIds.length === 0 && paths.length === 0) || !toasterClient) return
-    toasterClient.handleOutputs({ op: 'trash', toasterId, outputIds, paths }, win)
-    if (typeof onAfterMutate === 'function') onAfterMutate()
+    Promise.resolve(toasterClient.handleOutputs({ op: 'trash', toasterId, outputIds, paths }, win)).then(() => {
+      if (typeof onAfterMutate === 'function') onAfterMutate()
+    })
   }
 
   if (items.length > 1) {
@@ -216,14 +217,14 @@ export function buildPopoverContextMenuItems({
         id: 'toaster.trashFolder',
         label: '删除',
         onClick: () => {
-          if (toasterClient) {
-            if (single.fromDisk && single.path) {
-              toasterClient.handleOutputs({ op: 'trash', toasterId, paths: [single.path] }, win)
-            } else {
-              toasterClient.handleOutputs({ op: 'trash', toasterId, folderGroupId: single.id, outputIds, paths }, win)
-            }
-          }
-          if (typeof onAfterMutate === 'function') onAfterMutate()
+          const req = toasterClient
+            ? single.fromDisk && single.path
+              ? toasterClient.handleOutputs({ op: 'trash', toasterId, paths: [single.path] }, win)
+              : toasterClient.handleOutputs({ op: 'trash', toasterId, folderGroupId: single.id, outputIds, paths }, win)
+            : null
+          Promise.resolve(req).then(() => {
+            if (typeof onAfterMutate === 'function') onAfterMutate()
+          })
         },
       },
     ]
@@ -453,8 +454,9 @@ export function createToasterPopover(deps) {
     const stateRevision = Number(state && state.toaster && state.toaster.revision) || 0
     const globalNativePending = Array.isArray(state && state.globalNativePending) ? state.globalNativePending : []
 
+    const initialScopeKey = String((props && props.initialScopeKey) || '').trim()
     const model = toaster
-      ? buildPopoverModel(toaster.id, batches, notifications, { scopeKey: 'all' })
+      ? buildPopoverModel(toaster.id, batches, notifications, { scopeKey: initialScopeKey || 'all' })
       : {
           pendingJobs: [],
           activeJobs: [],
@@ -489,6 +491,9 @@ export function createToasterPopover(deps) {
     const viewportRef = React.useRef(null)
     const wrappedCarriersRef = React.useRef(new WeakMap())
     const suppressBlankClickRef = React.useRef(false)
+    const draggingOutTimerRef = React.useRef(0)
+    const isDraggingOutRef = React.useRef(false)
+    const marqueeAbortRef = React.useRef(null)
 
     const [bodyTab, setBodyTab] = React.useState(() => defaultBodyTab)
     const [viewMode, setViewMode] = React.useState(() => loadPopoverViewMode(storage))
@@ -504,6 +509,8 @@ export function createToasterPopover(deps) {
       rootDir: '',
       entries: [],
       isDynamic: false,
+      key: '',
+      error: '',
     }))
     const [folderRefreshSeq, setFolderRefreshSeq] = React.useState(0)
     const [, setStreamTick] = React.useState(0)
@@ -534,6 +541,8 @@ export function createToasterPopover(deps) {
       }
     }, [liveStream, toaster && toaster.id, Boolean(props && props.closing)])
 
+    const currentListingKey = String((toaster && toaster.id) || '') + '|' + String(subPath || '')
+
     // Reset per-card navigation when switching target toaster.
     React.useEffect(() => {
       setSubPath('')
@@ -543,7 +552,7 @@ export function createToasterPopover(deps) {
       setExpandedQueue(false)
       setFocusedJobId(null)
       setBodyTab(defaultBodyTab)
-      setFolderListing({ loaded: false, rootDir: '', entries: [], isDynamic: false })
+      setFolderListing({ loaded: false, rootDir: '', entries: [], isDynamic: false, key: '', error: '' })
     }, [toaster && toaster.id])
 
     // Fetch real output folder entries from Host via `listFolder`.
@@ -552,6 +561,11 @@ export function createToasterPopover(deps) {
       if (!toaster || !toaster.id || isNotifOnly) return undefined
       if (!toasterClient || typeof toasterClient.listFolder !== 'function') return undefined
       let alive = true
+      setFolderListing((prev) =>
+        prev.key === currentListingKey
+          ? prev
+          : { loaded: false, rootDir: '', entries: [], isDynamic: false, key: currentListingKey, error: '' },
+      )
       Promise.resolve(toasterClient.listFolder(toaster.id, subPath, 80, win))
         .then((res) => {
           if (!alive) return
@@ -561,6 +575,17 @@ export function createToasterPopover(deps) {
               rootDir: String(res.rootDir || ''),
               entries: res.entries,
               isDynamic: Boolean(res.isDynamic),
+              key: currentListingKey,
+              error: '',
+            })
+          } else if (res && res.ok === false) {
+            setFolderListing({
+              loaded: true,
+              rootDir: '',
+              entries: [],
+              isDynamic: false,
+              key: currentListingKey,
+              error: String(res.error || '目录不存在或无法读取'),
             })
           }
         })
@@ -571,6 +596,7 @@ export function createToasterPopover(deps) {
     }, [
       toaster && toaster.id,
       subPath,
+      currentListingKey,
       stateRevision,
       model.totalTrayOutputs,
       folderRefreshSeq,
@@ -578,10 +604,16 @@ export function createToasterPopover(deps) {
       Boolean(props && props.closing),
     ])
 
-    // Compute visible items: prefer real disk listing when loaded & non-empty (or inside a disk subPath);
+    // Compute visible items: prefer real disk listing when loaded for current path;
     // gracefully fall back to buildPopoverModel outputs so mocked unit clients still render.
+    const listingMatchesCurrent = folderListing.loaded && folderListing.key === currentListingKey
     const useDiskListing =
-      folderListing.loaded && (folderListing.entries.length > 0 || Boolean(subPath) || model.totalTrayOutputs === 0)
+      listingMatchesCurrent &&
+      (Boolean(folderListing.error) ||
+        Boolean(folderListing.rootDir) ||
+        folderListing.entries.length > 0 ||
+        Boolean(subPath) ||
+        model.totalTrayOutputs === 0)
     const fallbackView = buildPopoverDisplayItems(model, activeFolderGroupId)
     const activeGroup = useDiskListing ? null : fallbackView.activeGroup
     const visibleItems = useDiskListing
@@ -635,34 +667,66 @@ export function createToasterPopover(deps) {
       }
     }, [activeFolderGroupId, activeGroup, useDiskListing])
 
+    React.useEffect(() => {
+      setSelectedKeys((prev) => {
+        if (!Array.isArray(prev) || prev.length === 0) return prev
+        const next = prev.filter((k) => visibleKeySet.has(k))
+        return next.length === prev.length ? prev : next
+      })
+      setAnchorKey((prev) => (prev && !visibleKeySet.has(prev) ? null : prev))
+    }, [visibleItems.map((it) => it.key).join('|')])
+
+    React.useEffect(() => {
+      if (!liveStream || !toaster || !toaster.id || !focusedJob) return
+      if (oldestRunning && focusedJob.id === oldestRunning.id) return
+      if (focusedJob.sessionId) {
+        liveStream.focusJob(toaster.id, focusedJob.id, focusedJob.sessionId)
+      }
+    }, [
+      liveStream,
+      toaster && toaster.id,
+      focusedJob && focusedJob.id,
+      focusedJob && focusedJob.sessionId,
+      oldestRunning && oldestRunning.id,
+    ])
+
     const useLayout = React && typeof React.useLayoutEffect === 'function' ? React.useLayoutEffect : React.useEffect
     useLayout(() => {
-      if (props && props.closing) return
-      if (!popRef.current || !anchorRect || typeof popRef.current.getBoundingClientRect !== 'function') return
-      const vw = typeof window !== 'undefined' ? window.innerWidth : 1280
-      const vh = typeof window !== 'undefined' ? window.innerHeight : 720
-      const popRect = popRef.current.getBoundingClientRect()
-      // Prefer untransformed layout box (`offsetWidth`/`offsetHeight`) so CSS `scale(.94)` during
-      // enter/exit animations never distorts upward Rail popover vertical positioning.
-      const rawW = Number(popRef.current.offsetWidth) > 0 ? Number(popRef.current.offsetWidth) : popRect.width || 0
-      const rawH = Number(popRef.current.offsetHeight) > 0 ? Number(popRef.current.offsetHeight) : popRect.height || 0
-      const popW = Math.max(rawW, POPOVER_DEFAULT_WIDTH)
-      const popH = Math.max(rawH, 140)
-      const roomAbove = anchorRect.top - 12
-      const roomBelow = vh - anchorRect.bottom - 12
-      const openUpward = preferDownward
-        ? roomBelow < popH + 8 && roomAbove > roomBelow
-        : roomAbove >= popH + 8 || (roomAbove >= 200 && roomAbove >= roomBelow)
-      const desiredLeft = side === 'left' ? anchorRect.left : anchorRect.right - popW
-      const left = Math.max(12, Math.min(desiredLeft, vw - popW - 12))
-      const top = openUpward
-        ? Math.max(12, anchorRect.top - popH - 8)
-        : Math.max(12, Math.min(anchorRect.bottom + 8, vh - popH - 12))
-      setCoords((prev) =>
-        prev.left === left && prev.top === top && prev.direction === (openUpward ? 'up' : 'down')
-          ? prev
-          : { left, top, direction: openUpward ? 'up' : 'down' },
-      )
+      if (props && props.closing) return undefined
+      const computeAndApply = () => {
+        if (!popRef.current || typeof popRef.current.getBoundingClientRect !== 'function') return
+        const vw = typeof window !== 'undefined' ? window.innerWidth : 1280
+        const vh = typeof window !== 'undefined' ? window.innerHeight : 720
+        const popRect = popRef.current.getBoundingClientRect()
+        // Prefer untransformed layout box (`offsetWidth`/`offsetHeight`) so CSS `scale(.94)` during
+        // enter/exit animations never distorts upward Rail popover vertical positioning.
+        const rawW = Number(popRef.current.offsetWidth) > 0 ? Number(popRef.current.offsetWidth) : popRect.width || 0
+        const rawH = Number(popRef.current.offsetHeight) > 0 ? Number(popRef.current.offsetHeight) : popRect.height || 0
+        const popW = Math.max(rawW, POPOVER_DEFAULT_WIDTH)
+        const popH = Math.max(rawH, 140)
+        const rect = anchorRect || { left: vw - popW - 16, right: vw - 16, top: vh - 48, bottom: vh - 48 }
+        const roomAbove = rect.top - 12
+        const roomBelow = vh - rect.bottom - 12
+        const openUpward = preferDownward
+          ? roomBelow < popH + 8 && roomAbove > roomBelow
+          : roomAbove >= popH + 8 || (roomAbove >= 200 && roomAbove >= roomBelow)
+        const desiredLeft = side === 'left' ? rect.left : rect.right - popW
+        const left = Math.max(12, Math.min(desiredLeft, vw - popW - 12))
+        const top = openUpward
+          ? Math.max(12, Math.min(rect.top - popH - 8, vh - popH - 12))
+          : Math.max(12, Math.min(rect.bottom + 8, vh - popH - 12))
+        setCoords((prev) =>
+          prev.left === left && prev.top === top && prev.direction === (openUpward ? 'up' : 'down')
+            ? prev
+            : { left, top, direction: openUpward ? 'up' : 'down' },
+        )
+      }
+      computeAndApply()
+      if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+        window.addEventListener('resize', computeAndApply)
+        return () => window.removeEventListener('resize', computeAndApply)
+      }
+      return undefined
     }, [
       anchorRect,
       side,
@@ -811,19 +875,37 @@ export function createToasterPopover(deps) {
           setAnchorKey(null)
         }
       }
-      const onDragEnd = () => {
+      const clearDragOutVisual = () => {
+        isDraggingOutRef.current = false
+        if (draggingOutTimerRef.current) {
+          clearTimeout(draggingOutTimerRef.current)
+          draggingOutTimerRef.current = 0
+        }
         setDraggingOut(false)
-        setFolderRefreshSeq((n) => n + 1)
       }
       document.addEventListener('pointerdown', onDown, true)
       document.addEventListener('keydown', onKey, true)
-      document.addEventListener('dragend', onDragEnd, true)
-      document.addEventListener('drop', onDragEnd, true)
+      document.addEventListener('dragend', clearDragOutVisual, true)
+      document.addEventListener('drop', clearDragOutVisual, true)
+      if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+        window.addEventListener('blur', clearDragOutVisual)
+      }
       return () => {
         document.removeEventListener('pointerdown', onDown, true)
         document.removeEventListener('keydown', onKey, true)
-        document.removeEventListener('dragend', onDragEnd, true)
-        document.removeEventListener('drop', onDragEnd, true)
+        document.removeEventListener('dragend', clearDragOutVisual, true)
+        document.removeEventListener('drop', clearDragOutVisual, true)
+        if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+          window.removeEventListener('blur', clearDragOutVisual)
+        }
+        if (draggingOutTimerRef.current) {
+          clearTimeout(draggingOutTimerRef.current)
+          draggingOutTimerRef.current = 0
+        }
+        if (typeof marqueeAbortRef.current === 'function') {
+          marqueeAbortRef.current()
+          marqueeAbortRef.current = null
+        }
       }
     }, [onClose, Boolean(props && props.closing)])
 
@@ -847,7 +929,7 @@ export function createToasterPopover(deps) {
     }
 
     function enterFolderItem(item) {
-      if (!item) return
+      if (!item || item.isDynamic) return
       if (item.fromDisk && item.relPath) {
         setSubPath(item.relPath)
       } else {
@@ -1005,20 +1087,38 @@ export function createToasterPopover(deps) {
       }
 
       const onUp = () => {
+        if (!running) return
         running = false
         if (frame) cancelAnimationFrame(frame)
         window.removeEventListener('pointermove', onMove)
         window.removeEventListener('pointerup', onUp)
+        window.removeEventListener('pointercancel', onUp)
+        window.removeEventListener('blur', onUp)
+        if (marqueeAbortRef.current === forceAbort) marqueeAbortRef.current = null
         if (box.parentNode) box.parentNode.removeChild(box)
         document.body.style.userSelect = previousSelect
         if (!moved && baseKeys.length === 0) {
           clearSelection()
         }
       }
+      const forceAbort = () => {
+        if (!running) return
+        running = false
+        if (frame) cancelAnimationFrame(frame)
+        window.removeEventListener('pointermove', onMove)
+        window.removeEventListener('pointerup', onUp)
+        window.removeEventListener('pointercancel', onUp)
+        window.removeEventListener('blur', onUp)
+        if (box.parentNode) box.parentNode.removeChild(box)
+        document.body.style.userSelect = previousSelect
+      }
+      marqueeAbortRef.current = forceAbort
 
       frame = requestAnimationFrame(tick)
       window.addEventListener('pointermove', onMove)
       window.addEventListener('pointerup', onUp, { once: true })
+      window.addEventListener('pointercancel', onUp, { once: true })
+      window.addEventListener('blur', onUp, { once: true })
     }
 
     function openItemContextMenu(event, item) {
@@ -1073,7 +1173,12 @@ export function createToasterPopover(deps) {
       } else if (item.kind === 'file' && typeof toasterClient.startOutputDrag === 'function') {
         toasterClient.startOutputDrag(event, item.out, win)
       }
-      setTimeout(() => setDraggingOut(true), 0)
+      isDraggingOutRef.current = true
+      if (draggingOutTimerRef.current) clearTimeout(draggingOutTimerRef.current)
+      draggingOutTimerRef.current = setTimeout(() => {
+        draggingOutTimerRef.current = 0
+        if (isDraggingOutRef.current) setDraggingOut(true)
+      }, 0)
     }
 
     function attachFileIcon(node, out) {
@@ -1721,9 +1826,13 @@ export function createToasterPopover(deps) {
                       h(
                         'span',
                         null,
-                        `${expandedQueue ? '▾' : '▸'} 另有 ${otherRunning.length} 项并发处理中${queuedJobs.length > 0 ? ' · ' + queuedJobs.length + ' 项排队' : ''}`,
+                        otherRunning.length > 0
+                          ? `${expandedQueue ? '▾' : '▸'} 另有 ${otherRunning.length} 项并发处理中${queuedJobs.length > 0 ? ' · ' + queuedJobs.length + ' 项排队' : ''}`
+                          : `${expandedQueue ? '▾' : '▸'} 另有 ${queuedJobs.length} 项排队等待`,
                       ),
-                      h('span', { className: 'fm-toaster-concurrent-hint' }, '按需切换流式'),
+                      otherRunning.length > 0
+                        ? h('span', { className: 'fm-toaster-concurrent-hint' }, '按需切换流式')
+                        : null,
                     ),
                     expandedQueue
                       ? h(
@@ -2116,9 +2225,29 @@ export function createToasterPopover(deps) {
                 ? h(
                     'div',
                     { className: 'fm-toaster-pop-empty' },
-                    totalRunningCount > 0
-                      ? '正在后台处理中，完成后产物会直接落入此目录…'
-                      : '暂无文件 · 拖入文件到此卡片开始处理',
+                    folderListing.error
+                      ? [
+                          h(
+                            'div',
+                            { key: 'err', style: { color: '#fca5a5', marginBottom: '6px' } },
+                            '⚠️ ' + folderListing.error,
+                          ),
+                          subPath
+                            ? h(
+                                'button',
+                                {
+                                  key: 'up',
+                                  type: 'button',
+                                  className: 'fm-toaster-mini-btn',
+                                  onClick: navigateUp,
+                                },
+                                '返回上级目录',
+                              )
+                            : null,
+                        ]
+                      : totalRunningCount > 0
+                        ? '正在后台处理中，完成后产物会直接落入此目录…'
+                        : '暂无文件 · 拖入文件到此卡片开始处理',
                   )
                 : h(
                     'div',

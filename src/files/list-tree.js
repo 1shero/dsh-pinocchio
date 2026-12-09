@@ -8,10 +8,11 @@
  */
 
 function normKey(value) {
-  return String(value || '')
+  const raw = String(value || '')
     .replace(/\//g, '\\')
-    .replace(/\\+$/, '')
     .toLowerCase()
+  if (raw === '\\') return '\\'
+  return raw.replace(/\\+$/, '')
 }
 
 export function isPathExpanded(expandedPaths, dirPath) {
@@ -93,7 +94,8 @@ export function flattenListTree(rootEntries, expandedPaths, childrenByPath, sort
  */
 export function stepListTreeKey(flatRows, focusedPath, key) {
   const rows = Array.isArray(flatRows) ? flatRows : []
-  const idx = rows.findIndex((row) => row && row.entry && row.entry.path === focusedPath)
+  const targetKey = normKey(focusedPath)
+  const idx = targetKey ? rows.findIndex((row) => row && row.entry && normKey(row.entry.path) === targetKey) : -1
   if (idx < 0) return null
   const row = rows[idx]
 

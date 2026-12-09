@@ -245,7 +245,15 @@ export function createDesktop(deps) {
         if (onDesktopActivate) onDesktopActivate()
         // Leaving the desktop closes the manager overlay; ordinary windows are not
         // touched and their geometry survives in the store.
-        return () => patch({ active: false, managerOpen: false, notifCenterOpen: false })
+        return () =>
+          patch({
+            active: false,
+            managerOpen: false,
+            notifCenterOpen: false,
+            toasterPopover: null,
+            toasterManager: null,
+            toasterWizard: null,
+          })
       }, [])
 
       useEffectSafe(() => {
@@ -434,7 +442,9 @@ export function createDesktop(deps) {
             st.renaming ||
             st.controlCenterOpen ||
             st.notifCenterOpen ||
-            st.toasterPopover
+            st.toasterPopover ||
+            st.toasterManager ||
+            st.toasterWizard
           ) {
             return
           }

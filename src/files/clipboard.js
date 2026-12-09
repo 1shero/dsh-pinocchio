@@ -77,9 +77,12 @@ export function createClipboard(deps) {
           }
           if (rbFailed.length > 0) reportFailures('取消回滚失败', { failed: rbFailed })
           refreshPath(destination)
-          for (const source of sources) refreshPath(dirName(source))
+          const srcDirs = Array.from(new Set(sources.map((s) => dirName(s)).filter(Boolean)))
+          for (const d of srcDirs) {
+            if (!samePath(d, destination)) refreshPath(d)
+          }
           if (refreshHistoryState) refreshHistoryState()
-          if (operation === 'move' && onFilesMutated) onFilesMutated()
+          if (onFilesMutated) onFilesMutated()
           return
         }
         result = job.result || { done: [], failed: [] }
@@ -92,11 +95,26 @@ export function createClipboard(deps) {
         failed: (result.failed || []).slice(0, 3).map((item) => ({ path: item.path, error: item.error })),
       })
       trace('paste-result', { destination, done: result.done.length, failed: result.failed.length })
-      if (operation === 'move' && result.failed.length === 0) {
-        const pruned = pruneSelectionInState(getState(), sources, samePath)
-        patch(fromClipboard ? Object.assign({ clipboard: null }, pruned) : pruned)
+      const rawDone = Array.isArray(result && result.done) ? result.done : []
+      const nonSkippedDone = rawDone.filter((item) => !item || !item.skipped)
+      const movedDone = rawDone.filter((item) => item && item.source && item.destination && !item.skipped)
+      if (operation === 'move') {
+        const movedFromDone = nonSkippedDone
+          .map((item) => (typeof item === 'string' ? item : (item && (item.source || item.path)) || ''))
+          .filter(Boolean)
+        const movedSources =
+          movedFromDone.length > 0
+            ? movedFromDone
+            : (!result.failed || result.failed.length === 0) && !rawDone.some((d) => d && d.skipped)
+              ? sources
+              : []
+        const pruned = movedSources.length > 0 ? pruneSelectionInState(getState(), movedSources, samePath) : {}
+        const clearClip = fromClipboard && (!result.failed || result.failed.length === 0)
+        if (clearClip || movedSources.length > 0) {
+          patch(clearClip ? Object.assign({ clipboard: null }, pruned) : pruned)
+        }
       }
-      const okCount = result.done.length
+      const okCount = nonSkippedDone.length
       const fromName = baseName(dirName(sources[0]))
       const toName = baseName(destination) || destination
       const what = sources.length === 1 ? baseName(sources[0]) : okCount + ' 项文件'
@@ -117,15 +135,19 @@ export function createClipboard(deps) {
       if (result.failed.length > 0) reportFailures(t('pasteFailed'), result)
       refreshPath(destination)
       if (operation === 'move') {
-        const moved = (Array.isArray(result && result.done) ? result.done : [])
-          .filter((item) => item && item.source && item.destination && !item.skipped)
-          .map((item) => ({ from: item.source, to: item.destination }))
+        const moved = movedDone.map((item) => ({ from: item.source, to: item.destination }))
         if (moved.length > 0 && onPathsMoved) onPathsMoved(moved)
         // A move empties the source panels as well as filling the target.
-        for (const source of sources) refreshPath(dirName(source))
+        const srcDirs = Array.from(new Set(sources.map((s) => dirName(s)).filter(Boolean)))
+        for (const dir of srcDirs) {
+          if (!samePath(dir, destination)) refreshPath(dir)
+        }
       }
       if (refreshHistoryState) refreshHistoryState()
-      if (operation === 'move' && onFilesMutated) onFilesMutated()
+      if (onFilesMutated) onFilesMutated()
+      if (options && typeof options.onComplete === 'function') {
+        await Promise.resolve(options.onComplete(result)).catch(() => {})
+      }
     } catch (error) {
       const message = describeError(error)
       trace('paste-error', { destination, message })
@@ -150,13 +172,19 @@ export function createClipboard(deps) {
     if (policy === 'cancel') return
     runPaste(dialog.destination, dialog.sources, dialog.mode, policy, {
       fromClipboard: dialog.fromClipboard !== false,
+      onComplete: typeof dialog.onComplete === 'function' ? dialog.onComplete : undefined,
     })
   }
 
   function transferInto(destination, sources, mode, options) {
     const fromClipboard = !(options && options.fromClipboard === false)
-    const taken = new Set(entriesIn(destination).map((entry) => entry.name))
-    const clashes = sources.filter((path) => taken.has(baseName(path)))
+    const onComplete = options && typeof options.onComplete === 'function' ? options.onComplete : undefined
+    const taken = new Set(
+      entriesIn(destination)
+        .map((entry) => String((entry && entry.name) || '').toLowerCase())
+        .filter(Boolean),
+    )
+    const clashes = sources.filter((path) => taken.has(String(baseName(path) || '').toLowerCase()))
     if (clashes.length > 0) {
       patch({
         dialog: {
@@ -166,11 +194,12 @@ export function createClipboard(deps) {
           mode,
           count: clashes.length,
           fromClipboard,
+          onComplete,
         },
       })
       return
     }
-    runPaste(destination, sources.slice(), mode, 'rename', { fromClipboard })
+    runPaste(destination, sources.slice(), mode, 'rename', { fromClipboard, onComplete })
   }
 
   function pasteInto(destination) {
@@ -205,16 +234,21 @@ export function createClipboard(deps) {
     pasteInto(directory)
   }
 
-  function dropPathsOn(paths, destination, mode) {
+  function dropPathsOn(paths, destination, mode, options) {
+    const isCopy = mode === 'copy'
     const list = (paths || []).filter((path) => {
       if (!path) return false
-      // Dropping an item back into its own folder is a no-op.
-      return !samePath(dirName(path), destination) && !samePath(path, destination)
+      if (samePath(path, destination)) return false
+      // Moving an item back into its own folder is a no-op; copying into it makes a copy.
+      return isCopy || !samePath(dirName(path), destination)
     })
     if (list.length === 0) return
     if (!destination) return
     // Never overwrite or clear `state.clipboard` during drag-and-drop.
-    transferInto(destination, list, mode === 'copy' ? 'copy' : 'move', { fromClipboard: false })
+    transferInto(destination, list, mode === 'copy' ? 'copy' : 'move', {
+      fromClipboard: false,
+      onComplete: options && typeof options.onComplete === 'function' ? options.onComplete : undefined,
+    })
   }
 
   return {

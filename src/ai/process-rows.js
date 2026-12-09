@@ -120,10 +120,17 @@ function findTool(state, callId) {
   return null
 }
 
+export const PROCESS_TOOL_ARGS_MAX = 4000
+export const PROCESS_TOOL_MAX = 64
+
 function upsertTool(state, callId, patch) {
   const id = typeof callId === 'string' ? callId : String(callId == null ? '' : callId)
   let tool = findTool(state, id)
   if (!tool) {
+    if (state.tools.length >= PROCESS_TOOL_MAX) {
+      const doneIdx = state.tools.findIndex((t) => t && t.status && t.status !== 'running')
+      state.tools.splice(doneIdx >= 0 ? doneIdx : 0, 1)
+    }
     tool = {
       order: ++state.order,
       callId: id,
@@ -136,7 +143,8 @@ function upsertTool(state, callId, patch) {
   }
   if (patch && typeof patch.name === 'string' && patch.name) tool.name = patch.name
   if (patch && typeof patch.arguments === 'string') {
-    tool.arguments = patch.append ? tool.arguments + patch.arguments : patch.arguments
+    const nextArgs = patch.append ? tool.arguments + patch.arguments : patch.arguments
+    tool.arguments = nextArgs.length > PROCESS_TOOL_ARGS_MAX ? nextArgs.slice(0, PROCESS_TOOL_ARGS_MAX) : nextArgs
   }
   if (patch && typeof patch.status === 'string' && patch.status) tool.status = patch.status
   if (patch && typeof patch.result === 'string') tool.result = patch.result

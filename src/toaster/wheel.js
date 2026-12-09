@@ -114,7 +114,10 @@ export function createToasterWheel(deps) {
       drag && !drag.isEmpty() && typeof drag.hadShiftAtStart === 'function' && drag.hadShiftAtStart(),
     )
     const hadShiftRef = React.useRef(initialHadShift)
-    const lastCursorRef = React.useRef({ x: 400, y: 300, valid: false })
+    const initialCursor = drag && typeof drag.getLastClientPos === 'function' ? drag.getLastClientPos() : null
+    const lastCursorRef = React.useRef(
+      initialCursor ? { x: initialCursor.x, y: initialCursor.y, valid: true } : { x: 400, y: 300, valid: false },
+    )
 
     function isActiveFileDrag() {
       if (!enabled || !drag) return false
@@ -173,6 +176,17 @@ export function createToasterWheel(deps) {
         }
       }
 
+      const onDragEnter = (event) => {
+        if (!event) return
+        if (Number.isFinite(event.clientX) && Number.isFinite(event.clientY) && (event.clientX || event.clientY)) {
+          lastCursorRef.current = { x: event.clientX, y: event.clientY, valid: true }
+        }
+        if (wheelRef.current.active) {
+          event.preventDefault()
+          event.stopPropagation()
+        }
+      }
+
       const onDragOver = (event) => {
         if (!event) return
         if (Number.isFinite(event.clientX) && Number.isFinite(event.clientY) && (event.clientX || event.clientY)) {
@@ -228,10 +242,15 @@ export function createToasterWheel(deps) {
         if (event.key === 'Escape' && wheelRef.current.active) {
           event.preventDefault()
           event.stopPropagation()
+          if (event.shiftKey) hadShiftRef.current = true
           closeWheel()
           return
         }
         if (event.key === 'Shift' && !wheelRef.current.active && isActiveFileDrag()) {
+          if (!lastCursorRef.current.valid && drag && typeof drag.getLastClientPos === 'function') {
+            const p = drag.getLastClientPos()
+            if (p) lastCursorRef.current = { x: p.x, y: p.y, valid: true }
+          }
           if (!lastCursorRef.current.valid) return
           const check = shouldLatchWheelOnDragOver({
             isFileDrag: true,
@@ -280,11 +299,20 @@ export function createToasterWheel(deps) {
         const st = getState()
         const cards = (st && st.toaster && (st.toaster.toasters || st.toaster.instances)) || []
         const { items } = sliceWheelPage(cards, cur.page, WHEEL_PAGE_SIZE)
-        const target = cur.hoverIdx >= 0 ? items[cur.hoverIdx] || null : null
+        const hasDropCoords =
+          Number.isFinite(event.clientX) && Number.isFinite(event.clientY) && (event.clientX || event.clientY)
+        const sectorIdx = hasDropCoords
+          ? computeWheelSector(event.clientX - cur.x, event.clientY - cur.y)
+          : cur.hoverIdx
+        const resolvedIdx = sectorIdx >= 0 ? sectorIdx : cur.hoverIdx
+        const target = resolvedIdx >= 0 ? items[resolvedIdx] || null : null
         const paths = drag && !drag.isEmpty() ? drag.getSelection().slice() : []
         closeWheel()
-        if (drag && typeof drag.hideTip === 'function') drag.hideTip()
-        if (drag && typeof drag.hideBadge === 'function') drag.hideBadge()
+        if (drag && typeof drag.reset === 'function') drag.reset()
+        else {
+          if (drag && typeof drag.hideTip === 'function') drag.hideTip()
+          if (drag && typeof drag.hideBadge === 'function') drag.hideBadge()
+        }
         if (target && paths.length > 0 && cardMatchesExtensions(target, paths) && toasterClient) {
           toasterClient.handleDropOnToaster(target.id, paths, focusedWindow())
         }
@@ -296,23 +324,29 @@ export function createToasterWheel(deps) {
       }
 
       document.addEventListener('pointermove', onPointerMove, { capture: true, passive: true })
+      document.addEventListener('dragenter', onDragEnter, true)
       document.addEventListener('dragover', onDragOver, true)
       document.addEventListener('keydown', onKeyDown, true)
       document.addEventListener('keyup', onKeyUp, true)
       document.addEventListener('wheel', onWheel, { capture: true, passive: false })
       document.addEventListener('drop', onDrop, true)
       document.addEventListener('dragend', onDragEnd, true)
-      window.addEventListener('blur', onDragEnd)
+      if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+        window.addEventListener('blur', onDragEnd)
+      }
       return () => {
         unsubDrag()
         document.removeEventListener('pointermove', onPointerMove, true)
+        document.removeEventListener('dragenter', onDragEnter, true)
         document.removeEventListener('dragover', onDragOver, true)
         document.removeEventListener('keydown', onKeyDown, true)
         document.removeEventListener('keyup', onKeyUp, true)
         document.removeEventListener('wheel', onWheel, true)
         document.removeEventListener('drop', onDrop, true)
         document.removeEventListener('dragend', onDragEnd, true)
-        window.removeEventListener('blur', onDragEnd)
+        if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+          window.removeEventListener('blur', onDragEnd)
+        }
         if (drag && typeof drag.setWheelLatched === 'function') drag.setWheelLatched(false)
       }
     }, [enabled])

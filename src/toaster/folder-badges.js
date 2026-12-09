@@ -2,6 +2,7 @@
 // (`entry-item.js`) and the File Dock rail (`rail.js`).
 import { folderGlyphAttrs, folderGlyphClass, folderGlyphSvg } from '../files/workspace-folders.js'
 import { renderPrismSpectrumIcon } from '../prism/icons.js'
+import { renderToasterGlyph } from './icons.js'
 import { STATUS_DOT_META, folderWatchersForPath } from './state.js'
 
 /**
@@ -100,14 +101,24 @@ export function renderFolderWatcherBadges({ h, watchers, summaryMap, list = fals
     {
       className: 'fm-folder-toaster-badges' + (list ? ' is-list' : ''),
       'data-fm-folder-watchers': String(listWatchers.length),
-      onPointerDown: (event) => event.stopPropagation(),
+      draggable: true,
+      onPointerDown: (event) => event && typeof event.stopPropagation === 'function' && event.stopPropagation(),
+      onMouseDown: (event) => event && typeof event.stopPropagation === 'function' && event.stopPropagation(),
+      onDragStart: (event) => {
+        if (!event) return
+        if (typeof event.preventDefault === 'function') event.preventDefault()
+        if (typeof event.stopPropagation === 'function') event.stopPropagation()
+      },
+      onDoubleClick: (event) => event && typeof event.stopPropagation === 'function' && event.stopPropagation(),
       onClick: (event) => {
-        event.stopPropagation()
+        if (event && typeof event.stopPropagation === 'function') event.stopPropagation()
         if (onClick) onClick(event)
       },
       onContextMenu: (event) => {
-        event.preventDefault()
-        event.stopPropagation()
+        if (event) {
+          if (typeof event.preventDefault === 'function') event.preventDefault()
+          if (typeof event.stopPropagation === 'function') event.stopPropagation()
+        }
         if (onClick) onClick(event)
       },
     },
@@ -128,7 +139,7 @@ export function renderFolderWatcherBadges({ h, watchers, summaryMap, list = fals
             (busy ? ' is-busy' : ''),
           style: { borderColor: tripped ? STATUS_DOT_META.tripped.color : w.color || '#f59e0b' },
           title:
-            `${w.icon || '🍞'} ${w.name}` +
+            `${w.name}` +
             (tripped
               ? '（熔断暂停，点击查看/恢复）'
               : paused
@@ -139,7 +150,7 @@ export function renderFolderWatcherBadges({ h, watchers, summaryMap, list = fals
                     ? `（${unread} 条未读）`
                     : '（自动监听中，点击管理）'),
         },
-        h('span', { className: 'fm-folder-toaster-ico' }, w.icon || '🍞'),
+        h('span', { className: 'fm-folder-toaster-ico' }, renderToasterGlyph(h, w.icon, { size: 11 })),
         unread > 0 ? h('span', { className: 'fm-folder-toaster-num' }, String(unread)) : null,
       )
     }),

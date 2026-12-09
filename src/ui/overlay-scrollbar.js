@@ -144,7 +144,12 @@ export function isHiddenByAncestor(el, rootEl) {
       return true
     }
     const cl = cur.classList
-    if (cl && cl.contains('fm-bm-drawer') && cl.contains('is-closed')) {
+    if (
+      cl &&
+      ((cl.contains('fm-bm-drawer') && cl.contains('is-closed')) ||
+        (cl.contains('fm-toaster-rail') && (cl.contains('is-closing') || cl.contains('is-collapsed'))) ||
+        (cl.contains('fm-sidebar') && cl.contains('is-closing')))
+    ) {
       return true
     }
     cur = cur.parentElement

@@ -38,7 +38,7 @@ export function computeVirtualSlice(options = {}) {
     }
   }
 
-  const scrollTop = Math.max(0, Number(options.scrollTop) || 0)
+  const rawScrollTop = Math.max(0, Number(options.scrollTop) || 0)
   const viewportHeight = Math.max(rowStep, Number(options.viewportHeight) || 380)
   const overscan = Number.isFinite(Number(options.overscan))
     ? Math.max(1, Math.floor(Number(options.overscan)))
@@ -47,7 +47,10 @@ export function computeVirtualSlice(options = {}) {
       : 3
 
   const totalRows = Math.ceil(totalCount / cols)
-  const startRow = Math.max(0, Math.floor(scrollTop / rowStep) - overscan)
+  const maxScrollTop = Math.max(0, totalRows * rowStep - viewportHeight)
+  const scrollTop = Math.min(rawScrollTop, maxScrollTop)
+  const maxStartRow = Math.max(0, totalRows - 1)
+  const startRow = Math.min(maxStartRow, Math.max(0, Math.floor(scrollTop / rowStep) - overscan))
   const visibleRows = Math.ceil(viewportHeight / rowStep) + overscan * 2
   const endRow = Math.min(totalRows, startRow + visibleRows)
   const startIndex = startRow * cols

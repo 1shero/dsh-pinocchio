@@ -12,6 +12,7 @@ import { createUpstreamBoardFloatLayer } from '../src/upstream/board-float.js'
 import { createMarkdownView } from '../src/markdown/view.js'
 import { createCompactDiagProbe } from '../src/core/compact-diag.js'
 import { createDiagnosticErrorBoundary } from '../src/ui/error-boundary.js'
+import { createToasterRail } from '../src/toaster/rail.js'
 import {
   OVERLAY_SCROLL_HIDE_EVENT,
   OVERLAY_SCROLL_HOT_ZONE_PX,
@@ -640,12 +641,142 @@ test('Unified zero-width macOS Overlay Scrollbar tokens, AI parity, geometry & e
     assert.equal(liveCtrl.activeCount(), 1)
     notifyOverlayScrollbarSync(drawer)
     assert.equal(liveCtrl.activeCount(), 1, 'notifyOverlayScrollbarSync keeps open scrollbar synced')
+
+    // Extending hidden-ancestor guard to closing/collapsed toaster rail & closing finder sidebar
+    const closingRail = makeDomNode('ASIDE')
+    closingRail.classList.add('fm-toaster-rail', 'is-closing')
+    const railChild = makeDomNode('DIV')
+    closingRail.appendChild(railChild)
+    assert.equal(isHiddenByAncestor(railChild, root), true, '.fm-toaster-rail.is-closing hides descendant scrollbars')
+
+    const collapsedRail = makeDomNode('ASIDE')
+    collapsedRail.classList.add('fm-toaster-rail', 'is-collapsed')
+    const collapsedChild = makeDomNode('DIV')
+    collapsedRail.appendChild(collapsedChild)
+    assert.equal(
+      isHiddenByAncestor(collapsedChild, root),
+      true,
+      '.fm-toaster-rail.is-collapsed hides descendant scrollbars',
+    )
+
+    const closingSidebar = makeDomNode('ASIDE')
+    closingSidebar.classList.add('fm-sidebar', 'is-closing')
+    const sidebarChild = makeDomNode('DIV')
+    closingSidebar.appendChild(sidebarChild)
+    assert.equal(isHiddenByAncestor(sidebarChild, root), true, '.fm-sidebar.is-closing hides descendant scrollbars')
+
+    // File panel scroller inside .fm-file-stage immediately drops overlay scrollbar when toaster rail hides stage
+    const stage = makeDomNode('DIV')
+    stage.classList.add('fm-file-stage')
+    stage.closest = (sel) => (sel === '.fm-file-stage' ? stage : null)
+    const fileBody = makeDomNode('DIV')
+    fileBody.classList.add('fm-body')
+    fileBody.clientHeight = 200
+    fileBody.scrollHeight = 900
+    fileBody.clientWidth = 340
+    fileBody.scrollWidth = 340
+    fileBody.scrollTop = 80
+    stage.appendChild(fileBody)
+    const railEl = makeDomNode('ASIDE')
+    railEl.classList.add('fm-toaster-rail')
+    railEl.closest = (sel) => (sel === '.fm-file-stage' ? stage : null)
+    stage.appendChild(railEl)
+    root.appendChild(stage)
+
+    root.dispatchEvent({ type: 'scroll', target: fileBody })
+    assert.equal(liveCtrl.activeCount(), 2, 'file panel scroll mounts overlay scrollbar inside .fm-file-stage')
+    notifyOverlayScrollbarHide(stage)
+    assert.equal(liveCtrl.activeCount(), 1, 'notifyOverlayScrollbarHide(stage) removes fileBody scrollbar immediately')
     liveCtrl.dispose()
   } finally {
     if (prevWin2 === undefined) delete globalThis.window
     else globalThis.window = prevWin2
     if (prevDoc2 === undefined) delete globalThis.document
     else globalThis.document = prevDoc2
+    if (prevCE === undefined) delete globalThis.CustomEvent
+    else globalThis.CustomEvent = prevCE
+  }
+})
+
+test('ToasterRail collapse button dispatches fm-osb-hide on enclosing .fm-file-stage synchronously', () => {
+  const prevCE = globalThis.CustomEvent
+  try {
+    globalThis.CustomEvent = function CustomEvent(type, init) {
+      return { type, detail: init && init.detail }
+    }
+    const dispatched = []
+    const stageEl = {
+      dispatchEvent(ev) {
+        dispatched.push(ev)
+        return true
+      },
+    }
+    const fakeRailDom = {
+      closest(sel) {
+        return sel === '.fm-file-stage' ? stageEl : null
+      },
+      parentElement: stageEl,
+    }
+    const placementUpdates = []
+    const refs = []
+    const fakeReact = {
+      Fragment: 'Fragment',
+      useState(init) {
+        return [typeof init === 'function' ? init() : init, () => {}]
+      },
+      useRef(init) {
+        const ref = { current: init }
+        refs.push(ref)
+        return ref
+      },
+      useEffect() {},
+      useLayoutEffect() {},
+      useMemo(fn) {
+        return fn()
+      },
+    }
+    const state = {
+      wmTheme: 'glass',
+      effectiveAppearance: 'dark',
+      toaster: {
+        toasters: [{ id: 't1', name: 'T1', pinned: true, icon: 'doc', color: '#3b82f6' }],
+        placements: { railPrefs: { columns: 1, side: 'right', collapsed: false, splitRatio: 0.62 } },
+        dock: { items: [], history: [] },
+        activeSummary: { byToaster: {} },
+      },
+    }
+    const { ToasterRail } = createToasterRail({
+      h,
+      React: fakeReact,
+      getState: () => state,
+      patch: () => {},
+      toasterClient: {
+        resolveWorkspaceKey: () => 'D:\\Work',
+        resolveDockKey: () => 'D:\\Work',
+        refresh: async () => {},
+        updatePlacement: (payload, win) => placementUpdates.push({ payload, win }),
+        openManager: () => {},
+      },
+      drag: { isEmpty: () => true, getSelection: () => [], subscribe: () => () => {} },
+    })
+    const tree = ToasterRail({ win: { id: 'w1', path: 'D:\\Work' } })
+    const expandedAside = findAll(
+      tree,
+      (n) => n && n.props && String(n.props.className || '').includes('fm-toaster-rail') && n.props.ref,
+    )[0]
+    assert.ok(expandedAside, 'ToasterRail expanded node provides railRef object')
+    if (typeof expandedAside.props.ref === 'function') expandedAside.props.ref(fakeRailDom)
+    else expandedAside.props.ref.current = fakeRailDom
+
+    const collapseBtn = findAll(tree, (n) => n && n.type === 'button' && n.props && n.props.title === '收起侧栏')[0]
+    assert.ok(collapseBtn, 'ToasterRail renders collapse button')
+    collapseBtn.props.onClick()
+
+    assert.equal(dispatched.length, 1, 'collapse button dispatches fm-osb-hide on .fm-file-stage')
+    assert.equal(dispatched[0].type, OVERLAY_SCROLL_HIDE_EVENT)
+    assert.equal(dispatched[0].detail.container, stageEl)
+    assert.deepEqual(placementUpdates[0].payload, { op: 'railPrefs', collapsed: true })
+  } finally {
     if (prevCE === undefined) delete globalThis.CustomEvent
     else globalThis.CustomEvent = prevCE
   }

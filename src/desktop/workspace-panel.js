@@ -264,7 +264,7 @@ export function createWorkspacePanel(deps) {
       if (kind === 'move') node.classList.add('fm-ws-dragging')
       // Drag shield keeps pointer events inside the document when crossing PDF
       // readers or desktop entries (pitfall #18).
-      shield.show()
+      shield.show(kind === 'move' ? 'default' : 'ns-resize')
       window.addEventListener('pointermove', onPointerMove, true)
       window.addEventListener('pointerup', finishDrag, true)
       window.addEventListener('pointercancel', finishDrag, true)
@@ -552,7 +552,7 @@ export function createWorkspacePanel(deps) {
         currentHeight: startHeight,
         moved: false,
       }
-      shield.show()
+      shield.show('ns-resize')
       window.addEventListener('pointermove', onPopoverResizeMove, true)
       window.addEventListener('pointerup', finishPopoverResize, true)
       window.addEventListener('pointercancel', finishPopoverResize, true)

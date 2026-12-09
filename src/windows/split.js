@@ -128,7 +128,7 @@ export function createSplitService(deps) {
         if (right === 'ai') paintAiUnits(frame, syncRight, aiUnitStarts)
       }
 
-      shield.show()
+      shield.show('col-resize')
       window.addEventListener('pointermove', move)
       window.addEventListener('pointerup', up)
       window.addEventListener('pointercancel', up)
@@ -184,7 +184,7 @@ export function createSplitService(deps) {
         paintFixedWidth(rightNode, syncRight)
       }
 
-      shield.show()
+      shield.show('col-resize')
       window.addEventListener('pointermove', move)
       window.addEventListener('pointerup', up)
       window.addEventListener('pointercancel', up)

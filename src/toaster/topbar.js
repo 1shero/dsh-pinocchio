@@ -99,6 +99,10 @@ export function createToasterTopbar(deps) {
     }, [])
 
     React.useEffect(() => {
+      if (!enabled || overflow.length === 0) {
+        if (overflowOpen) setOverflowOpen(false)
+        return undefined
+      }
       if (!overflowOpen || typeof document === 'undefined') return undefined
       const onDown = (event) => {
         if (wrapRef.current && wrapRef.current.contains && wrapRef.current.contains(event.target)) return
@@ -116,7 +120,7 @@ export function createToasterTopbar(deps) {
         document.removeEventListener('pointerdown', onDown, true)
         document.removeEventListener('keydown', onKey, true)
       }
-    }, [overflowOpen])
+    }, [overflowOpen, enabled, overflow.length])
 
     if (!enabled) return null
 
@@ -242,7 +246,8 @@ export function createToasterTopbar(deps) {
       event.stopPropagation()
       setDragOverId('')
       const dropped = drag.getSelection().slice()
-      drag.hideTip()
+      if (typeof drag.reset === 'function') drag.reset()
+      else drag.hideTip()
       if (dropped.length > 0) {
         toasterClient.handleDropOnToaster(toaster.id, dropped, focusedWindow())
       }
@@ -405,13 +410,22 @@ export function createToasterTopbar(deps) {
       const s = summaryMap[entry.toaster.id] || {}
       return acc + (Number(s.unreadTotal != null ? s.unreadTotal : s.unreadOutputs) || 0)
     }, 0)
+    const isEntryTripped = (entry) =>
+      Boolean(
+        entry &&
+        entry.toaster &&
+        Array.isArray(entry.toaster.watchRoutes) &&
+        entry.toaster.watchRoutes.some((r) => r && r.tripped),
+      )
     const overflowLed = overflow.some((e) => (summaryMap[e.toaster.id] || {}).pending > 0)
       ? 'pending'
       : overflow.some((e) => (Number((summaryMap[e.toaster.id] || {}).remaining) || 0) > 0)
         ? 'running'
-        : overflow.some((e) => (Number((summaryMap[e.toaster.id] || {}).errorJobs) || 0) > 0)
+        : overflow.some((e) => (Number((summaryMap[e.toaster.id] || {}).errorJobs) || 0) > 0 || isEntryTripped(e))
           ? 'error'
-          : 'idle'
+          : overflow.some((e) => (Number((summaryMap[e.toaster.id] || {}).interruptedJobs) || 0) > 0)
+            ? 'interrupted'
+            : 'idle'
 
     return h(
       'div',
@@ -474,6 +488,14 @@ export function createToasterTopbar(deps) {
                   {
                     className: 'fm-toaster-overflow-pop' + (overflowPres.closing ? ' is-closing' : ''),
                     'data-fm-toaster-overflow-pop': '1',
+                    style: (() => {
+                      const r =
+                        wrapRef.current && typeof wrapRef.current.getBoundingClientRect === 'function'
+                          ? wrapRef.current.getBoundingClientRect()
+                          : null
+                      if (!r || !r.right || r.right >= 264) return undefined
+                      return { right: 'auto', left: '0' }
+                    })(),
                     onClick: (event) => event.stopPropagation(),
                   },
                   overflow.map(({ toaster, ephemeral }) => {

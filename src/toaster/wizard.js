@@ -6,6 +6,7 @@
 //   + live test-run 3-line stream + auto-cleanup on edit/close.
 // Zero module-level mutable state.
 import { formatBytes } from '../core/format.js'
+import { attachWindowPointerDrag, clampFloatBounds } from './float-bounds.js'
 import { renderToasterGlyph } from './icons.js'
 import {
   WIZARD_MODEL_TIERS,
@@ -152,6 +153,9 @@ export function createToasterWizard(deps) {
     const [bounds, setBounds] = React.useState(initialWizardBounds)
     const [, setStreamTick] = React.useState(0)
 
+    const floatDragCleanupRef = React.useRef(null)
+    const localTestPendingRef = React.useRef(false)
+
     React.useEffect(() => {
       if (!liveStream) return undefined
       return liveStream.subscribe(() => setStreamTick((n) => (n + 1) % 100000))
@@ -159,14 +163,39 @@ export function createToasterWizard(deps) {
 
     React.useEffect(() => {
       return () => {
-        toasterClient.cleanupTestRun().catch(() => {})
+        if (typeof floatDragCleanupRef.current === 'function') {
+          floatDragCleanupRef.current()
+          floatDragCleanupRef.current = null
+        }
+        toasterClient.cleanupTestRun({ force: true }).catch(() => {})
       }
+    }, [])
+
+    React.useEffect(() => {
+      if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return undefined
+      const onResize = () => setBounds((prev) => clampFloatBounds(prev, { minW: 460, minH: 380 }))
+      window.addEventListener('resize', onResize)
+      return () => window.removeEventListener('resize', onResize)
+    }, [])
+
+    React.useEffect(() => {
+      if (typeof document === 'undefined' || typeof document.addEventListener !== 'function') return undefined
+      const onKey = (event) => {
+        if (!event || event.key !== 'Escape') return
+        const st = getState()
+        if (!st || st.dialog || st.menu || st.toasterPopover) return
+        event.preventDefault()
+        event.stopPropagation()
+        handleClose()
+      }
+      document.addEventListener('keydown', onKey, true)
+      return () => document.removeEventListener('keydown', onKey, true)
     }, [])
 
     function cleanupIfNeeded() {
       const liveTest = getState().toaster && getState().toaster.testRun
-      if (liveTest) {
-        toasterClient.cleanupTestRun().catch(() => {})
+      if (liveTest || localTestPendingRef.current) {
+        toasterClient.cleanupTestRun({ force: true }).catch(() => {})
       }
     }
 
@@ -215,18 +244,14 @@ export function createToasterWizard(deps) {
       const origLeft = bounds.left
       const origTop = bounds.top
       const onMove = (e) => {
-        const vw = typeof window !== 'undefined' ? window.innerWidth : 1280
-        const vh = typeof window !== 'undefined' ? window.innerHeight : 760
-        const nextLeft = Math.max(8, Math.min(vw - 120, origLeft + (e.clientX - startX)))
-        const nextTop = Math.max(36, Math.min(vh - 60, origTop + (e.clientY - startY)))
-        setBounds((prev) => Object.assign({}, prev, { left: nextLeft, top: nextTop }))
+        setBounds((prev) =>
+          clampFloatBounds(
+            Object.assign({}, prev, { left: origLeft + (e.clientX - startX), top: origTop + (e.clientY - startY) }),
+            { minW: 460, minH: 380 },
+          ),
+        )
       }
-      const onUp = () => {
-        window.removeEventListener('pointermove', onMove)
-        window.removeEventListener('pointerup', onUp)
-      }
-      window.addEventListener('pointermove', onMove)
-      window.addEventListener('pointerup', onUp)
+      attachWindowPointerDrag(floatDragCleanupRef, onMove)
     }
 
     function startFloatResize(event) {
@@ -238,18 +263,14 @@ export function createToasterWizard(deps) {
       const origW = bounds.width
       const origH = bounds.height
       const onMove = (e) => {
-        const vw = typeof window !== 'undefined' ? window.innerWidth : 1280
-        const vh = typeof window !== 'undefined' ? window.innerHeight : 760
-        const nextW = Math.max(460, Math.min(vw - bounds.left - 12, origW + (e.clientX - startX)))
-        const nextH = Math.max(380, Math.min(vh - bounds.top - 12, origH + (e.clientY - startY)))
-        setBounds((prev) => Object.assign({}, prev, { width: nextW, height: nextH }))
+        setBounds((prev) =>
+          clampFloatBounds(
+            Object.assign({}, prev, { width: origW + (e.clientX - startX), height: origH + (e.clientY - startY) }),
+            { minW: 460, minH: 380 },
+          ),
+        )
       }
-      const onUp = () => {
-        window.removeEventListener('pointermove', onMove)
-        window.removeEventListener('pointerup', onUp)
-      }
-      window.addEventListener('pointermove', onMove)
-      window.addEventListener('pointerup', onUp)
+      attachWindowPointerDrag(floatDragCleanupRef, onMove)
     }
 
     function toggleInputMode() {
@@ -298,15 +319,21 @@ export function createToasterWizard(deps) {
     }
 
     async function runTestWithPaths(paths) {
-      const payload = draftToToasterPayload(draft)
-      await toasterClient.startTestRun(payload, paths, focusedWindow())
+      if (testBusy || localTestPendingRef.current) return
+      localTestPendingRef.current = true
+      try {
+        const payload = draftToToasterPayload(draft)
+        await toasterClient.startTestRun(payload, paths, focusedWindow())
+      } finally {
+        localTestPendingRef.current = false
+      }
     }
 
     async function finishCreate() {
       if (saving) return
       setSaving(true)
       try {
-        await toasterClient.cleanupTestRun()
+        await toasterClient.cleanupTestRun({ force: true })
         const toaster = draftToToasterPayload(draft)
         const res = await toasterClient.saveToaster(
           {
@@ -512,12 +539,19 @@ export function createToasterWizard(deps) {
                       min: '5',
                       max: '10080',
                       className: 'fm-dialog-input fm-toaster-wiz-num',
-                      value: String((draft.trigger && draft.trigger.intervalMinutes) || 60),
+                      value: String((draft.trigger && draft.trigger.intervalMinutes) ?? ''),
                       onChange: (event) =>
                         updateDraft((prev) => ({
                           ...prev,
                           trigger: Object.assign({}, prev.trigger, {
-                            intervalMinutes: Math.max(5, Number(event.target.value) || 60),
+                            intervalMinutes: event.target.value,
+                          }),
+                        })),
+                      onBlur: (event) =>
+                        updateDraft((prev) => ({
+                          ...prev,
+                          trigger: Object.assign({}, prev.trigger, {
+                            intervalMinutes: Math.max(5, Math.min(10080, Number(event.target.value) || 60)),
                           }),
                         })),
                     }),
@@ -820,12 +854,14 @@ export function createToasterWizard(deps) {
                       setTestDragOver(false)
                     },
                     onDrop: (event) => {
+                      if (testBusy || localTestPendingRef.current) return
                       if (draft.inputMode === 'event' || !drag || drag.isEmpty()) return
                       event.preventDefault()
                       event.stopPropagation()
                       setTestDragOver(false)
                       const dropped = drag.getSelection().slice()
-                      drag.hideTip()
+                      if (typeof drag.reset === 'function') drag.reset()
+                      else drag.hideTip()
                       if (dropped.length > 0) runTestWithPaths(dropped)
                     },
                   },

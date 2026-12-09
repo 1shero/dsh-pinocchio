@@ -225,7 +225,7 @@ export function createBalanceModals(deps) {
               'g',
               {
                 key: dayRow.date,
-                style: { cursor: 'pointer' },
+                style: { cursor: 'default' },
                 onMouseEnter: () => setHoverBar(dayRow),
                 onClick: () => pickChartDay(dayRow.date),
               },

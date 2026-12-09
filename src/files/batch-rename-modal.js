@@ -42,7 +42,7 @@ export function createBatchRenameDialog(deps) {
           includeExt,
           formatKind,
           customText,
-          startNumber: Number(startNumber) || 1,
+          startNumber: Number.isFinite(Number(startNumber)) && startNumber !== '' ? Math.floor(Number(startNumber)) : 1,
           location,
         }),
       [

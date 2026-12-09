@@ -29,6 +29,7 @@ export function createPropertiesDialog(deps) {
     const jobIdRef = React.useRef('')
 
     React.useEffect(() => {
+      setStats(null)
       if (!hasAsyncPaths) return undefined
       let alive = true
       let timer = 0

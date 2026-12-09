@@ -40,7 +40,7 @@ export function beginColumnResize(event, options) {
   if (typeof settings.onWidth !== 'function') return () => {}
   event.preventDefault()
   event.stopPropagation()
-  if (typeof window === 'undefined') return () => {}
+  if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return () => {}
   const startX = Number(event.clientX) || 0
   const startWidth = Number(settings.startWidth) || 0
   const onMove = (moveEvent) => {
@@ -51,9 +51,11 @@ export function beginColumnResize(event, options) {
     window.removeEventListener('pointermove', onMove, true)
     window.removeEventListener('pointerup', cleanup, true)
     window.removeEventListener('pointercancel', cleanup, true)
+    window.removeEventListener('blur', cleanup)
   }
   window.addEventListener('pointermove', onMove, true)
   window.addEventListener('pointerup', cleanup, true)
   window.addEventListener('pointercancel', cleanup, true)
+  window.addEventListener('blur', cleanup)
   return cleanup
 }

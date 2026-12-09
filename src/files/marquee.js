@@ -48,7 +48,7 @@ export function createMarquee(deps) {
     }
 
     const origin = { x: event.clientX, y: event.clientY }
-    activeState = { box, origin }
+    if (activeState && typeof activeState.cancel === 'function') activeState.cancel()
 
     // The marquee must grow in *content* coordinates: the pointer stays put
     // while the view scrolls, so a viewport-only box loses everything that
@@ -65,12 +65,13 @@ export function createMarquee(deps) {
     const previousSelect = document.body.style.userSelect
     document.body.style.userSelect = 'none'
 
-    const items = Array.from(body.querySelectorAll(itemSelector))
     let frame = 0
     let last = { x: origin.x, y: origin.y }
     let running = true
 
     let selectionKey = ''
+    const resolveVirtualHits =
+      options && typeof options.resolveVirtualHits === 'function' ? options.resolveVirtualHits : null
 
     const applySelection = (liveBody) => {
       const bounds = liveBody.getBoundingClientRect()
@@ -84,33 +85,39 @@ export function createMarquee(deps) {
         top: Math.min(originContent.y, currentContent.y),
         bottom: Math.max(originContent.y, currentContent.y),
       }
-      const hit = []
-      const nodes = liveBody.querySelectorAll(itemSelector)
-      for (const item of nodes) {
-        const isRow =
-          item.classList && (item.classList.contains('fm-list-item') || item.classList.contains('fm-col-row'))
-        let targets = [item]
-        if (!isRow && typeof item.querySelector === 'function') {
-          const iconEl = item.querySelector('.fm-icon-box')
-          const nameEl = item.querySelector('.fm-name')
-          const exact = [iconEl, nameEl].filter(Boolean)
-          if (exact.length > 0) targets = exact
+      let hit = []
+      if (resolveVirtualHits) {
+        const virtualHits = resolveVirtualHits(boxContent, liveBody)
+        if (Array.isArray(virtualHits)) hit = virtualHits.filter(Boolean)
+      }
+      if (hit.length === 0) {
+        const nodes = liveBody.querySelectorAll(itemSelector)
+        for (const item of nodes) {
+          const isRow =
+            item.classList && (item.classList.contains('fm-list-item') || item.classList.contains('fm-col-row'))
+          let targets = [item]
+          if (!isRow && typeof item.querySelector === 'function') {
+            const iconEl = item.querySelector('.fm-icon-box')
+            const nameEl = item.querySelector('.fm-name')
+            const exact = [iconEl, nameEl].filter(Boolean)
+            if (exact.length > 0) targets = exact
+          }
+          let touched = false
+          for (const target of targets) {
+            const r = target.getBoundingClientRect()
+            const itemTop = r.top - bounds.top + liveBody.scrollTop
+            const itemBottom = r.bottom - bounds.top + liveBody.scrollTop
+            const itemLeft = r.left - bounds.left + liveBody.scrollLeft
+            const itemRight = r.right - bounds.left + liveBody.scrollLeft
+            if (itemRight < boxContent.left || itemLeft > boxContent.right) continue
+            if (itemBottom < boxContent.top || itemTop > boxContent.bottom) continue
+            touched = true
+            break
+          }
+          if (!touched) continue
+          const path = getPath(item)
+          if (path) hit.push(path)
         }
-        let touched = false
-        for (const target of targets) {
-          const r = target.getBoundingClientRect()
-          const itemTop = r.top - bounds.top + liveBody.scrollTop
-          const itemBottom = r.bottom - bounds.top + liveBody.scrollTop
-          const itemLeft = r.left - bounds.left + liveBody.scrollLeft
-          const itemRight = r.right - bounds.left + liveBody.scrollLeft
-          if (itemRight < boxContent.left || itemLeft > boxContent.right) continue
-          if (itemBottom < boxContent.top || itemTop > boxContent.bottom) continue
-          touched = true
-          break
-        }
-        if (!touched) continue
-        const path = getPath(item)
-        if (path) hit.push(path)
       }
       const key = hit.join('|')
       if (key === selectionKey) return
@@ -179,21 +186,41 @@ export function createMarquee(deps) {
       if (Math.abs(last.x - origin.x) > 3 || Math.abs(last.y - origin.y) > 3) suppressClick = true
     }
 
-    frame = requestAnimationFrame(tick)
+    const onKeyDown = (keyEvt) => {
+      if (keyEvt && keyEvt.key === 'Escape') cleanup(false)
+    }
 
-    const onUp = () => {
+    const cleanup = (markMoved = true) => {
+      if (!running) return
       running = false
       if (frame) cancelAnimationFrame(frame)
-      window.removeEventListener('pointermove', onMove)
-      window.removeEventListener('pointerup', onUp)
+      frame = 0
+      if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+        window.removeEventListener('pointermove', onMove)
+        window.removeEventListener('pointerup', onUp)
+        window.removeEventListener('pointercancel', onCancel)
+        window.removeEventListener('blur', onCancel)
+        window.removeEventListener('keydown', onKeyDown, true)
+      }
       if (box.parentNode) box.parentNode.removeChild(box)
       document.body.style.userSelect = previousSelect
-      if (Math.abs(last.x - origin.x) > 3 || Math.abs(last.y - origin.y) > 3) suppressClick = true
+      if (markMoved && (Math.abs(last.x - origin.x) > 3 || Math.abs(last.y - origin.y) > 3)) suppressClick = true
       activeState = null
     }
 
-    window.addEventListener('pointermove', onMove)
-    window.addEventListener('pointerup', onUp, { once: true })
+    const onUp = () => cleanup(true)
+    const onCancel = () => cleanup(false)
+
+    activeState = { box, origin, cancel: onCancel }
+    frame = requestAnimationFrame(tick)
+
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener('pointermove', onMove)
+      window.addEventListener('pointerup', onUp)
+      window.addEventListener('pointercancel', onCancel)
+      window.addEventListener('blur', onCancel)
+      window.addEventListener('keydown', onKeyDown, true)
+    }
   }
 
   /** True (once) when the click finishing a marquee drag must be ignored. */
@@ -203,9 +230,16 @@ export function createMarquee(deps) {
     return true
   }
 
+  function dispose() {
+    if (activeState && typeof activeState.cancel === 'function') activeState.cancel()
+    activeState = null
+    suppressClick = false
+  }
+
   return {
     start: (event, getContainer, focusId, layer, getTopInset, options) =>
       guard('files.marquee', () => startMarquee(event, getContainer, focusId, layer, getTopInset, options), undefined),
     consumeSuppressedClick,
+    dispose,
   }
 }

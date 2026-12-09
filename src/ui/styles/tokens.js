@@ -37,7 +37,7 @@ export const TOKENS_CSS = [
   '.fm-root[data-fm-appearance="dark"][data-fm-bright-wall="1"] .fm-stack-open-head{background:rgba(15,19,28,.56);border-color:rgba(255,255,255,.44);color:#ffffff}',
   // Unified macOS Pop-Up <select>, Checkbox, Radio, Slider & Color Swatch controls (Dark default).
   // Use `.fm-root select` (0,1,1) + !important background layout so single-class rules can never tile or distort the chevron.
-  `.fm-root select{appearance:none;-webkit-appearance:none;box-sizing:border-box;min-block-size:0;padding-right:26px!important;border-radius:7px;background-image:${DARK_POPUP_CHEV};background-repeat:no-repeat!important;background-position:right 8px center!important;background-size:11px 11px!important;cursor:pointer;color-scheme:dark;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;transition:background-color 120ms ease,border-color 120ms ease,box-shadow 120ms ease}`,
+  `.fm-root select{appearance:none;-webkit-appearance:none;box-sizing:border-box;min-block-size:0;padding-right:26px!important;border-radius:7px;background-image:${DARK_POPUP_CHEV};background-repeat:no-repeat!important;background-position:right 8px center!important;background-size:11px 11px!important;cursor:default;color-scheme:dark;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;transition:background-color 120ms ease,border-color 120ms ease,box-shadow 120ms ease}`,
   '.fm-root select option,.fm-root select optgroup{background-color:#23252d;color:#f5f5f7}',
   '.fm-root select:hover:not(:disabled){border-color:rgba(255,255,255,.3)}',
   '.fm-root select:focus{border-color:var(--fm-accent,#0a84ff);box-shadow:0 0 0 2.5px rgba(10,132,255,.26);outline:none}',
@@ -50,30 +50,30 @@ export const TOKENS_CSS = [
     '.fm-root select::picker(select){box-sizing:border-box;border-radius:12px;corner-shape:round!important;padding:4px;margin-block:4px;border:1px solid rgba(255,255,255,.22);background:rgba(28,30,38,.95);backdrop-filter:blur(30px) saturate(190%);-webkit-backdrop-filter:blur(30px) saturate(190%);box-shadow:0 16px 40px rgba(0,0,0,.58),inset 0 1px 0 rgba(255,255,255,.18);color:#f2f2f7;min-width:anchor-size(width);max-height:min(320px,52vh);overflow-y:auto;font-size:12px;line-height:1.35}' +
     '.fm-root select:open::picker(select){animation:fm-pop-bloom 140ms var(--fm-ease-pop,cubic-bezier(.2,.9,.3,1)) backwards}' +
     '.fm-root[data-fm-theme="glass"] select::picker(select){background:linear-gradient(145deg,rgba(255,255,255,.11) 0%,rgba(255,255,255,.03) 55%,rgba(255,255,255,.06) 100%),rgba(34,38,52,.72);border-color:rgba(255,255,255,.26);box-shadow:0 18px 46px rgba(0,0,0,.48),inset 0 1px 0 rgba(255,255,255,.26)}' +
-    '.fm-root select option{display:flex;align-items:center;gap:6px;padding:5px 10px 5px 8px;border-radius:6px;corner-shape:round!important;background-color:transparent;color:#e5e5ea;cursor:pointer;white-space:nowrap}' +
+    '.fm-root select option{display:flex;align-items:center;gap:6px;padding:5px 10px 5px 8px;border-radius:6px;corner-shape:round!important;background-color:transparent;color:#e5e5ea;cursor:default;white-space:nowrap}' +
     '.fm-root select option:hover,.fm-root select option:focus-visible{background-color:#0a84ff;color:#ffffff;outline:none}' +
     '.fm-root select option:checked{font-weight:500}' +
     '.fm-root select option::checkmark{content:"\\2713";font-size:11px;width:13px;flex:0 0 13px;text-align:center;color:#0a84ff}' +
     '.fm-root select option:hover::checkmark,.fm-root select option:focus-visible::checkmark{color:#ffffff}' +
     '}',
-  ':where(.fm-root) input[type="checkbox"]{appearance:none;-webkit-appearance:none;flex:0 0 auto;width:14px;height:14px;margin:0;padding:0;border-radius:4px;border:1px solid rgba(255,255,255,.28);background-color:rgba(255,255,255,.07);display:inline-grid;place-content:center;vertical-align:middle;cursor:pointer;transition:background-color 120ms ease,border-color 120ms ease,box-shadow 120ms ease,transform 90ms ease}',
+  ':where(.fm-root) input[type="checkbox"]{appearance:none;-webkit-appearance:none;flex:0 0 auto;width:14px;height:14px;margin:0;padding:0;border-radius:4px;border:1px solid rgba(255,255,255,.28);background-color:rgba(255,255,255,.07);display:inline-grid;place-content:center;vertical-align:middle;cursor:default;transition:background-color 120ms ease,border-color 120ms ease,box-shadow 120ms ease,transform 90ms ease}',
   ':where(.fm-root) input[type="checkbox"]:hover:not(:disabled){border-color:rgba(255,255,255,.46);background-color:rgba(255,255,255,.12)}',
   ':where(.fm-root) input[type="checkbox"]:active:not(:disabled){transform:scale(.92)}',
   ':where(.fm-root) input[type="checkbox"]:checked,:where(.fm-root) input[type="checkbox"]:indeterminate{background-color:var(--fm-accent,#0a84ff);border-color:var(--fm-accent,#0a84ff);background-repeat:no-repeat;background-position:center;background-size:10px 10px}',
   `:where(.fm-root) input[type="checkbox"]:checked{background-image:${CHECK_WHITE}}`,
   `:where(.fm-root) input[type="checkbox"]:indeterminate{background-image:${MINUS_WHITE}}`,
   ':where(.fm-root) input[type="checkbox"]:disabled{opacity:.42;cursor:default}',
-  ':where(.fm-root) input[type="radio"]{appearance:none;-webkit-appearance:none;flex:0 0 auto;width:14px;height:14px;margin:0;padding:0;border-radius:50%;border:1px solid rgba(255,255,255,.28);background-color:rgba(255,255,255,.07);display:inline-grid;place-content:center;vertical-align:middle;cursor:pointer;transition:background-color 120ms ease,border-color 120ms ease,box-shadow 120ms ease,transform 90ms ease}',
+  ':where(.fm-root) input[type="radio"]{appearance:none;-webkit-appearance:none;flex:0 0 auto;width:14px;height:14px;margin:0;padding:0;border-radius:50%;border:1px solid rgba(255,255,255,.28);background-color:rgba(255,255,255,.07);display:inline-grid;place-content:center;vertical-align:middle;cursor:default;transition:background-color 120ms ease,border-color 120ms ease,box-shadow 120ms ease,transform 90ms ease}',
   ':where(.fm-root) input[type="radio"]:hover:not(:disabled){border-color:rgba(255,255,255,.46);background-color:rgba(255,255,255,.12)}',
   ':where(.fm-root) input[type="radio"]:active:not(:disabled){transform:scale(.92)}',
   ':where(.fm-root) input[type="radio"]:checked{border-color:var(--fm-accent,#0a84ff);background-color:var(--fm-accent,#0a84ff);background-image:radial-gradient(circle,#ffffff 0%,#ffffff 34%,transparent 40%)}',
   ':where(.fm-root) input[type="radio"]:disabled{opacity:.42;cursor:default}',
-  ':where(.fm-root) input[type="range"]{appearance:none;-webkit-appearance:none;background:transparent;height:16px;padding:0;cursor:pointer}',
+  ':where(.fm-root) input[type="range"]{appearance:none;-webkit-appearance:none;background:transparent;height:16px;padding:0;cursor:default}',
   ':where(.fm-root) input[type="range"]::-webkit-slider-runnable-track{height:4px;border-radius:999px;background:rgba(255,255,255,.2)}',
   ':where(.fm-root) input[type="range"]::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;width:14px;height:14px;border-radius:50%;background:#ffffff;border:0.5px solid rgba(0,0,0,.22);box-shadow:0 1px 3px rgba(0,0,0,.42),0 0 0 0.5px rgba(255,255,255,.25);margin-top:-5px;transition:transform 110ms var(--fm-ease-spring,cubic-bezier(.22,1,.36,1)),box-shadow 110ms ease}',
   ':where(.fm-root) input[type="range"]:hover:not(:disabled)::-webkit-slider-thumb{transform:scale(1.06)}',
   ':where(.fm-root) input[type="range"]:active:not(:disabled)::-webkit-slider-thumb{transform:scale(1.12);box-shadow:0 1px 4px rgba(0,0,0,.5),0 0 0 3px rgba(10,132,255,.28)}',
-  ':where(.fm-root) input[type="color"]{appearance:none;-webkit-appearance:none;border-radius:6px;overflow:hidden;border:1px solid rgba(255,255,255,.22);background:transparent;padding:0;cursor:pointer}',
+  ':where(.fm-root) input[type="color"]{appearance:none;-webkit-appearance:none;border-radius:6px;overflow:hidden;border:1px solid rgba(255,255,255,.22);background:transparent;padding:0;cursor:default}',
   ':where(.fm-root) input[type="color"]::-webkit-color-swatch-wrapper{padding:0}',
   ':where(.fm-root) input[type="color"]::-webkit-color-swatch{border:0;border-radius:5px}',
   // Global 5px arrow-free macOS scrollbars fallback (used by native <textarea>/<select> and before overlay mount).

@@ -26,29 +26,39 @@ function defaultTabTitle(path, kind) {
   return baseName(path) || String(path || '文件')
 }
 
+function trimTabHistory(rawHistory, rawIndex) {
+  const clean = Array.isArray(rawHistory) ? rawHistory.filter((x) => typeof x === 'string' && x.length > 0) : []
+  const drop = clean.length > MAX_TAB_HISTORY ? clean.length - MAX_TAB_HISTORY : 0
+  const history = drop > 0 ? clean.slice(-MAX_TAB_HISTORY) : clean
+  const parsedIdx = Number(rawIndex)
+  const historyIndex =
+    history.length === 0
+      ? 0
+      : Number.isFinite(parsedIdx)
+        ? Math.max(0, Math.min(history.length - 1, Math.round(parsedIdx) - drop))
+        : Math.max(0, history.length - 1)
+  return { history, historyIndex }
+}
+
 export function createFileTab(input = {}) {
   const kind = input.kind === 'trash' ? 'trash' : 'folder'
   const p = String(input.path || '')
-  const history =
+  const trimmed =
     Array.isArray(input.history) && input.history.length > 0
-      ? input.history.filter((x) => typeof x === 'string' && x.length > 0).slice(0, MAX_TAB_HISTORY)
+      ? trimTabHistory(input.history, input.historyIndex)
       : p
-        ? [p]
-        : []
-  const rawIndex = Number(input.historyIndex)
-  const historyIndex =
-    Number.isFinite(rawIndex) && rawIndex >= 0 && rawIndex < Math.max(1, history.length)
-      ? Math.round(rawIndex)
-      : Math.max(0, history.length - 1)
+        ? { history: [p], historyIndex: 0 }
+        : { history: [], historyIndex: 0 }
   return {
     id: String(input.id || 'ftab-' + Math.random().toString(36).slice(2, 10)),
     kind,
     path: p,
     title: String(input.title || defaultTabTitle(p, kind)),
+    parent: input.parent || null,
     entries: Array.isArray(input.entries) ? input.entries : null,
     error: input.error || null,
-    history,
-    historyIndex,
+    history: trimmed.history,
+    historyIndex: trimmed.historyIndex,
     viewMode: safeViewMode(input.viewMode),
     sortKey: String(input.sortKey || 'name'),
     sortDir: input.sortDir === 'desc' ? 'desc' : 'asc',
@@ -77,6 +87,7 @@ export function ensureWindowTabs(win) {
         kind: win.kind,
         path: win.path,
         title: win.title,
+        parent: win.parent,
         entries: win.entries,
         error: win.error,
         history: win.history,
@@ -105,14 +116,16 @@ export function syncActiveTabFromWindow(win) {
   const ensured = ensureWindowTabs(win)
   const nextTabs = ensured.tabs.map((tab) => {
     if (tab.id !== ensured.activeTabId) return tab
+    const trimmed = trimTabHistory(ensured.history, ensured.historyIndex)
     return Object.assign({}, tab, {
       kind: ensured.kind === 'trash' ? 'trash' : 'folder',
       path: String(ensured.path || ''),
       title: String(ensured.title || defaultTabTitle(ensured.path, ensured.kind)),
+      parent: ensured.parent || null,
       entries: Array.isArray(ensured.entries) ? ensured.entries : null,
       error: ensured.error || null,
-      history: Array.isArray(ensured.history) ? ensured.history.slice(0, MAX_TAB_HISTORY) : [],
-      historyIndex: Math.max(0, Number(ensured.historyIndex) || 0),
+      history: trimmed.history,
+      historyIndex: trimmed.historyIndex,
       viewMode: safeViewMode(ensured.viewMode),
       sortKey: String(ensured.sortKey || 'name'),
       sortDir: ensured.sortDir === 'desc' ? 'desc' : 'asc',
@@ -139,6 +152,7 @@ export function projectActiveTabToWindow(win) {
     kind: active.kind,
     path: active.path,
     title: active.title,
+    parent: active.parent || null,
     entries: active.entries,
     error: active.error,
     history: active.history.slice(),
@@ -154,6 +168,18 @@ export function projectActiveTabToWindow(win) {
     columnTrail: active.columnTrail.slice(),
     columnWidths: Object.assign({}, active.columnWidths),
     previewPath: active.previewPath,
+    editingPath: false,
+    searchQuery: '',
+    searchRecursive: false,
+    searchType: 'all',
+    searchResults: null,
+    searchLoading: false,
+    prismOpen: false,
+    previewData: null,
+    previewDiffData: null,
+    previewError: '',
+    previewPdfUrl: '',
+    previewLoading: false,
   })
 }
 
@@ -253,7 +279,9 @@ export function moveFileTabBetweenWindows(windows, { fromWinId, tabId, toWinId, 
   }
   const srcRaw = list.find((w) => w && w.id === fromWinId)
   const dstRaw = list.find((w) => w && w.id === toWinId)
-  if (!srcRaw || !dstRaw) return { windows: list, moved: false, closedSourceWinId: null }
+  if (!srcRaw || !dstRaw || srcRaw.kind === 'trash' || dstRaw.kind === 'trash') {
+    return { windows: list, moved: false, closedSourceWinId: null }
+  }
 
   const srcWin = syncActiveTabFromWindow(srcRaw)
   const dstWin = syncActiveTabFromWindow(dstRaw)
@@ -434,8 +462,9 @@ export function tearOffFileTab(windows, { fromWinId, tabId, newWinId, x, y, w, h
     previewLoading: false,
     previewPdfUrl: '',
     previewWrap: srcWin.previewWrap === true,
+    listWidths: srcWin.listWidths ? Object.assign({}, srcWin.listWidths) : undefined,
     zOrder: Number.isFinite(Number(zOrder)) ? Number(zOrder) : (srcWin.zOrder || 0) + 1,
-    tabs: [detached],
+    tabs: [Object.assign({}, detached, { parent: null })],
     activeTabId: detached.id,
   })
 
@@ -458,20 +487,26 @@ export function sanitizePersistedTabs(rawTabs, fallbackWin) {
     seen.add(id)
     const kind = item.kind === 'trash' ? 'trash' : 'folder'
     const p = String(item.path || '')
-    const history = Array.isArray(item.history)
-      ? item.history.filter((x) => typeof x === 'string' && x.length > 0).slice(0, MAX_TAB_HISTORY)
+    const rawHist = Array.isArray(item.history)
+      ? item.history.filter((x) => typeof x === 'string' && x.length > 0)
       : p
         ? [p]
         : []
+    const drop = rawHist.length > MAX_TAB_HISTORY ? rawHist.length - MAX_TAB_HISTORY : 0
+    const history = drop > 0 ? rawHist.slice(-MAX_TAB_HISTORY) : rawHist
     const rawIdx = Number(item.historyIndex)
-    const historyIndex = Number.isFinite(rawIdx)
-      ? Math.max(0, Math.min(Math.max(0, history.length - 1), Math.round(rawIdx)))
-      : Math.max(0, history.length - 1)
+    const historyIndex =
+      history.length === 0
+        ? 0
+        : Number.isFinite(rawIdx)
+          ? Math.max(0, Math.min(history.length - 1, Math.round(rawIdx) - drop))
+          : Math.max(0, history.length - 1)
     out.push({
       id,
       kind,
       path: p,
       title: String(item.title || defaultTabTitle(p, kind)),
+      parent: item.parent || null,
       viewMode: safeViewMode(item.viewMode),
       sortKey: String(item.sortKey || 'name'),
       sortDir: item.sortDir === 'desc' ? 'desc' : 'asc',
@@ -495,8 +530,20 @@ export function sanitizePersistedTabs(rawTabs, fallbackWin) {
       sortDir: fallbackWin.sortDir === 'desc' ? 'desc' : 'asc',
       dirsFirst: fallbackWin.dirsFirst !== false,
       dirsFirstPinned: fallbackWin.dirsFirstPinned === true,
-      history: Array.isArray(fallbackWin.history) ? fallbackWin.history.slice(0, MAX_TAB_HISTORY) : [],
-      historyIndex: Math.max(0, Number(fallbackWin.historyIndex) || 0),
+      history: Array.isArray(fallbackWin.history) ? fallbackWin.history.slice(-MAX_TAB_HISTORY) : [],
+      historyIndex: Math.max(
+        0,
+        Math.min(
+          Math.max(
+            0,
+            (Array.isArray(fallbackWin.history) ? Math.min(fallbackWin.history.length, MAX_TAB_HISTORY) : 0) - 1,
+          ),
+          (Number(fallbackWin.historyIndex) || 0) -
+            (Array.isArray(fallbackWin.history) && fallbackWin.history.length > MAX_TAB_HISTORY
+              ? fallbackWin.history.length - MAX_TAB_HISTORY
+              : 0),
+        ),
+      ),
       previewPath: String(fallbackWin.previewPath || ''),
       selection: Array.isArray(fallbackWin.selection) ? fallbackWin.selection.slice(0, 200) : [],
       anchor: fallbackWin.anchor ? String(fallbackWin.anchor) : '',

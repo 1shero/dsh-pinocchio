@@ -1851,7 +1851,7 @@ export default function factory(require) {
     }
 
     selection.setSelection([matchedEntry.path], matchedEntry.path, winId, { focusId: winId })
-    if (afterWin.path) scrollMemory.delete(winId + '|' + afterWin.path)
+    if (afterWin.path) clearScrollMemoryForWindow(winId)
 
     const scrollNow = () => {
       scrollFileItemIntoView(bodyNodes.get(winId), matchedEntry.path, samePath)
@@ -1921,6 +1921,20 @@ export default function factory(require) {
       .catch(() => {})
   }
 
+  function fileScrollKey(win, modeOverride) {
+    if (!win || !win.id) return ''
+    const mode = modeOverride || (win.viewMode === 'list' ? 'list' : win.viewMode === 'column' ? 'column' : 'grid')
+    return String(win.id) + '|' + String(win.activeTabId || '') + '|' + mode + '|' + String(win.path || '')
+  }
+
+  function clearScrollMemoryForWindow(winId) {
+    if (!winId) return
+    const prefix = String(winId) + '|'
+    for (const k of Array.from(scrollMemory.keys())) {
+      if (k.startsWith(prefix)) scrollMemory.delete(k)
+    }
+  }
+
   function handlePathsRemoved(removedPaths) {
     const list = (Array.isArray(removedPaths) ? removedPaths : []).filter(Boolean)
     if (list.length === 0) return
@@ -1942,9 +1956,54 @@ export default function factory(require) {
       if (previewGone) {
         Object.assign(
           nextPatch,
-          { previewPath: '', previewData: null, previewError: '', previewLoading: false },
+          { previewPath: '', previewData: null, previewDiffData: null, previewError: '', previewLoading: false },
           clearPdfUrl(win.id),
         )
+      }
+      if (Array.isArray(win.tabs) && win.tabs.length > 0) {
+        let tabsChanged = false
+        const nextTabs = win.tabs.map((tab) => {
+          if (!tab || tab.id === win.activeTabId) return tab
+          let dirty = false
+          const tp = Object.assign({}, tab)
+          const tNav = pruneHistory(tab.history, tab.historyIndex, list)
+          if (tNav.changed) {
+            tp.history = tNav.history
+            tp.historyIndex = tNav.index
+            dirty = true
+          }
+          if (tp.previewPath && affected(tp.previewPath)) {
+            tp.previewPath = ''
+            dirty = true
+          }
+          if (Array.isArray(tp.selection) && tp.selection.some((s) => affected(s))) {
+            tp.selection = tp.selection.filter((s) => !affected(s))
+            if (tp.anchor && affected(tp.anchor)) tp.anchor = tp.selection[0] || null
+            dirty = true
+          }
+          if (Array.isArray(tp.expandedDirs) && tp.expandedDirs.some((d) => affected(d))) {
+            tp.expandedDirs = tp.expandedDirs.filter((d) => !affected(d))
+            dirty = true
+          }
+          if (Array.isArray(tp.columnTrail) && tp.columnTrail.some((c) => affected(c))) {
+            tp.columnTrail = tp.columnTrail.filter((c) => !affected(c))
+            dirty = true
+          }
+          if (tp.path && affected(tp.path)) {
+            const fallback =
+              tNav.index >= 0 && tNav.history[tNav.index] ? tNav.history[tNav.index] : dirName(tp.path) || tp.path
+            tp.path = fallback
+            tp.title = baseName(fallback) || fallback
+            tp.entries = null
+            dirty = true
+          } else if (tp.path && list.some((r) => samePath(dirName(r), tp.path))) {
+            tp.entries = null
+            dirty = true
+          }
+          if (dirty) tabsChanged = true
+          return dirty ? tp : tab
+        })
+        if (tabsChanged) nextPatch.tabs = nextTabs
       }
       if (Object.keys(nextPatch).length > 0) patchWindow(win.id, nextPatch)
       if (win.path && affected(win.path)) {
@@ -1980,17 +2039,23 @@ export default function factory(require) {
   }
 
   function handlePathsMoved(moves) {
-    const pairs = (Array.isArray(moves) ? moves : []).filter((m) => m && m.from && m.to)
+    const pairs = (Array.isArray(moves) ? moves : [])
+      .filter((m) => m && m.from && m.to)
+      .slice()
+      .sort((a, b) => String(b.from).length - String(a.from).length)
     if (pairs.length === 0) return
     const remapOne = (p) => {
-      let cur = p
+      const cur = String(p || '')
+      if (!cur) return cur
       for (const pair of pairs) {
-        if (samePath(cur, pair.from)) {
-          cur = pair.to
-        } else if (isPathUnder(pair.from, cur)) {
+        if (samePath(cur, pair.from)) return pair.to
+        if (isPathUnder(pair.from, cur)) {
           const cleanFrom = String(pair.from).replace(/[\\/]+$/, '')
           const cleanTo = String(pair.to).replace(/[\\/]+$/, '')
-          cur = cleanTo + String(cur).slice(cleanFrom.length)
+          const tail = cur.slice(cleanFrom.length).replace(/^[\\/]+/, '')
+          if (!tail) return cleanTo
+          const sep = cleanTo.indexOf('\\') >= 0 ? '\\' : '/'
+          return cleanTo + sep + tail
         }
       }
       return cur
@@ -2011,6 +2076,66 @@ export default function factory(require) {
       const remappedPreviewPath = win.previewPath ? remapOne(win.previewPath) : ''
       if (win.previewPath && remappedPreviewPath !== win.previewPath) {
         nextPatch.previewPath = remappedPreviewPath
+      }
+      if (Array.isArray(win.tabs) && win.tabs.length > 0) {
+        let tabsChanged = false
+        const nextTabs = win.tabs.map((tab) => {
+          if (!tab || tab.id === win.activeTabId) return tab
+          let dirty = false
+          const tp = Object.assign({}, tab)
+          const tNav = remapHistory(tab.history, tab.historyIndex, pairs)
+          if (tNav.changed) {
+            tp.history = tNav.history
+            tp.historyIndex = tNav.index
+            dirty = true
+          }
+          if (tp.previewPath) {
+            const mp = remapOne(tp.previewPath)
+            if (mp !== tp.previewPath) {
+              tp.previewPath = mp
+              dirty = true
+            }
+          }
+          if (Array.isArray(tp.selection) && tp.selection.length > 0) {
+            const nextSel = tp.selection.map(remapOne)
+            if (nextSel.some((s, i) => s !== tp.selection[i])) {
+              tp.selection = nextSel
+              if (tp.anchor) tp.anchor = remapOne(tp.anchor)
+              dirty = true
+            }
+          }
+          if (Array.isArray(tp.expandedDirs) && tp.expandedDirs.length > 0) {
+            const nextExp = tp.expandedDirs.map(remapOne)
+            if (nextExp.some((d, i) => d !== tp.expandedDirs[i])) {
+              tp.expandedDirs = nextExp
+              dirty = true
+            }
+          }
+          if (Array.isArray(tp.columnTrail) && tp.columnTrail.length > 0) {
+            const nextTrail = tp.columnTrail.map(remapOne)
+            if (nextTrail.some((c, i) => c !== tp.columnTrail[i])) {
+              tp.columnTrail = nextTrail
+              dirty = true
+            }
+          }
+          if (tp.path) {
+            const nextP = remapOne(tp.path)
+            if (nextP !== tp.path) {
+              tp.path = nextP
+              tp.title = baseName(nextP) || nextP
+              tp.entries = null
+              dirty = true
+            } else if (
+              pairs.some((pair) => samePath(dirName(pair.from), tp.path) || samePath(dirName(pair.to), tp.path))
+            ) {
+              tp.entries = null
+              dirty = true
+            }
+          }
+          if (dirty) tabsChanged = true
+          return dirty ? tp : tab
+        })
+        if (tabsChanged) nextPatch.tabs = nextTabs
       }
       if (Object.keys(nextPatch).length > 0) patchWindow(win.id, nextPatch)
       if (win.path) {
@@ -2068,8 +2193,25 @@ export default function factory(require) {
     const keys = Object.keys(prev)
     const next = Object.assign({}, prev, { [dirPath]: entries })
     if (keys.length >= 80) {
-      for (const oldKey of keys.slice(0, keys.length - 64)) {
-        if (!samePath(oldKey, dirPath)) delete next[oldKey]
+      const protectedDirs = []
+      for (const w of Array.isArray(state.windows) ? state.windows : []) {
+        if (!w) continue
+        if (w.path) protectedDirs.push(w.path)
+        if (Array.isArray(w.expandedDirs)) protectedDirs.push(...w.expandedDirs)
+        if (Array.isArray(w.columnTrail)) protectedDirs.push(...w.columnTrail)
+        for (const t of Array.isArray(w.tabs) ? w.tabs : []) {
+          if (t && t.path) protectedDirs.push(t.path)
+          if (t && Array.isArray(t.expandedDirs)) protectedDirs.push(...t.expandedDirs)
+        }
+      }
+      const evictCount = Math.max(0, keys.length - 64)
+      let evicted = 0
+      for (const oldKey of keys) {
+        if (evicted >= evictCount) break
+        if (samePath(oldKey, dirPath)) continue
+        if (protectedDirs.some((p) => samePath(oldKey, p))) continue
+        delete next[oldKey]
+        evicted += 1
       }
     }
     patch({ dirEntriesCache: next })
@@ -2085,7 +2227,13 @@ export default function factory(require) {
       const entries = Array.isArray(value && value.entries) ? value.entries : []
       putDirEntriesCache(value.path || target, entries)
       return entries
-    } catch {
+    } catch (err) {
+      for (const w of Array.isArray(state.windows) ? state.windows : []) {
+        if (w && Array.isArray(w.expandedDirs) && w.expandedDirs.some((d) => samePath(d, target))) {
+          patchWindow(w.id, { expandedDirs: w.expandedDirs.filter((d) => !samePath(d, target)) })
+        }
+      }
+      setTip(describeError(err))
       return []
     }
   }
@@ -3255,6 +3403,7 @@ export default function factory(require) {
   function navigateWindow(id, target, options) {
     const win = windowById(id)
     if (!win || !target) return Promise.resolve(false)
+    cancelWindowSearch(id)
     const patchNav = {
       editingPath: false,
       searchQuery: '',
@@ -4005,15 +4154,41 @@ export default function factory(require) {
         })
         .catch(() => {})
     }, 0)
+    if (
+      opts.reloadPreview &&
+      afterWin &&
+      afterWin.previewOn &&
+      afterWin.previewPath &&
+      Array.isArray(afterWin.entries)
+    ) {
+      const matched = afterWin.entries.find((e) => e && samePath(e.path, afterWin.previewPath))
+      const targetEntry = matched || {
+        path: afterWin.previewPath,
+        name: baseName(afterWin.previewPath) || afterWin.previewPath,
+        dir: false,
+        size: 0,
+        mtime: 0,
+      }
+      loadPreview(id, targetEntry, { allowDirSummary: true, recordHistory: false }).catch(() => {})
+    }
     // Restore the scroll offset for this folder (reloads used to jump to the
     // top). Two frames: one for the entries patch, one for layout.
     if (!opts.skipScrollRestore) {
       requestAnimationFrame(() => {
         requestAnimationFrame(() => {
           const node = bodyNodes.get(id)
+          const liveWin = rawWindow(id)
+          const key = fileScrollKey(
+            liveWin || {
+              id,
+              path: value.path,
+              viewMode: current && current.viewMode,
+              activeTabId: current && current.activeTabId,
+            },
+          )
           // Only restore when we actually remembered an offset: writing 0 on a
           // miss made an untouched folder jump back to the top.
-          const saved = scrollMemory.get(id + '|' + value.path)
+          const saved = scrollMemory.get(key) || scrollMemory.get(id + '|' + value.path)
           if (!node || saved === undefined || saved === null) return
           const top = typeof saved === 'number' ? saved : Number(saved.top)
           const left = typeof saved === 'number' ? null : Number(saved.left)
@@ -4115,13 +4290,17 @@ export default function factory(require) {
     windowLoadSeq.set(id, seq)
     const current = windowById(id)
     const reloadingSame = Boolean(current && current.path && samePath(current.path, target))
+    if (!reloadingSame) cancelWindowSearch(id)
     if (reloadingSame && !opts.skipScrollRestore) {
       const liveNode = bodyNodes.get(id)
       if (liveNode) {
-        scrollMemory.set(id + '|' + current.path, {
-          top: Number(liveNode.scrollTop) || 0,
-          left: Number(liveNode.scrollLeft) || 0,
-        })
+        const key = fileScrollKey(current)
+        if (key) {
+          scrollMemory.set(key, {
+            top: Number(liveNode.scrollTop) || 0,
+            left: Number(liveNode.scrollLeft) || 0,
+          })
+        }
       }
     }
     if (current && current.error) patchWindow(id, { error: null })
@@ -4857,6 +5036,16 @@ export default function factory(require) {
       }
     }
     polling.stopDirect(id)
+    cancelWindowSearch(id)
+    const wTimer = watchPingTimers.get(id)
+    if (wTimer) {
+      clearTimeout(wTimer)
+      watchPingTimers.delete(id)
+    }
+    windowLoadSeq.delete(id)
+    bodyNodes.delete(id)
+    inputNodes.delete(id)
+    clearScrollMemoryForWindow(id)
     panelRuntime.unregisterWindow(id)
     if (prismClient && typeof prismClient.clearWindowState === 'function') {
       prismClient.clearWindowState(id)
@@ -4865,6 +5054,11 @@ export default function factory(require) {
     const closePatch = {
       windows: state.windows.filter((item) => item.id !== id),
       focusId: closingFocused ? 'desktop' : state.focusId,
+    }
+    if (state.diskSpaceByWin && Object.prototype.hasOwnProperty.call(state.diskSpaceByWin, id)) {
+      const nextSpace = Object.assign({}, state.diskSpaceByWin)
+      delete nextSpace[id]
+      closePatch.diskSpaceByWin = nextSpace
     }
     if (closingFocused) {
       closePatch.selection = surfaceSelection(state, 'desktop').slice()
@@ -6358,6 +6552,8 @@ export default function factory(require) {
 
   function afterTabActivated(winId, nextWin) {
     if (!nextWin) return
+    cancelWindowSearch(winId)
+    patchWindow(winId, clearPdfUrl(winId))
     if (state.focusId === winId) {
       patch({
         selection: Array.isArray(nextWin.selection) ? nextWin.selection.slice() : [],
@@ -6365,10 +6561,21 @@ export default function factory(require) {
       })
     }
     if (!Array.isArray(nextWin.entries) && nextWin.path) {
-      loadWindow(winId, nextWin.path, { record: false })
+      loadWindow(winId, nextWin.path, { record: false, reloadPreview: true })
     } else if (nextWin.path) {
       refreshDiskSpaceForWindow(winId, nextWin.path)
       syncSubfolderAutoReference(winId)
+      if (nextWin.previewOn && nextWin.previewPath) {
+        const matched = (nextWin.entries || []).find((e) => e && samePath(e.path, nextWin.previewPath))
+        const targetEntry = matched || {
+          path: nextWin.previewPath,
+          name: baseName(nextWin.previewPath) || nextWin.previewPath,
+          dir: false,
+          size: 0,
+          mtime: 0,
+        }
+        loadPreview(winId, targetEntry, { allowDirSummary: true, recordHistory: false }).catch(() => {})
+      }
       setTimeout(() => {
         sessionActions
           .attachFolderSession(winId)
@@ -6439,20 +6646,32 @@ export default function factory(require) {
       replaceWindowRecord(winId, updated)
     },
     moveTabBetweenWindows(fromWinId, tabId, toWinId, toIndex) {
+      const prevSrc = rawWindow(fromWinId)
+      const prevSrcActiveId = prevSrc && prevSrc.activeTabId
       const res = moveFileTabBetweenWindows(state.windows, { fromWinId, tabId, toWinId, toIndex, activate: true })
       if (!res.moved) return false
       if (res.closedSourceWinId) {
         const closingWin = rawWindow(res.closedSourceWinId)
         if (closingWin && closingWin.kind !== 'trash') saveWindowDraft(windowView(closingWin))
       }
-      const nextWindows = res.windows.map((item) =>
-        item && item.id === toWinId ? applyTabComposerTransition(toWinId, item) : item,
-      )
+      const nextWindows = res.windows.map((item) => {
+        if (!item) return item
+        if (item.id === toWinId) return applyTabComposerTransition(toWinId, item)
+        if (!res.closedSourceWinId && item.id === fromWinId) return applyTabComposerTransition(fromWinId, item)
+        return item
+      })
       patch({ windows: nextWindows, focusId: toWinId, tabMergeTargetWinId: null })
       if (res.closedSourceWinId) {
+        cancelWindowSearch(res.closedSourceWinId)
+        clearScrollMemoryForWindow(res.closedSourceWinId)
         panelRuntime.unregisterWindow(res.closedSourceWinId)
         bodyNodes.delete(res.closedSourceWinId)
         inputNodes.delete(res.closedSourceWinId)
+      } else {
+        const nextSrcWin = rawWindow(fromWinId)
+        if (nextSrcWin && nextSrcWin.activeTabId !== prevSrcActiveId) {
+          afterTabActivated(fromWinId, nextSrcWin)
+        }
       }
       bringToFront(toWinId)
       const targetWin = rawWindow(toWinId)
@@ -6472,6 +6691,8 @@ export default function factory(require) {
       )
       patch({ windows: nextWindows, focusId: toWinId, tabMergeTargetWinId: null })
       if (res.closedSourceWinId) {
+        cancelWindowSearch(res.closedSourceWinId)
+        clearScrollMemoryForWindow(res.closedSourceWinId)
         panelRuntime.unregisterWindow(res.closedSourceWinId)
         bodyNodes.delete(res.closedSourceWinId)
         inputNodes.delete(res.closedSourceWinId)
@@ -6485,9 +6706,14 @@ export default function factory(require) {
     tearOffTab(fromWinId, tabId, clientX, clientY) {
       const newWinId = nextWindowId()
       const srcWin = rawWindow(fromWinId)
+      const prevSrcActiveId = srcWin && srcWin.activeTabId
       const w = (srcWin && srcWin.w) || initialWindowWidth('files')
       const h = (srcWin && srcWin.h) || DEFAULT_WINDOW_SIZE.h
-      const pos = clampWindowPosition((Number(clientX) || 120) - 180, (Number(clientY) || 80) - 18, w, h)
+      const hasCoords =
+        clientX != null && clientY != null && Number.isFinite(Number(clientX)) && Number.isFinite(Number(clientY))
+      const rawX = hasCoords ? Number(clientX) - 180 : (Number(srcWin && srcWin.x) || 40) + 28
+      const rawY = hasCoords ? Number(clientY) - 18 : (Number(srcWin && srcWin.y) || 40) + 28
+      const pos = clampWindowPosition(rawX, rawY, w, h)
       const res = tearOffFileTab(state.windows, {
         fromWinId,
         tabId,
@@ -6499,19 +6725,18 @@ export default function factory(require) {
         zOrder: nextZOrder(),
       })
       if (!res.tornOff || !res.newWindow) return
-      patch({ windows: res.windows, focusId: newWinId, tabMergeTargetWinId: null })
+      const nextWindows = res.windows.map((item) => {
+        if (!item) return item
+        if (item.id === fromWinId) return applyTabComposerTransition(fromWinId, item)
+        return item
+      })
+      patch({ windows: nextWindows, focusId: newWinId, tabMergeTargetWinId: null })
       panelRuntime.registerWindow(res.newWindow)
-      if (!Array.isArray(res.newWindow.entries) && res.newWindow.path) {
-        loadWindow(newWinId, res.newWindow.path, { record: false })
-      } else if (res.newWindow.path) {
-        refreshDiskSpaceForWindow(newWinId, res.newWindow.path)
-        setTimeout(() => {
-          sessionActions
-            .attachFolderSession(newWinId)
-            .then(() => syncSubfolderAutoReference(newWinId))
-            .catch(() => {})
-        }, 0)
+      const afterSrc = rawWindow(fromWinId)
+      if (afterSrc && afterSrc.activeTabId !== prevSrcActiveId) {
+        afterTabActivated(fromWinId, afterSrc)
       }
+      afterTabActivated(newWinId, rawWindow(newWinId) || res.newWindow)
       setTip('已拆出到新窗口')
     },
     setMergeTarget(winId) {
@@ -6602,15 +6827,24 @@ export default function factory(require) {
   }
 
   async function runTrackedFileOp(body, onDone) {
-    const job = await fileOpRunner.run(body, { keepOnComplete: true })
+    let job = null
+    try {
+      job = await fileOpRunner.run(body, { keepOnComplete: true })
+    } catch (err) {
+      throw err
+    }
     if (!job) throw new Error('文件任务启动失败')
-    if (job.status === 'error') throw new Error(job.error || '操作失败')
+    if (job.status === 'error') {
+      if (typeof fileOpRunner.dismiss === 'function') fileOpRunner.dismiss(job.id)
+      throw new Error(job.error || '操作失败')
+    }
     if (job.status === 'cancelled') {
+      if (typeof fileOpRunner.dismiss === 'function') fileOpRunner.dismiss(job.id)
       setTip('已取消操作')
       return job
     }
     refreshHistoryState()
-    if (typeof onDone === 'function') onDone(job)
+    if (typeof onDone === 'function') await onDone(job)
     return job
   }
 
@@ -6620,26 +6854,47 @@ export default function factory(require) {
     const parents = Array.from(new Set(list.map((p) => dirName(p)).filter(Boolean)))
     runTrackedFileOp({ kind: 'duplicate', paths: list }, (job) => {
       for (const dir of parents) refreshPath(dir)
+      if (Array.isArray(job.result && job.result.createdPaths)) {
+        notifyToasterFilesMutated(job.result.createdPaths)
+      } else {
+        notifyToasterFilesMutated(parents)
+      }
       const count = Array.isArray(job.result && job.result.createdPaths) ? job.result.createdPaths.length : list.length
       setTip(`已创建 ${count} 个副本`)
     }).catch((err) => setTip(describeError(err)))
   }
 
-  function groupPathsIntoFolder(dir, paths, surfaceId) {
+  async function groupPathsIntoFolder(dir, paths, surfaceId) {
     const list = (Array.isArray(paths) ? paths : []).filter(Boolean)
     if (!dir || list.length === 0) return
-    runTrackedFileOp({ kind: 'groupIntoFolder', dir, paths: list }, (job) => {
-      refreshPath(dir)
-      const folderPath = job.result && job.result.folderPath
-      const folderName = (job.result && job.result.folderName) || baseName(folderPath || '')
-      if (folderPath) {
-        if (surfaceId) selection.selectOnly(folderPath, surfaceId)
-        setTimeout(() => {
-          patch({ renaming: { path: folderPath, value: folderName } })
-        }, 80)
-      }
-      setTip(`已移入新建文件夹「${folderName}」`)
-    }).catch((err) => setTip(describeError(err)))
+    try {
+      const check = await preflightPathsMove(list)
+      if (check && check.allowed === false) return
+      await runTrackedFileOp({ kind: 'groupIntoFolder', dir, paths: list }, (job) => {
+        refreshPath(dir)
+        const folderPath = job.result && job.result.folderPath
+        const folderName = (job.result && job.result.folderName) || baseName(folderPath || '')
+        if (folderPath) {
+          const movedPairs = Array.isArray(job.result && job.result.moved)
+            ? job.result.moved
+            : list.map((from) => ({
+                from,
+                to: folderPath.replace(/[\\/]+$/, '') + (folderPath.includes('\\') ? '\\' : '/') + baseName(from),
+              }))
+          handlePathsMoved(movedPairs)
+          notifyToasterFilesMutated([dir, folderPath])
+          if (surfaceId) selection.selectOnly(folderPath, surfaceId)
+          setTimeout(() => {
+            patch({ renaming: { path: folderPath, value: folderName } })
+          }, 80)
+        } else {
+          notifyToasterFilesMutated([dir])
+        }
+        setTip(`已移入新建文件夹「${folderName}」`)
+      })
+    } catch (err) {
+      setTip(describeError(err))
+    }
   }
 
   function openBatchRename(surfaceId, selectedPaths) {
@@ -6654,9 +6909,13 @@ export default function factory(require) {
         entries,
         siblingNames,
         onConfirm: async (pairs) => {
+          const check = await preflightPathsMove(pairs.map((p) => p.from))
+          if (check && check.allowed === false) return
           const res = await rpc('batchRename', { items: pairs })
           const dirs = Array.from(new Set(pairs.map((p) => dirName(p.from)).filter(Boolean)))
           for (const d of dirs) refreshPath(d)
+          handlePathsMoved(Array.isArray(res && res.renamed) ? res.renamed : pairs)
+          notifyToasterFilesMutated(dirs)
           refreshHistoryState()
           const count = Array.isArray(res && res.renamed) ? res.renamed.length : pairs.length
           setTip(`已批量重命名 ${count} 个项目`)
@@ -6671,6 +6930,7 @@ export default function factory(require) {
     const destDir = dirName(list[0])
     runTrackedFileOp({ kind: 'compress', sources: list, destDir }, (job) => {
       refreshPath(destDir)
+      notifyToasterFilesMutated([destDir])
       const name = (job.result && job.result.name) || '归档.zip'
       setTip(`已压缩为 ${name}`)
     }).catch((err) => setTip(describeError(err)))
@@ -6695,6 +6955,7 @@ export default function factory(require) {
                   { kind: 'extract', path: archivePath, mode: 'here', destDir, conflict: 'rename' },
                   () => {
                     refreshPath(destDir)
+                    notifyToasterFilesMutated([destDir])
                     setTip('解压完成')
                   },
                 ).catch((err) => setTip(describeError(err)))
@@ -6712,6 +6973,7 @@ export default function factory(require) {
       { kind: 'extract', path: archivePath, mode: mode === 'here' ? 'here' : 'folder', destDir },
       (job) => {
         refreshPath(destDir)
+        notifyToasterFilesMutated([destDir])
         const dst = job.result && job.result.destination ? baseName(job.result.destination) : ''
         setTip(dst ? `已解压到「${dst}」` : '解压完成')
       },
@@ -6751,6 +7013,7 @@ export default function factory(require) {
           },
           () => {
             refreshPath(targetDir)
+            notifyToasterFilesMutated([targetDir])
             setTip(`已复制 ${collected.localPaths.length} 个外部项目到 ${baseName(targetDir) || targetDir}`)
           },
         )
@@ -6769,6 +7032,7 @@ export default function factory(require) {
         }
         refreshPath(targetDir)
         refreshHistoryState()
+        notifyToasterFilesMutated([targetDir])
         setTip(`已导入 ${uploaded} 个文件到 ${baseName(targetDir) || targetDir}`)
       }
     } catch (err) {
@@ -7207,19 +7471,50 @@ export default function factory(require) {
     return realToasterUi
   }
 
+  const renderToasterFloatingFallback = (child, key) =>
+    h(
+      'div',
+      {
+        key,
+        style: {
+          position: 'fixed',
+          top: '18%',
+          left: '50%',
+          transform: 'translateX(-50%)',
+          zIndex: 9715,
+          minWidth: '280px',
+          maxWidth: '420px',
+          borderRadius: '12px',
+          background: 'rgba(26,28,36,.96)',
+          border: '1px solid rgba(255,255,255,.18)',
+          boxShadow: '0 20px 54px rgba(0,0,0,.62)',
+          padding: '12px',
+        },
+        onPointerDown: (event) => event.stopPropagation(),
+        onClick: (event) => event.stopPropagation(),
+      },
+      child,
+    )
+
   const toasterPopover = {
     ToasterPopover(props) {
       const chunk = lazyChunkShell.useChunk('toaster', { enabled: true, cssKey: 'TOASTER_CSS' })
       if (chunk.status === 'error') {
-        return h(lazyChunkShell.ErrorCard, {
-          label: '面包机浮窗加载失败',
-          error: chunk.error,
-          onRetry: chunk.retry,
-          onClose: props && props.onClose,
-        })
+        return renderToasterFloatingFallback(
+          h(lazyChunkShell.ErrorCard, {
+            label: '面包机浮窗加载失败',
+            error: chunk.error,
+            onRetry: chunk.retry,
+            onClose: props && props.onClose,
+          }),
+          'toaster-pop-err',
+        )
       }
       if (chunk.status !== 'ready' || !chunk.mod) {
-        return h(lazyChunkShell.LoadingCard, { label: '正在加载面包机…' })
+        return renderToasterFloatingFallback(
+          h(lazyChunkShell.LoadingCard, { label: '正在加载面包机…' }),
+          'toaster-pop-load',
+        )
       }
       const ui = ensureRealToasterUi(chunk.mod)
       return h(ui.popover.ToasterPopover, props)
@@ -7230,14 +7525,28 @@ export default function factory(require) {
     ToasterRail(props) {
       const chunk = lazyChunkShell.useChunk('toaster', { enabled: true, cssKey: 'TOASTER_CSS' })
       if (chunk.status === 'error') {
-        return h(lazyChunkShell.ErrorCard, {
-          label: '面包机侧栏加载失败',
-          error: chunk.error,
-          onRetry: chunk.retry,
-        })
+        return h(
+          'div',
+          {
+            className: 'fm-toaster-rail-fallback',
+            style: { flex: '0 0 56px', width: '56px', minWidth: '56px', overflow: 'hidden' },
+          },
+          h(lazyChunkShell.ErrorCard, {
+            label: '加载失败',
+            error: chunk.error,
+            onRetry: chunk.retry,
+          }),
+        )
       }
       if (chunk.status !== 'ready' || !chunk.mod) {
-        return h(lazyChunkShell.LoadingCard, { label: '正在加载面包机…' })
+        return h(
+          'div',
+          {
+            className: 'fm-toaster-rail-fallback',
+            style: { flex: '0 0 56px', width: '56px', minWidth: '56px', overflow: 'hidden' },
+          },
+          h(lazyChunkShell.LoadingCard, { label: '加载中…' }),
+        )
       }
       const ui = ensureRealToasterUi(chunk.mod)
       return h(ui.rail.ToasterRail, props)
@@ -7248,15 +7557,21 @@ export default function factory(require) {
     ToasterManagerModal(props) {
       const chunk = lazyChunkShell.useChunk('toaster', { enabled: true, cssKey: 'TOASTER_CSS' })
       if (chunk.status === 'error') {
-        return h(lazyChunkShell.ErrorCard, {
-          label: '面包机管理面板加载失败',
-          error: chunk.error,
-          onRetry: chunk.retry,
-          onClose: () => patch({ toasterManager: null }),
-        })
+        return renderToasterFloatingFallback(
+          h(lazyChunkShell.ErrorCard, {
+            label: '面包机管理面板加载失败',
+            error: chunk.error,
+            onRetry: chunk.retry,
+            onClose: () => patch({ toasterManager: null }),
+          }),
+          'toaster-mgr-err',
+        )
       }
       if (chunk.status !== 'ready' || !chunk.mod) {
-        return h(lazyChunkShell.LoadingCard, { label: '正在加载面包机管理…' })
+        return renderToasterFloatingFallback(
+          h(lazyChunkShell.LoadingCard, { label: '正在加载面包机管理…' }),
+          'toaster-mgr-load',
+        )
       }
       const ui = ensureRealToasterUi(chunk.mod)
       return h(ui.manager.ToasterManagerModal, props)
@@ -7267,15 +7582,21 @@ export default function factory(require) {
     ToasterWizardModal(props) {
       const chunk = lazyChunkShell.useChunk('toaster', { enabled: true, cssKey: 'TOASTER_CSS' })
       if (chunk.status === 'error') {
-        return h(lazyChunkShell.ErrorCard, {
-          label: '面包机向导加载失败',
-          error: chunk.error,
-          onRetry: chunk.retry,
-          onClose: () => patch({ toasterWizard: null }),
-        })
+        return renderToasterFloatingFallback(
+          h(lazyChunkShell.ErrorCard, {
+            label: '面包机向导加载失败',
+            error: chunk.error,
+            onRetry: chunk.retry,
+            onClose: () => patch({ toasterWizard: null }),
+          }),
+          'toaster-wiz-err',
+        )
       }
       if (chunk.status !== 'ready' || !chunk.mod) {
-        return h(lazyChunkShell.LoadingCard, { label: '正在加载面包机向导…' })
+        return renderToasterFloatingFallback(
+          h(lazyChunkShell.LoadingCard, { label: '正在加载面包机向导…' }),
+          'toaster-wiz-load',
+        )
       }
       const ui = ensureRealToasterUi(chunk.mod)
       return h(ui.wizard.ToasterWizardModal, props)
@@ -7297,14 +7618,20 @@ export default function factory(require) {
     ToasterWheel(props) {
       const enabled = Boolean(props && props.enabled)
       const [dragSeen, setDragSeen] = React.useState(() => Boolean(chunkLoader.getLoaded('toaster')))
+      const retryRef = React.useRef(null)
+      const chunkStatusRef = React.useRef('idle')
       React.useEffect(() => {
-        if (!enabled || dragSeen || !drag || typeof drag.subscribe !== 'function') return undefined
+        if (!enabled || !drag || typeof drag.subscribe !== 'function') return undefined
         return drag.subscribe((active) => {
-          if (active) setDragSeen(true)
+          if (!active) return
+          if (!dragSeen) setDragSeen(true)
+          else if (chunkStatusRef.current === 'error' && typeof retryRef.current === 'function') retryRef.current()
         })
       }, [enabled, dragSeen])
       const shouldLoad = enabled && (dragSeen || Boolean(chunkLoader.getLoaded('toaster')))
       const chunk = lazyChunkShell.useChunk('toaster', { enabled: shouldLoad, cssKey: 'TOASTER_CSS' })
+      chunkStatusRef.current = chunk.status
+      retryRef.current = chunk.retry
       if (!shouldLoad || chunk.status !== 'ready' || !chunk.mod) return null
       const ui = ensureRealToasterUi(chunk.mod)
       return h(ui.wheel.ToasterWheel, props)
@@ -9432,6 +9759,18 @@ export default function factory(require) {
     watchPingTimers.set(winId, timer)
   }
 
+  function cancelWindowSearch(winId) {
+    if (!winId) return
+    const prevTimer = searchTimers.get(winId)
+    if (prevTimer) {
+      clearTimeout(prevTimer)
+      searchTimers.delete(winId)
+    }
+    searchSeqs.set(winId, (searchSeqs.get(winId) || 0) + 1)
+    const cur = rawWindow(winId)
+    if (cur && cur.searchLoading) patchWindow(winId, { searchLoading: false })
+  }
+
   function runWindowRecursiveSearch(winId, rawQuery) {
     const prevTimer = searchTimers.get(winId)
     if (prevTimer) {
@@ -9580,18 +9919,14 @@ export default function factory(require) {
     const entries = Array.isArray(win.entries) ? win.entries : []
     const searchQuery = String(win.searchQuery || '')
     const searchType = win.searchType || 'all'
+    const searchActive = Boolean(searchQuery.trim() || searchType !== 'all' || win.searchRecursive)
     const isRecursive = Boolean(win.searchRecursive && searchQuery.trim())
     const visible =
       isRecursive && Array.isArray(win.searchResults)
         ? filterWindowEntries(win.searchResults, { showHidden, query: '', typeFilter: searchType })
         : filterWindowEntries(entries, { showHidden, query: searchQuery, typeFilter: searchType })
     const sorted = fileList.sortEntries(visible, win.sortKey || 'name', win.sortDir || 'asc', win.dirsFirst !== false)
-    if (
-      win.viewMode === 'list' &&
-      !searchQuery.trim() &&
-      Array.isArray(win.expandedDirs) &&
-      win.expandedDirs.length > 0
-    ) {
+    if (win.viewMode === 'list' && !searchActive && Array.isArray(win.expandedDirs) && win.expandedDirs.length > 0) {
       const sortFn = (list) =>
         fileList.sortEntries(
           filterWindowEntries(list, { showHidden, query: '', typeFilter: searchType }),
@@ -9626,9 +9961,10 @@ export default function factory(require) {
         scrollTop: body.scrollTop,
         viewportHeight: body.clientHeight || 360,
       })
-      if (Math.abs(body.scrollTop - nextTop) > 1) {
+      if (nextTop !== null && Math.abs(body.scrollTop - nextTop) > 1) {
         body.scrollTop = nextTop
-        scrollMemory.set(win.id + '|' + win.path, { top: nextTop, left: body.scrollLeft })
+        const key = fileScrollKey(win)
+        if (key) scrollMemory.set(key, { top: nextTop, left: body.scrollLeft })
       }
       return
     }
@@ -9666,14 +10002,8 @@ export default function factory(require) {
     toggleMaximize,
     closeWindow,
     onAutoCollapseToaster: (win) => {
-      const railPrefs = state.toaster && state.toaster.placements && state.toaster.placements.railPrefs
-      if (
-        railPrefs &&
-        railPrefs.collapsed !== true &&
-        toasterClient &&
-        typeof toasterClient.updatePlacement === 'function'
-      ) {
-        toasterClient.updatePlacement({ op: 'railPrefs', collapsed: true }, win).catch(() => {})
+      if (win && win.id && !win.toasterRailNarrowCollapsed) {
+        patchWindow(win.id, { toasterRailNarrowCollapsed: true })
       }
     },
     trashBody,
@@ -9737,6 +10067,7 @@ export default function factory(require) {
     slashCatalog: composer.slashCatalog,
     slashTriggerItem: composer.slashTriggerItem,
     onSearchRecursive: runWindowRecursiveSearch,
+    onCancelSearch: cancelWindowSearch,
     onSpringOpenFolder: handleSpringOpenFolder,
     copyText: copyToSystemClipboard,
     workspaceFolders,
@@ -11075,26 +11406,67 @@ export default function factory(require) {
           // The manager is a desktop overlay; Esc returns to the desktop before
           // any desktop selection/window shortcut sees the key. An open dialog
           // (bulk delete confirmation), wallpaper panel or context menu wins;
-          // then the supervisor gets first refusal so Esc clears a selection made in this mount.
+          // Toaster overlays (wheel/popover/wizard/manager) sit above workspace manager.
           if (event.key === 'Escape' && state.managerOpen) {
-            event.preventDefault()
-            event.stopPropagation()
+            if (drag && typeof drag.isWheelLatched === 'function' && drag.isWheelLatched()) {
+              return
+            }
             if (state.dialog) {
+              event.preventDefault()
+              event.stopPropagation()
               patch({ dialog: null })
               return
             }
             if (state.controlCenterOpen) {
+              event.preventDefault()
+              event.stopPropagation()
               patch({ controlCenterOpen: false })
               return
             }
             if (state.wallpaperPanelOpen) {
+              event.preventDefault()
+              event.stopPropagation()
               patch({ wallpaperPanelOpen: false })
               return
             }
             if (state.menu) {
+              event.preventDefault()
+              event.stopPropagation()
               patch({ menu: null })
               return
             }
+            if (state.toasterPopover) {
+              event.preventDefault()
+              event.stopPropagation()
+              toasterClient.closePopover()
+              return
+            }
+            if (state.toasterWizard && state.toasterWizard.open) {
+              if (
+                typeof document !== 'undefined' &&
+                typeof document.querySelector === 'function' &&
+                !document.querySelector('[data-fm-toaster-wizard]')
+              ) {
+                event.preventDefault()
+                event.stopPropagation()
+                toasterClient.closeWizard()
+              }
+              return
+            }
+            if (state.toasterManager && state.toasterManager.open) {
+              if (
+                typeof document !== 'undefined' &&
+                typeof document.querySelector === 'function' &&
+                !document.querySelector('[data-fm-toaster-manager]')
+              ) {
+                event.preventDefault()
+                event.stopPropagation()
+                toasterClient.closeManager()
+              }
+              return
+            }
+            event.preventDefault()
+            event.stopPropagation()
             if (state.upstreamSelectionBar) {
               event.preventDefault()
               patch({ upstreamSelectionBar: null })
@@ -11126,6 +11498,13 @@ export default function factory(require) {
           // workspaces use the existing delete-workspace flow, ordinary Sessions
           // use the session archive RPC, and a mixed selection does both.
           if (state.managerOpen && event.key === 'Delete' && !state.dialog && !state.menu) {
+            if (
+              state.toasterPopover ||
+              (state.toasterManager && state.toasterManager.open) ||
+              (state.toasterWizard && state.toasterWizard.open)
+            ) {
+              return
+            }
             event.preventDefault()
             event.stopPropagation()
             workspaceManager.deleteSelection()
@@ -11148,6 +11527,39 @@ export default function factory(require) {
             }
             if (state.menu) {
               patch({ menu: null })
+              return
+            }
+            if (drag && typeof drag.isWheelLatched === 'function' && drag.isWheelLatched()) {
+              return
+            }
+            if (state.toasterPopover) {
+              event.preventDefault()
+              event.stopPropagation()
+              toasterClient.closePopover()
+              return
+            }
+            if (state.toasterWizard && state.toasterWizard.open) {
+              if (
+                typeof document !== 'undefined' &&
+                typeof document.querySelector === 'function' &&
+                !document.querySelector('[data-fm-toaster-wizard]')
+              ) {
+                event.preventDefault()
+                event.stopPropagation()
+                toasterClient.closeWizard()
+              }
+              return
+            }
+            if (state.toasterManager && state.toasterManager.open) {
+              if (
+                typeof document !== 'undefined' &&
+                typeof document.querySelector === 'function' &&
+                !document.querySelector('[data-fm-toaster-manager]')
+              ) {
+                event.preventDefault()
+                event.stopPropagation()
+                toasterClient.closeManager()
+              }
               return
             }
             if (state.upstreamSelectionBar) {
@@ -11209,6 +11621,24 @@ export default function factory(require) {
           }
 
           if (!state.active) return
+
+          const activeEl = typeof document !== 'undefined' ? document.activeElement : null
+          const targetInToaster = Boolean(
+            (event.target &&
+              typeof event.target.closest === 'function' &&
+              event.target.closest('.fm-toaster-popover, .fm-toaster-float-win')) ||
+            (activeEl &&
+              typeof activeEl.closest === 'function' &&
+              activeEl.closest('.fm-toaster-popover, .fm-toaster-float-win')),
+          )
+          if (
+            targetInToaster ||
+            state.toasterPopover ||
+            (state.toasterWizard && state.toasterWizard.open) ||
+            (state.toasterManager && state.toasterManager.open)
+          ) {
+            return
+          }
 
           const modalOpen = Boolean(
             (state.prismPreflight && state.prismPreflight.open) ||
@@ -11504,11 +11934,19 @@ export default function factory(require) {
             (key === 'ArrowUp' || key === 'ArrowDown' || key === 'ArrowLeft' || key === 'ArrowRight') &&
             (focusSid === 'desktop' || isNormalFolderWin)
           ) {
+            const winSearchActive = isNormalFolderWin
+              ? Boolean(
+                  String(focusedFolderWin.searchQuery || '').trim() ||
+                  (focusedFolderWin.searchType && focusedFolderWin.searchType !== 'all') ||
+                  focusedFolderWin.searchRecursive,
+                )
+              : false
+            const showHiddenKey = state.showHidden === true
             // Column View arrow navigation (`↑↓←→` across Miller columns).
-            if (isNormalFolderWin && focusedFolderWin.viewMode === 'column' && !focusedFolderWin.searchQuery) {
+            if (isNormalFolderWin && focusedFolderWin.viewMode === 'column' && !winSearchActive) {
               const sortFn = (list) =>
                 fileList.sortEntries(
-                  list,
+                  filterWindowEntries(list, { showHidden: showHiddenKey, query: '', typeFilter: 'all' }),
                   focusedFolderWin.sortKey || 'name',
                   focusedFolderWin.sortDir === 'desc' ? 'desc' : 'asc',
                   focusedFolderWin.dirsFirst !== false,
@@ -11550,18 +11988,19 @@ export default function factory(require) {
             if (
               isNormalFolderWin &&
               focusedFolderWin.viewMode === 'list' &&
-              !focusedFolderWin.searchQuery &&
+              !winSearchActive &&
               (key === 'ArrowRight' || key === 'ArrowLeft')
             ) {
               const sortFn = (list) =>
                 fileList.sortEntries(
-                  list,
+                  filterWindowEntries(list, { showHidden: showHiddenKey, query: '', typeFilter: 'all' }),
                   focusedFolderWin.sortKey || 'name',
                   focusedFolderWin.sortDir === 'desc' ? 'desc' : 'asc',
                   focusedFolderWin.dirsFirst !== false,
                 )
+              const rootEntries = sortFn(Array.isArray(focusedFolderWin.entries) ? focusedFolderWin.entries : [])
               const treeRows = flattenListTree(
-                visibleEntriesForSurface(focusSid),
+                rootEntries,
                 focusedFolderWin.expandedDirs || [],
                 state.dirEntriesCache || {},
                 sortFn,
@@ -11609,10 +12048,10 @@ export default function factory(require) {
               cols,
               shiftKey: event.shiftKey,
             })
-            if (next.selection.length > 0) {
+            if (next && next.selection.length > 0) {
               selection.setSelection(next.selection, next.anchor, focusSid)
               if (isNormalFolderWin) selection.refreshPreviewForSelection(focusedFolderWin.id)
-              scrollSurfaceIndexIntoView(focusSid, entries, next.focusIndex, cols)
+              scrollSurfaceIndexIntoView(focusSid, entries, next.index, cols)
             }
             return
           }
@@ -11641,9 +12080,10 @@ export default function factory(require) {
               const idx = entries.findIndex((item) => item && samePath(item.path, match.path))
               selection.selectOnly(match.path, focusSid)
               const body = isNormalFolderWin ? bodyNodes.get(focusedFolderWin.id) : null
+              const winZoom = gridZoomMetrics(state.windowZoomIdx)
               const cols =
                 isNormalFolderWin && focusedFolderWin.viewMode !== 'list'
-                  ? computeGridColumns(body ? body.clientWidth : 360)
+                  ? computeGridColumns(body ? body.clientWidth : 360, winZoom.cellW, 4)
                   : 1
               scrollSurfaceIndexIntoView(focusSid, entries, idx, cols)
             }

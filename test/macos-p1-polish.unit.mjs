@@ -94,6 +94,7 @@ function makeFrameTestHarness(overrides = {}) {
   const winPatches = []
   const closedTabs = []
   const closedOtherTabs = []
+  const tornOffTabs = []
 
   const state = Object.assign(
     {
@@ -162,6 +163,7 @@ function makeFrameTestHarness(overrides = {}) {
     winPatches,
     closedTabs,
     closedOtherTabs,
+    tornOffTabs,
     async render() {
       const { createWindowFrame } = await import('../src/windows/frame.js')
       const { createWorkspaceFolders } = await import('../src/files/workspace-folders.js')
@@ -232,6 +234,7 @@ function makeFrameTestHarness(overrides = {}) {
           openTab: () => {},
           closeTab: (winId, tabId) => closedTabs.push({ winId, tabId }),
           closeOtherTabs: (winId, tabId) => closedOtherTabs.push({ winId, tabId }),
+          tearOffTab: (winId, tabId, x, y) => tornOffTabs.push({ winId, tabId, x, y }),
           switchTab: () => {},
         },
         loadWindow: () => {},
@@ -480,12 +483,18 @@ test('Polish-3c: titlebar/tab-strip suppression, file-tab context menu, breadcru
     false,
     'close-others is enabled when 2+ tabs are open',
   )
+  assert.equal(
+    tabMenu.items.find((i) => i.id === 'file-tab.open-new-window').disabled,
+    false,
+    'open-new-window is enabled when 2+ tabs are open',
+  )
   tabMenu.items.find((i) => i.id === 'file-tab.close').onClick()
   tabMenu.items.find((i) => i.id === 'file-tab.close-others').onClick()
   tabMenu.items.find((i) => i.id === 'file-tab.open-new-window').onClick()
   assert.deepEqual(harness.closedTabs, [{ winId: 'w1', tabId: 't1' }])
   assert.deepEqual(harness.closedOtherTabs, [{ winId: 'w1', tabId: 't1' }])
-  assert.deepEqual(harness.openWinCalls, ['D:\\Alpha\\sub'])
+  assert.deepEqual(harness.tornOffTabs, [{ winId: 'w1', tabId: 't1', x: undefined, y: undefined }])
+  assert.deepEqual(harness.openWinCalls, [])
 
   const singleTabHarness = makeFrameTestHarness()
   const singleTree = await singleTabHarness.render()
@@ -495,6 +504,11 @@ test('Polish-3c: titlebar/tab-strip suppression, file-tab context menu, breadcru
     singleTabHarness.menusOpened.at(-1).items.find((i) => i.id === 'file-tab.close-others').disabled,
     true,
     'close-others is disabled when only 1 tab is open',
+  )
+  assert.equal(
+    singleTabHarness.menusOpened.at(-1).items.find((i) => i.id === 'file-tab.open-new-window').disabled,
+    true,
+    'open-new-window is disabled when only 1 tab is open',
   )
 
   const closeOtherRes = closeOtherFileTabs(

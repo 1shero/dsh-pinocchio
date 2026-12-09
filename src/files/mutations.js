@@ -198,6 +198,7 @@ export function createMutations(deps) {
       patch(Object.assign({ renaming: null }, remapSelectionInState(getState(), pending.path, destination, samePath)))
       if (destination && onPathsMoved) onPathsMoved([{ from: pending.path, to: destination }])
       refreshPath(parent)
+      if (refreshHistoryState) refreshHistoryState()
       if (onFilesMutated) onFilesMutated()
     } catch (error) {
       setTip(describeError(error))
@@ -241,7 +242,19 @@ export function createMutations(deps) {
           } else {
             setTip(cancelText)
           }
-          if (rbFailed.length > 0) reportFailures('取消回滚失败', { failed: rbFailed })
+          if (rbFailed.length > 0) {
+            reportFailures('取消回滚失败', {
+              failed: rbFailed.map((f) => ({
+                path: (f && (f.path || f.id)) || '',
+                error: (f && (f.error || f.message)) || '回滚失败',
+              })),
+            })
+          }
+          const rbFailedPaths = rbFailed.map((f) => f && (f.path || f.source || f.originalPath)).filter(Boolean)
+          if (rbFailedPaths.length > 0) {
+            patch(pruneSelectionInState(getState(), rbFailedPaths, samePath))
+            if (onPathsRemoved) onPathsRemoved(rbFailedPaths)
+          }
           const parents = new Set(paths.map(dirName))
           for (const parent of parents) refreshPath(parent)
           refreshAllTrashWindows()
@@ -352,9 +365,9 @@ export function createMutations(deps) {
           currentName: itemLabel,
           status: 'done',
         })
-        return
+        return { done, failed }
       }
-      await withLocalProgress(
+      return await withLocalProgress(
         { kind: 'trashRestore', label: '正在还原文件', totalItems: 1, currentName: itemLabel },
         async (_update, settle) => {
           try {
@@ -369,13 +382,16 @@ export function createMutations(deps) {
               currentName: itemLabel,
               status: 'done',
             })
+            return { done: [value], failed: [] }
           } catch (error) {
+            const errMsg = describeError(error)
             settle({
               label: '还原文件失败',
-              detailText: describeError(error),
+              detailText: errMsg,
               currentName: itemLabel,
               status: 'error',
             })
+            return { done: [], failed: [{ path: item.id, error: errMsg }] }
           }
         },
       )
@@ -396,6 +412,7 @@ export function createMutations(deps) {
           status: 'error',
         })
       }
+      return { done: [], failed: [{ path: item.id, error: msg }] }
     }
   }
 
@@ -406,8 +423,7 @@ export function createMutations(deps) {
       return { done: [], failed: [] }
     }
     if (list.length === 1) {
-      await restoreTrash(list[0])
-      return { done: [list[0].id], failed: [] }
+      return restoreTrash(list[0])
     }
     const names = buildNamesMap(list)
     const firstLabel = names[String(list[0].id)] || list[0].id
@@ -501,7 +517,7 @@ export function createMutations(deps) {
             done.push(item.id)
             if (value && value.destination) parents.add(dirName(value.destination))
           } catch (error) {
-            failed.push({ path: item.name || item.id, message: describeError(error) })
+            failed.push({ path: item.name || item.id, error: describeError(error) })
           }
           completed += 1
           update({ completedItems: completed, currentName: itemLabel })
@@ -572,7 +588,7 @@ export function createMutations(deps) {
         if (onFilesMutated) onFilesMutated()
         if (failed.length > 0 && reportFailures) {
           reportFailures(t('deleteFailed'), {
-            failed: failed.map((item) => ({ path: item.id, message: item.message })),
+            failed: failed.map((item) => ({ path: item.id, error: item.error || item.message })),
           })
         }
         return { done, failed }
@@ -590,7 +606,7 @@ export function createMutations(deps) {
       })
       if (failed.length > 0 && reportFailures) {
         reportFailures(t('deleteFailed'), {
-          failed: failed.map((item) => ({ path: item.id, message: item.message })),
+          failed: failed.map((item) => ({ path: item.id, error: item.error || item.message })),
         })
       }
       return { done, failed }
@@ -736,6 +752,11 @@ export function createMutations(deps) {
     })
   }
 
+  function dispose() {
+    for (const timer of localTimers.values()) clearTimeout(timer)
+    localTimers.clear()
+  }
+
   return {
     beginRename: (...args) => guard('files.mutations.beginRename', () => beginRename(...args), undefined),
     cancelRename: (...args) => guard('files.mutations.cancelRename', () => cancelRename(...args), undefined),
@@ -751,5 +772,6 @@ export function createMutations(deps) {
     confirmDeleteTrashItems: (...args) =>
       guard('files.mutations.confirmDeleteTrash', () => confirmDeleteTrashItems(...args), false),
     emptyTrash: (...args) => guard('files.mutations.emptyTrash', () => emptyTrash(...args), undefined),
+    dispose,
   }
 }

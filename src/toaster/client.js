@@ -42,14 +42,19 @@ export function createToasterClient(deps) {
 
   let pollTimer = 0
   let pollIntervalMs = 0
+  let pollFailureCount = 0
   let pollVisibilityBound = false
   let lastCompletedSeq = -1
   let lastNotificationSeq = -1
   let lastCompletedBatchId = ''
   let lastWorkspaceKey = ''
+  let lastWorkspacePath = ''
   let pendingRefresh = null
   let refreshSeq = 0
+  let testRunToken = 0
+  let testRunStarting = false
   let disposed = false
+  const audioCtxRef = { current: null }
 
   function toasterDisplayMeta(toasterId, fallbackName = '面包机', fallbackIcon = '🍞') {
     const tState = currentToasterState()
@@ -201,14 +206,24 @@ export function createToasterClient(deps) {
       stopPolling()
       return
     }
+    const backoffFactor = pollFailureCount > 0 ? Math.min(8, Math.pow(2, pollFailureCount - 1)) : 1
+    const effectiveMs = pollFailureCount > 0 ? Math.min(30000, desiredMs * backoffFactor) : desiredMs
     stopPolling()
-    pollIntervalMs = desiredMs
+    pollIntervalMs = effectiveMs
     pollTimer = setTimeout(() => {
       pollTimer = 0
       if (isPollPaused()) return
       refresh({ workspaceKey: lastWorkspaceKey, incremental: true }).catch(() => {})
-    }, desiredMs)
+    }, effectiveMs)
     if (pollTimer && typeof pollTimer.unref === 'function') pollTimer.unref()
+  }
+
+  function schedulePollRetry() {
+    if (disposed || isPollPaused()) return
+    const live = currentToasterState()
+    const totalActive = Number(live.activeSummary && live.activeSummary.totalActive) || 0
+    pollFailureCount = Math.min(6, pollFailureCount + 1)
+    syncPolling(totalActive, live)
   }
 
   async function refresh(options = {}) {
@@ -216,6 +231,7 @@ export function createToasterClient(deps) {
     const wsKey = options.workspaceKey !== undefined ? normalizeToasterKey(options.workspaceKey) : lastWorkspaceKey
     const wsChanged = wsKey !== lastWorkspaceKey
     if (wsKey) lastWorkspaceKey = wsKey
+    if (options.workspacePath) lastWorkspacePath = String(options.workspacePath)
     if (pendingRefresh && !options.force && !wsChanged) return pendingRefresh
     const prev = currentToasterState()
     const sinceRevision = options.incremental && !wsChanged && prev.loaded ? prev.revision : 0
@@ -223,7 +239,12 @@ export function createToasterClient(deps) {
     const mySeq = (refreshSeq += 1)
     const task = rpc('toasterState', { workspaceKey: wsKey, sinceRevision })
       .then((res) => {
-        if (disposed || !res || res.disabled || !res.ok) return res
+        if (disposed || !res || res.disabled) return res
+        if (!res.ok) {
+          schedulePollRetry()
+          return res
+        }
+        pollFailureCount = 0
         if (mySeq < refreshSeq) return res
         if (res.unchanged) {
           const live = currentToasterState()
@@ -243,7 +264,7 @@ export function createToasterClient(deps) {
           lastCompletedBatchId = String(batchDone.batchId)
         }
         if (lastCompletedSeq >= 0 && nextSeq > lastCompletedSeq) {
-          if (!muted) playToasterChime()
+          if (!muted) playToasterChime(audioCtxRef)
           if (
             batchDone &&
             batchDone.batchId &&
@@ -359,7 +380,10 @@ export function createToasterClient(deps) {
         syncPolling(Number(nextToaster.activeSummary && nextToaster.activeSummary.totalActive) || 0, nextToaster)
         return res
       })
-      .catch(() => null)
+      .catch(() => {
+        schedulePollRetry()
+        return null
+      })
       .finally(() => {
         if (pendingRefresh === task) pendingRefresh = null
       })
@@ -473,8 +497,8 @@ export function createToasterClient(deps) {
   }
 
   async function updatePlacement(payload, win) {
+    const wsKey = win ? resolveWorkspaceKey(win) : lastWorkspaceKey
     try {
-      const wsKey = win ? resolveWorkspaceKey(win) : lastWorkspaceKey
       if (payload && payload.op === 'reorder' && Array.isArray(payload.orderedIds) && payload.orderedIds.length > 0) {
         const orderMap = new Map(payload.orderedIds.map((id, i) => [String(id), i]))
         const prev = currentToasterState()
@@ -507,6 +531,9 @@ export function createToasterClient(deps) {
       return res
     } catch (error) {
       setTip(describeError(error))
+      if (payload && payload.op === 'reorder') {
+        refresh({ workspaceKey: wsKey, force: true }).catch(() => {})
+      }
       return null
     }
   }
@@ -550,9 +577,12 @@ export function createToasterClient(deps) {
   }
 
   async function startTestRun(draftToaster, paths, win) {
+    const myToken = (testRunToken += 1)
+    testRunStarting = true
     try {
       const wsKey = win ? resolveWorkspaceKey(win) : lastWorkspaceKey
       const wsPath = win ? resolveWorkspacePath(win) : ''
+      if (wsPath) lastWorkspacePath = wsPath
       const res = await rpc('toasterControl', {
         op: 'testRunStart',
         draftToaster,
@@ -560,6 +590,12 @@ export function createToasterClient(deps) {
         workspaceKey: wsKey,
         workspacePath: wsPath,
       })
+      if (disposed || myToken !== testRunToken) {
+        if (res && res.ok) {
+          Promise.resolve(rpc('toasterControl', { op: 'testRunCleanup' })).catch(() => {})
+        }
+        return { ok: false, cancelled: true }
+      }
       if (!res || !res.ok) {
         setTip((res && res.error) || '试运行启动失败')
         return res
@@ -573,12 +609,17 @@ export function createToasterClient(deps) {
     } catch (error) {
       setTip(describeError(error))
       return null
+    } finally {
+      if (myToken === testRunToken) testRunStarting = false
     }
   }
 
   async function cleanupTestRun(options = {}) {
+    testRunToken += 1
+    const wasStarting = testRunStarting
+    testRunStarting = false
     const prev = currentToasterState()
-    if (!prev.testRun && !options.force) return { ok: true, skipped: true }
+    if (!prev.testRun && !wasStarting && !options.force) return { ok: true, skipped: true }
     patch({ toaster: Object.assign({}, prev, { testRun: null }) })
     try {
       const res = await rpc('toasterControl', { op: 'testRunCleanup' })
@@ -935,8 +976,9 @@ export function createToasterClient(deps) {
   }
 
   async function dockOp(payload, win) {
+    const wsKey = win ? resolveWorkspaceKey(win) : lastWorkspaceKey
+    const dockKey = win ? resolveDockKey(win) : lastWorkspaceKey
     try {
-      const dockKey = win ? resolveDockKey(win) : lastWorkspaceKey
       if (payload && payload.op === 'reorder' && Array.isArray(payload.orderIds) && payload.orderIds.length > 0) {
         const orderMap = new Map(payload.orderIds.map((id, i) => [String(id), i]))
         const sortByOrder = (arr) => {
@@ -963,7 +1005,7 @@ export function createToasterClient(deps) {
       if (!res || !res.ok) {
         setTip((res && res.error) || '停放区操作失败')
         if (payload && payload.op === 'reorder') {
-          await refresh({ workspaceKey: dockKey, force: true })
+          await refresh({ workspaceKey: wsKey, force: true })
         }
         return res
       }
@@ -978,10 +1020,13 @@ export function createToasterClient(deps) {
       } else if (payload.op === 'toggleGlobal') {
         setTip('停放区已统一为全局停放')
       }
-      await refresh({ workspaceKey: dockKey, force: true })
+      await refresh({ workspaceKey: wsKey, force: true })
       return res
     } catch (error) {
       setTip(describeError(error))
+      if (payload && payload.op === 'reorder') {
+        refresh({ workspaceKey: wsKey, force: true }).catch(() => {})
+      }
       return null
     }
   }
@@ -1090,20 +1135,43 @@ export function createToasterClient(deps) {
     return updatePlacement({ op: 'dismissEphemeralTopbar', toasterId }, win)
   }
 
-  function openFolder(dirPath) {
-    const clean = String(dirPath || '').trim()
-    if (!clean) {
+  function openFolder(dirPath, win) {
+    let resolved = String(dirPath || '').trim()
+    if (!resolved) {
       setTip('未配置产出目录')
       return
+    }
+    const wsPath = (win && resolveWorkspacePath(win)) || lastWorkspacePath || ''
+    if (/^\{\{(?:source_dir|parent_dir)\}\}/i.test(resolved)) {
+      setTip('该模板依赖输入文件位置，尚无可打开的固定目录')
+      return
+    }
+    if (/^\{\{workspace_dir\}\}/i.test(resolved)) {
+      if (!wsPath) {
+        setTip('当前没有打开工作区，无法解析工作区产出目录')
+        return
+      }
+      const rest = resolved.replace(/^\{\{workspace_dir\}\}[\\/]*/i, '').replace(/\\/g, '/')
+      const cleanBase = wsPath.replace(/[\\/]+$/, '')
+      const sep = cleanBase.includes('\\') && !cleanBase.includes('/') ? '\\' : '/'
+      resolved = rest ? cleanBase + sep + rest.replace(/\//g, sep) : cleanBase
+    } else if (!/^[A-Za-z]:[\\/]/.test(resolved) && !resolved.startsWith('/') && !resolved.startsWith('\\\\')) {
+      if (!wsPath) {
+        setTip('当前没有打开工作区，无法解析相对产出目录')
+        return
+      }
+      const cleanBase = wsPath.replace(/[\\/]+$/, '')
+      const sep = cleanBase.includes('\\') && !cleanBase.includes('/') ? '\\' : '/'
+      resolved = cleanBase + sep + resolved.replace(/^[\\/]+/, '').replace(/[\\/]+/g, sep)
     }
     closePopover()
     if (typeof closeWorkspaceManager === 'function') closeWorkspaceManager()
     if (typeof openWindow === 'function') {
-      openWindow(clean)
+      openWindow(resolved)
       return
     }
     if (typeof openFileDirectly === 'function') {
-      openFileDirectly(clean)
+      openFileDirectly(resolved)
     }
   }
 
@@ -1137,7 +1205,8 @@ export function createToasterClient(deps) {
     const resolvedToasterId = toasterId || (list[0] && list[0].toasterId) || ''
     drag.startPaths(event, paths, {
       defaultMode: 'move',
-      onDropComplete: () => {
+      onDropComplete: (_dest, mode) => {
+        if (mode !== 'move') return
         handleOutputs({ op: 'markMoved', toasterId: resolvedToasterId, outputIds: ids, paths }, win).catch(() => {})
       },
     })
@@ -1202,8 +1271,10 @@ export function createToasterClient(deps) {
   }
 
   function openManager(options = {}) {
+    if (getState().toasterWizard) cleanupTestRun().catch(() => {})
     patch({
       toasterPopover: null,
+      toasterWizard: null,
       toasterManager: {
         open: true,
         tab: options.tab || 'config',
@@ -1239,6 +1310,14 @@ export function createToasterClient(deps) {
   function dispose() {
     disposed = true
     stopPolling()
+    if (audioCtxRef.current && typeof audioCtxRef.current.close === 'function') {
+      try {
+        Promise.resolve(audioCtxRef.current.close()).catch(() => {})
+      } catch {
+        /* best effort */
+      }
+      audioCtxRef.current = null
+    }
     if (pollVisibilityBound && typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
       document.removeEventListener('visibilitychange', onPollVisibilityChange)
       pollVisibilityBound = false

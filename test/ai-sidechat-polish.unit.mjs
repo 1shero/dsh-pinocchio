@@ -361,8 +361,8 @@ test('Imp #2: SidechatBubble header is draggable, ignores button clicks, clamps 
     for (const fn of cleanups) fn()
     assert.equal((listeners.get('resize') || new Set()).size, 0, 'resize listener cleaned up')
     assert.ok(
-      AI_CSS.includes('.fm-sidechat-bubble-head{cursor:grab;user-select:none;touch-action:none}'),
-      'bubble header shows grab cursor & touch-action:none',
+      AI_CSS.includes('.fm-sidechat-bubble-head{cursor:default;user-select:none;touch-action:none}'),
+      'bubble header keeps desktop default cursor & touch-action:none',
     )
   } finally {
     globalThis.window = prevWin

@@ -172,7 +172,7 @@ export function createEntryItem(deps) {
         value: renaming.value,
         onFocus: (event) => {
           const full = String(renaming.value || '')
-          const dot = full.lastIndexOf('.')
+          const dot = !entry.dir ? full.lastIndexOf('.') : -1
           const end = dot > 0 ? dot : full.length
           try {
             event.currentTarget.setSelectionRange(0, end)
@@ -200,11 +200,22 @@ export function createEntryItem(deps) {
     if (renaming) {
       const glyph = glyphNode()
       const input = renameInput()
-      const nameZone = h('span', { className: 'fm-list-name' }, glyph, input)
+      const nameZone = h(
+        'span',
+        {
+          className: 'fm-list-name',
+          style: list && depth > 0 ? { paddingLeft: depth * 16 + 'px' } : undefined,
+        },
+        glyph,
+        input,
+      )
       return h(
         'div',
         {
-          className: 'fm-item fm-item-renaming' + (list ? ' fm-list-item' : ''),
+          className:
+            'fm-item fm-item-renaming' +
+            (list ? ' fm-list-item' : '') +
+            (list && props.zebraOdd ? ' is-zebra-odd' : ''),
           'data-fm-flip-key': entry.path,
           'data-fm-dir': entry.dir ? '1' : undefined,
           style: props.style,
@@ -314,7 +325,14 @@ export function createEntryItem(deps) {
           if (targetEl && targetEl.classList) targetEl.classList.add('is-spring')
           springTimer = setTimeout(() => {
             if (springPath !== key) return
-            if (!isExt && (!drag || drag.isEmpty() || drag.blocked(entry.path))) return
+            if (!isExt && (!drag || drag.isEmpty() || drag.blocked(entry.path))) {
+              clearSpring()
+              if (targetEl && targetEl.classList) {
+                targetEl.classList.remove('is-spring')
+                targetEl.classList.remove('fm-drop')
+              }
+              return
+            }
             clearSpring()
             if (targetEl && targetEl.classList) {
               targetEl.classList.remove('is-spring')
@@ -390,10 +408,21 @@ export function createEntryItem(deps) {
       drag.dropInto(entry.path, event)
     }
 
+    function handleDragEnd(event) {
+      clearSlowRename()
+      clearSpring()
+      const targetEl = dropElementFor(event)
+      if (targetEl && targetEl.classList) {
+        targetEl.classList.remove('is-spring')
+        targetEl.classList.remove('fm-drop')
+      }
+    }
+
     const itemDrop = {
       onDragEnter: onItemDragEnter,
       onDragOver: onItemDragOver,
       onDragLeave: onItemDragLeave,
+      onDragEnd: handleDragEnd,
       onDrop: onItemDrop,
     }
     const clipboard = state && state.clipboard
@@ -429,7 +458,7 @@ export function createEntryItem(deps) {
         typeof selection.getSelection === 'function'
           ? selection.getSelection(props.surfaceId)
           : getState().selection || []
-      if (surfaceSel.indexOf(entry.path) >= 0) {
+      if (surfaceSel.some((p) => samePath(p, entry.path))) {
         if (surfaceSel.length === 1 && typeof selection.refreshPreviewForSelection === 'function') {
           selection.refreshPreviewForSelection(props.surfaceId)
         }
@@ -460,7 +489,7 @@ export function createEntryItem(deps) {
           typeof selection.getSelection === 'function'
             ? selection.getSelection(props.surfaceId)
             : getState().selection || []
-        if (surfaceSel.length > 1 && surfaceSel.indexOf(entry.path) >= 0) {
+        if (surfaceSel.length > 1 && surfaceSel.some((p) => samePath(p, entry.path))) {
           props.onSelect(event, entry)
         }
         return
@@ -504,11 +533,21 @@ export function createEntryItem(deps) {
       list && displayName && displayName.ext
         ? h(
             'span',
-            { className: 'fm-name fm-name-split' },
+            {
+              className: 'fm-name fm-name-split',
+              onPointerDown: (event) => handlePointerDown(event, true),
+            },
             h('span', { className: 'fm-name-stem' }, displayName.stem),
             h('span', { className: 'fm-name-ext' }, displayName.ext),
           )
-        : h('span', Object.assign({ className: 'fm-name' }, list ? {} : gridHitProps(true)), entry.name)
+        : h(
+            'span',
+            Object.assign(
+              { className: 'fm-name' },
+              list ? { onPointerDown: (event) => handlePointerDown(event, true) } : gridHitProps(true),
+            ),
+            entry.name,
+          )
     const twistNode =
       list && treeEnabled
         ? entry.dir
@@ -559,6 +598,7 @@ export function createEntryItem(deps) {
         className:
           'fm-item' +
           (list ? ' fm-list-item' : '') +
+          (list && props.zebraOdd ? ' is-zebra-odd' : '') +
           (props.selected ? ' sel' : '') +
           (isCut ? ' fm-cut' : '') +
           (isDraggingSource ? ' fm-dragging' : '') +
@@ -575,6 +615,7 @@ export function createEntryItem(deps) {
         onDoubleClick: handleDoubleClick,
         draggable: false,
         onDragStart: handleDragStart,
+        onDragEnd: handleDragEnd,
         ...(list ? {} : itemDrop),
         onContextMenu: handleContextMenu,
       },

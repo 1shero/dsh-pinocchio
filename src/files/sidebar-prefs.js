@@ -15,8 +15,12 @@ export function normalizeSidebarPathKey(rawPath) {
     .trim()
     .replace(/\//g, '\\')
   if (!cleaned) return ''
+  if (/^\\+$/.test(cleaned)) return '\\'
   if (/^[a-zA-Z]:\\*$/.test(cleaned)) {
     return cleaned.slice(0, 2).toLowerCase() + '\\'
+  }
+  if (/^\\\\[^\\]+\\[^\\]+\\*$/.test(cleaned)) {
+    return cleaned.replace(/\\+$/, '').toLowerCase()
   }
   return cleaned.replace(/\\+$/, '').toLowerCase()
 }

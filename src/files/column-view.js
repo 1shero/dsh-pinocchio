@@ -77,6 +77,52 @@ export function createColumnView(deps) {
       }
     }, [])
 
+    function clearDragVisuals(node) {
+      clearSpring()
+      if (node && node.classList) {
+        node.classList.remove('is-spring')
+        node.classList.remove('fm-drop')
+      }
+      if (drag && typeof drag.clearTarget === 'function') drag.clearTarget()
+    }
+
+    function renderRenameInput(entry, renaming) {
+      return h('input', {
+        className: 'fm-rename',
+        autoFocus: true,
+        value: renaming.value,
+        onFocus: (event) => {
+          const full = String(renaming.value || '')
+          const dot = !entry.dir ? full.lastIndexOf('.') : -1
+          const end = dot > 0 ? dot : full.length
+          try {
+            event.currentTarget.setSelectionRange(0, end)
+          } catch {
+            /* selection is cosmetic */
+          }
+        },
+        onChange: (event) => {
+          if (typeof props.onRenameChange === 'function') props.onRenameChange(entry.path, event.target.value)
+        },
+        onPointerDown: (event) => event.stopPropagation(),
+        onClick: (event) => event.stopPropagation(),
+        onDoubleClick: (event) => event.stopPropagation(),
+        onKeyDown: (event) => {
+          event.stopPropagation()
+          if (event.key === 'Enter') {
+            event.preventDefault()
+            if (typeof props.onCommitRename === 'function') props.onCommitRename()
+          } else if (event.key === 'Escape') {
+            event.preventDefault()
+            if (typeof props.onCancelRename === 'function') props.onCancelRename()
+          }
+        },
+        onBlur: () => {
+          if (typeof props.onCommitRename === 'function') props.onCommitRename()
+        },
+      })
+    }
+
     function clearSpring() {
       if (springTimerRef.current) {
         clearTimeout(springTimerRef.current)
@@ -204,8 +250,11 @@ export function createColumnView(deps) {
                 event.target === event.currentTarget ||
                 event.target === innerRef.current ||
                 Boolean(event.target && event.target.classList && event.target.classList.contains('fm-col-clip'))
-              if (hitBlank && typeof props.onColumnBlankClick === 'function') {
-                props.onColumnBlankClick(col.colIdx, col.dirPath)
+              if (hitBlank) {
+                if (typeof props.onCommitRename === 'function') props.onCommitRename()
+                if (typeof props.onColumnBlankClick === 'function') {
+                  props.onColumnBlankClick(col.colIdx, col.dirPath)
+                }
               }
             },
             onContextMenu: (event) => {
@@ -227,6 +276,7 @@ export function createColumnView(deps) {
               : col.entries.length === 0
                 ? h('div', { className: 'fm-col-note' }, '空文件夹')
                 : col.entries.map((entry) => {
+                    const renaming = typeof props.renamingFor === 'function' ? props.renamingFor(entry.path) : null
                     const isTrailSelected = Boolean(col.selectedPath && samePath(col.selectedPath, entry.path))
                     const isSelected = Boolean(typeof props.isSelected === 'function' && props.isSelected(entry.path))
                     const isSpringing = Boolean(springHighlight && samePath(springHighlight, entry.path))
@@ -309,9 +359,10 @@ export function createColumnView(deps) {
                         'data-fm-dir': entry.dir ? '1' : undefined,
                         'data-fm-toaster-dim': isToasterDim ? '1' : undefined,
                         title: entry.path || entry.name,
-                        draggable: true,
+                        draggable: !renaming,
                         onClick: (event) => {
                           event.stopPropagation()
+                          if (renaming) return
                           if (typeof props.onSelectEntry === 'function') {
                             props.onSelectEntry(event, entry, col.colIdx, col.entries)
                           }
@@ -393,9 +444,15 @@ export function createColumnView(deps) {
                           if (!entry.dir && !isToasterDrag) return
                           const related = event && event.relatedTarget
                           if (related && event.currentTarget && event.currentTarget.contains(related)) return
-                          if (event.currentTarget) event.currentTarget.classList.remove('fm-drop')
+                          if (event.currentTarget) {
+                            event.currentTarget.classList.remove('fm-drop')
+                            event.currentTarget.classList.remove('is-spring')
+                          }
                           if (springPathRef.current === entry.path) clearSpring()
                           if (drag && typeof drag.clearTarget === 'function') drag.clearTarget()
+                        },
+                        onDragEnd: (event) => {
+                          clearDragVisuals(event.currentTarget)
                         },
                         onDrop: (event) => {
                           if (drag && typeof drag.isToasterDragging === 'function' && drag.isToasterDragging()) {
@@ -440,10 +497,14 @@ export function createColumnView(deps) {
                         },
                       },
                       h('span', { className: 'fm-col-ico' }, glyph),
-                      h('span', { className: 'fm-col-name' }, entry.name),
-                      prismBadgeNode,
-                      watcherBadgeNode,
-                      entry.dir ? h('span', { className: 'fm-col-chev', 'aria-hidden': 'true' }, '›') : null,
+                      renaming
+                        ? renderRenameInput(entry, renaming)
+                        : h('span', { className: 'fm-col-name' }, entry.name),
+                      renaming ? null : prismBadgeNode,
+                      renaming ? null : watcherBadgeNode,
+                      !renaming && entry.dir
+                        ? h('span', { className: 'fm-col-chev', 'aria-hidden': 'true' }, '›')
+                        : null,
                     )
                   }),
           ),
@@ -505,6 +566,10 @@ export function createColumnView(deps) {
               active: col.colIdx === (Number(props.activeColIdx) || 0),
               surfaceId: props.surfaceId,
               isSelected: props.isSelected,
+              renamingFor: props.renamingFor,
+              onRenameChange: props.onRenameChange,
+              onCommitRename: props.onCommitRename,
+              onCancelRename: props.onCancelRename,
               isReducedMotion: props.isReducedMotion,
               onSelectEntry: props.onSelectEntry,
               onOpenEntry: props.onOpenEntry,

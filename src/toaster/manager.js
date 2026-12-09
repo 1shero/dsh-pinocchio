@@ -7,6 +7,7 @@
 //   + `更改目录…`, single-line compact Watch Routes ([small switch] + [📁 src] → [📂 dst] + [⚙ menu],
 //   NO status badges, NO ↗), collapsible `进阶设置` & `卡片开发`, and Safe Delete Confirmation Modal.
 // Zero module-level mutable state.
+import { attachWindowPointerDrag, clampFloatBounds } from './float-bounds.js'
 import { renderToasterGlyph } from './icons.js'
 import {
   WIZARD_MODEL_TIERS,
@@ -285,6 +286,12 @@ export function createToasterManager(deps) {
     const [reloadingConfigs, setReloadingConfigs] = React.useState(false)
     const [reloadFeedback, setReloadFeedback] = React.useState(null)
     const prevSelectedIdRef = React.useRef(selectedToaster ? selectedToaster.id : '')
+    const selectedIdRef = React.useRef(selectedToaster ? selectedToaster.id : '')
+    selectedIdRef.current = selectedToaster ? selectedToaster.id : ''
+    const editGenRef = React.useRef(0)
+    const floatDragCleanupRef = React.useRef(null)
+    const localTestPendingRef = React.useRef(false)
+    const [deleting, setDeleting] = React.useState(false)
 
     React.useEffect(() => {
       if (!liveStream) return undefined
@@ -293,15 +300,26 @@ export function createToasterManager(deps) {
 
     React.useEffect(() => {
       return () => {
-        toasterClient.cleanupTestRun().catch(() => {})
+        if (typeof floatDragCleanupRef.current === 'function') {
+          floatDragCleanupRef.current()
+          floatDragCleanupRef.current = null
+        }
+        toasterClient.cleanupTestRun({ force: true }).catch(() => {})
       }
+    }, [])
+
+    React.useEffect(() => {
+      if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return undefined
+      const onResize = () => setBounds((prev) => clampFloatBounds(prev, { minW: 540, minH: 380 }))
+      window.addEventListener('resize', onResize)
+      return () => window.removeEventListener('resize', onResize)
     }, [])
 
     React.useEffect(() => {
       if (modal.selectedId && activeToasters.some((t) => t.id === modal.selectedId)) {
         setSelectedId(modal.selectedId)
       }
-    }, [modal.selectedId])
+    }, [modal.selectedId, activeToasters.length])
 
     React.useEffect(() => {
       const nextId = selectedToaster ? selectedToaster.id : ''
@@ -334,12 +352,53 @@ export function createToasterManager(deps) {
       return () => document.removeEventListener('pointerdown', onDown, true)
     }, [openRouteMenuId])
 
+    function confirmDiscardDirty(actionLabel) {
+      if (!dirty) return true
+      if (typeof window !== 'undefined' && typeof window.confirm === 'function') {
+        return window.confirm(`当前面包机有未保存的修改，确定放弃并${actionLabel}吗？`)
+      }
+      return true
+    }
+
+    function requestCloseManager() {
+      if (!confirmDiscardDirty('关闭')) return
+      toasterClient.closeManager()
+    }
+
+    React.useEffect(() => {
+      if (typeof document === 'undefined' || typeof document.addEventListener !== 'function') return undefined
+      const onKey = (event) => {
+        if (!event || event.key !== 'Escape') return
+        const st = getState()
+        if (!st || st.dialog || st.menu || st.toasterPopover || st.toasterWizard) return
+        event.preventDefault()
+        event.stopPropagation()
+        if (deleteTarget) {
+          closeDeleteModal()
+        } else if (openRouteMenuId) {
+          setOpenRouteMenuId('')
+        } else {
+          requestCloseManager()
+        }
+      }
+      document.addEventListener('keydown', onKey, true)
+      return () => document.removeEventListener('keydown', onKey, true)
+    }, [Boolean(deleteTarget), deleting, openRouteMenuId, dirty])
+
     async function browseDirectory(key, title, initialPath, onPicked) {
       if (pickingKey || typeof toasterClient.pickDirectory !== 'function') return
+      const targetId = selectedToaster ? selectedToaster.id : ''
       setPickingKey(key)
       try {
         const res = await toasterClient.pickDirectory({ title, initialPath }, focusedWindow())
-        if (res && res.ok && !res.cancelled && res.path && typeof onPicked === 'function') {
+        if (
+          res &&
+          res.ok &&
+          !res.cancelled &&
+          res.path &&
+          typeof onPicked === 'function' &&
+          (!targetId || selectedIdRef.current === targetId)
+        ) {
           onPicked(res.path)
         }
       } finally {
@@ -363,18 +422,14 @@ export function createToasterManager(deps) {
       const origLeft = bounds.left
       const origTop = bounds.top
       const onMove = (e) => {
-        const vw = typeof window !== 'undefined' ? window.innerWidth : 1280
-        const vh = typeof window !== 'undefined' ? window.innerHeight : 760
-        const nextLeft = Math.max(8, Math.min(vw - 140, origLeft + (e.clientX - startX)))
-        const nextTop = Math.max(36, Math.min(vh - 60, origTop + (e.clientY - startY)))
-        setBounds((prev) => Object.assign({}, prev, { left: nextLeft, top: nextTop }))
+        setBounds((prev) =>
+          clampFloatBounds(
+            Object.assign({}, prev, { left: origLeft + (e.clientX - startX), top: origTop + (e.clientY - startY) }),
+            { minW: 540, minH: 380 },
+          ),
+        )
       }
-      const onUp = () => {
-        window.removeEventListener('pointermove', onMove)
-        window.removeEventListener('pointerup', onUp)
-      }
-      window.addEventListener('pointermove', onMove)
-      window.addEventListener('pointerup', onUp)
+      attachWindowPointerDrag(floatDragCleanupRef, onMove)
     }
 
     function startFloatResize(event) {
@@ -386,23 +441,20 @@ export function createToasterManager(deps) {
       const origW = bounds.width
       const origH = bounds.height
       const onMove = (e) => {
-        const vw = typeof window !== 'undefined' ? window.innerWidth : 1280
-        const vh = typeof window !== 'undefined' ? window.innerHeight : 760
-        const nextW = Math.max(540, Math.min(vw - bounds.left - 12, origW + (e.clientX - startX)))
-        const nextH = Math.max(380, Math.min(vh - bounds.top - 12, origH + (e.clientY - startY)))
-        setBounds((prev) => Object.assign({}, prev, { width: nextW, height: nextH }))
+        setBounds((prev) =>
+          clampFloatBounds(
+            Object.assign({}, prev, { width: origW + (e.clientX - startX), height: origH + (e.clientY - startY) }),
+            { minW: 540, minH: 380 },
+          ),
+        )
       }
-      const onUp = () => {
-        window.removeEventListener('pointermove', onMove)
-        window.removeEventListener('pointerup', onUp)
-      }
-      window.addEventListener('pointermove', onMove)
-      window.addEventListener('pointerup', onUp)
+      attachWindowPointerDrag(floatDragCleanupRef, onMove)
     }
 
     function updateDraft(patchOrFn) {
-      if (getState().toaster && getState().toaster.testRun) {
-        toasterClient.cleanupTestRun().catch(() => {})
+      editGenRef.current += 1
+      if ((getState().toaster && getState().toaster.testRun) || localTestPendingRef.current) {
+        toasterClient.cleanupTestRun({ force: true }).catch(() => {})
       }
       setDraft((prev) => {
         if (!prev) return prev
@@ -415,23 +467,63 @@ export function createToasterManager(deps) {
       if (!draft || !selectedToaster || saving) return
       setSaving(true)
       try {
-        await toasterClient.cleanupTestRun()
-        const payload = Object.assign(draftToToasterPayload(draft), { id: selectedToaster.id })
+        await toasterClient.cleanupTestRun({ force: true })
+        const built = draftToToasterPayload(draft)
+        const latestToaster = activeToasters.find((t) => t.id === selectedToaster.id) || selectedToaster
+        built.railPinned = latestToaster.railPinned !== undefined ? Boolean(latestToaster.railPinned) : built.railPinned
+        built.pinned = latestToaster.pinned !== undefined ? Boolean(latestToaster.pinned) : built.pinned
+        built.topbarPinned = Boolean(latestToaster.topbarPinned)
+        if (built.trigger && latestToaster.trigger && latestToaster.trigger.paused !== undefined) {
+          built.trigger.paused = Boolean(latestToaster.trigger.paused)
+        }
+        const payload = Object.assign(built, { id: selectedToaster.id })
         const res = await toasterClient.saveToaster({ op: 'upsert', toaster: payload }, focusedWindow())
-        if (res && res.ok) setDirty(false)
+        if (res && res.ok) {
+          if (res.toaster && selectedIdRef.current === selectedToaster.id) {
+            setDraft(toEditDraft(res.toaster))
+          }
+          setDirty(false)
+        }
       } finally {
         setSaving(false)
       }
     }
 
     async function saveQuickField(patchFields) {
+      if (!selectedToaster) {
+        updateDraft(patchFields)
+        return
+      }
+      const targetId = selectedToaster.id
+      const wasDirty = dirty
+      const prevSnap = toEditDraft(selectedToaster)
       updateDraft(patchFields)
-      if (selectedToaster && !dirty) {
-        await toasterClient.saveToaster(
-          { op: 'upsert', toaster: Object.assign({ id: selectedToaster.id }, patchFields) },
+      if (!wasDirty) {
+        const expectedGen = editGenRef.current
+        const res = await toasterClient.saveToaster(
+          { op: 'upsert', toaster: Object.assign({ id: targetId }, patchFields) },
           focusedWindow(),
         )
-        setDirty(false)
+        if (selectedIdRef.current !== targetId || editGenRef.current !== expectedGen) return
+        if (res && res.ok) {
+          if (res.toaster) setDraft(toEditDraft(res.toaster))
+          setDirty(false)
+        } else {
+          setDraft(prevSnap)
+          setDirty(false)
+        }
+      }
+    }
+
+    async function runManagerTest(paths) {
+      if (localTestPendingRef.current || !draft) return
+      const tr = getState().toaster && getState().toaster.testRun
+      if (tr && (tr.status === 'running' || tr.status === 'pending')) return
+      localTestPendingRef.current = true
+      try {
+        await toasterClient.startTestRun(draftToToasterPayload(draft), paths, focusedWindow())
+      } finally {
+        localTestPendingRef.current = false
       }
     }
 
@@ -468,6 +560,7 @@ export function createToasterManager(deps) {
     }
 
     function openCreateWizard() {
+      if (!confirmDiscardDirty('打开新建向导')) return
       toasterClient.closeManager()
       toasterClient.openWizard({
         workspaceKey: wsKey,
@@ -479,6 +572,12 @@ export function createToasterManager(deps) {
       })
     }
 
+    function closeDeleteModal() {
+      if (deleting) return
+      setDeleteTarget(null)
+      setDeleteTrashManaged(false)
+    }
+
     function openPathInWindow(dirPath) {
       const clean = String(dirPath || '').trim()
       if (!clean) return
@@ -488,20 +587,25 @@ export function createToasterManager(deps) {
     }
 
     async function confirmDeleteToaster() {
-      if (!deleteTarget) return
+      if (!deleteTarget || deleting) return
       const target = deleteTarget
       const trashManaged = Boolean(target.managedOutputDir && deleteTrashManaged)
-      setDeleteTarget(null)
-      setDeleteTrashManaged(false)
-      const res = await toasterClient.saveToaster(
-        { op: 'removeToaster', id: target.id, trashManagedDir: trashManaged },
-        focusedWindow(),
-      )
-      if (res && res.ok) {
-        const nextRemaining = activeToasters.filter((t) => t.id !== target.id)
-        if (selectedId === target.id) {
-          setSelectedId((nextRemaining[0] && nextRemaining[0].id) || '')
+      setDeleting(true)
+      try {
+        const res = await toasterClient.saveToaster(
+          { op: 'removeToaster', id: target.id, trashManagedDir: trashManaged },
+          focusedWindow(),
+        )
+        if (res && res.ok) {
+          setDeleteTarget(null)
+          setDeleteTrashManaged(false)
+          const nextRemaining = activeToasters.filter((t) => t.id !== target.id)
+          if (selectedId === target.id) {
+            setSelectedId((nextRemaining[0] && nextRemaining[0].id) || '')
+          }
         }
+      } finally {
+        setDeleting(false)
       }
     }
 
@@ -880,7 +984,11 @@ export function createToasterManager(deps) {
                           { key: route.id, className: 'fm-toaster-route-line-wrap', 'data-fm-route-id': route.id },
                           h(
                             'div',
-                            { className: 'fm-toaster-route-line' + (enabledOn ? '' : ' is-paused') },
+                            {
+                              className:
+                                'fm-toaster-route-line' +
+                                (route.tripped ? ' is-tripped' : enabledOn ? '' : ' is-paused'),
+                            },
                             // Small toggle switch (NO checkbox, NO status badges!)
                             h(
                               'button',
@@ -979,41 +1087,51 @@ export function createToasterManager(deps) {
                                             className: 'fm-toaster-route-menu-item',
                                             onClick: () => {
                                               setOpenRouteMenuId('')
-                                              if (isCustomOut) {
-                                                toasterClient.watchOp(
-                                                  {
-                                                    op: 'updateRoute',
-                                                    toasterId: selectedToaster.id,
-                                                    routeId: route.id,
-                                                    outputMode: 'store',
-                                                    outputDir: '',
-                                                    storeDir: '',
-                                                  },
-                                                  curWin,
-                                                )
-                                              } else {
-                                                browseDirectory(
-                                                  'route-out-' + route.id,
-                                                  '选择此监听路由的自定义输出目录',
-                                                  effOut || route.folderPath || wsPath,
-                                                  (picked) => {
-                                                    toasterClient.watchOp(
-                                                      {
-                                                        op: 'updateRoute',
-                                                        toasterId: selectedToaster.id,
-                                                        routeId: route.id,
-                                                        outputMode: 'store',
-                                                        outputDir: picked,
-                                                        storeDir: picked,
-                                                      },
-                                                      curWin,
-                                                    )
-                                                  },
-                                                )
-                                              }
+                                              browseDirectory(
+                                                'route-out-' + route.id,
+                                                '选择此监听路由的自定义输出目录',
+                                                effOut || route.folderPath || wsPath,
+                                                (picked) => {
+                                                  toasterClient.watchOp(
+                                                    {
+                                                      op: 'updateRoute',
+                                                      toasterId: selectedToaster.id,
+                                                      routeId: route.id,
+                                                      outputMode: 'store',
+                                                      outputDir: picked,
+                                                      storeDir: picked,
+                                                    },
+                                                    curWin,
+                                                  )
+                                                },
+                                              )
                                             },
                                           },
-                                          isCustomOut ? '↩ 恢复默认路径' : '📂 更改输出路径…',
+                                          '📂 更改输出路径…',
+                                        )
+                                      : null,
+                                    showFileSection && isCustomOut
+                                      ? h(
+                                          'button',
+                                          {
+                                            type: 'button',
+                                            className: 'fm-toaster-route-menu-item',
+                                            onClick: () => {
+                                              setOpenRouteMenuId('')
+                                              toasterClient.watchOp(
+                                                {
+                                                  op: 'updateRoute',
+                                                  toasterId: selectedToaster.id,
+                                                  routeId: route.id,
+                                                  outputMode: 'store',
+                                                  outputDir: '',
+                                                  storeDir: '',
+                                                },
+                                                curWin,
+                                              )
+                                            },
+                                          },
+                                          '↩ 恢复默认路径',
                                         )
                                       : null,
                                     h('div', { className: 'fm-toaster-route-menu-sep' }),
@@ -1039,7 +1157,29 @@ export function createToasterManager(deps) {
                           (route.tripped || !route.enabled) &&
                             route.pausedReason &&
                             route.pausedReason !== '用户手动暂停'
-                            ? h('div', { className: 'fm-toaster-route-trip-msg' }, '⚠️ ' + route.pausedReason)
+                            ? h(
+                                'div',
+                                {
+                                  className: 'fm-toaster-route-trip-msg',
+                                  style: { display: 'flex', alignItems: 'center', gap: '6px' },
+                                },
+                                h('span', null, '⚠️ ' + route.pausedReason),
+                                route.tripped
+                                  ? h(
+                                      'button',
+                                      {
+                                        type: 'button',
+                                        className: 'fm-toaster-mini-btn primary',
+                                        onClick: () =>
+                                          toasterClient.watchOp(
+                                            { op: 'resume', toasterId: selectedToaster.id, routeId: route.id },
+                                            curWin,
+                                          ),
+                                      },
+                                      '↻ 重置熔断',
+                                    )
+                                  : null,
+                              )
                             : null,
                         )
                       }),
@@ -1235,8 +1375,15 @@ export function createToasterManager(deps) {
                             type: 'number',
                             min: '5',
                             className: 'fm-dialog-input',
-                            value: String(draft.trigger.intervalMinutes || 60),
+                            value: String((draft.trigger && draft.trigger.intervalMinutes) ?? ''),
                             onChange: (event) =>
+                              updateDraft((prev) => ({
+                                ...prev,
+                                trigger: Object.assign({}, prev.trigger, {
+                                  intervalMinutes: event.target.value,
+                                }),
+                              })),
+                            onBlur: (event) =>
                               updateDraft((prev) => ({
                                 ...prev,
                                 trigger: Object.assign({}, prev.trigger, {
@@ -1321,14 +1468,16 @@ export function createToasterManager(deps) {
                             setAdvTestDragOver(false)
                           },
                           onDrop: (event) => {
+                            if (testBusy || localTestPendingRef.current) return
                             if (draft.inputMode === 'event' || !drag || drag.isEmpty()) return
                             event.preventDefault()
                             event.stopPropagation()
                             setAdvTestDragOver(false)
                             const dropped = drag.getSelection().slice()
-                            drag.hideTip()
+                            if (typeof drag.reset === 'function') drag.reset()
+                            else drag.hideTip()
                             if (dropped.length > 0) {
-                              toasterClient.startTestRun(draftToToasterPayload(draft), dropped, curWin)
+                              runManagerTest(dropped)
                             }
                           },
                         },
@@ -1345,8 +1494,8 @@ export function createToasterManager(deps) {
                           {
                             type: 'button',
                             className: 'fm-toaster-mini-btn primary',
-                            disabled: testBusy,
-                            onClick: () => toasterClient.startTestRun(draftToToasterPayload(draft), [], curWin),
+                            disabled: testBusy || localTestPendingRef.current,
+                            onClick: () => runManagerTest([]),
                           },
                           testBusy ? '运行中…' : '▶ 试运行',
                         )
@@ -1370,9 +1519,8 @@ export function createToasterManager(deps) {
                             {
                               type: 'button',
                               className: 'fm-toaster-mini-btn primary',
-                              disabled: testBusy || !advTestPath.trim(),
-                              onClick: () =>
-                                toasterClient.startTestRun(draftToToasterPayload(draft), [advTestPath.trim()], curWin),
+                              disabled: testBusy || localTestPendingRef.current || !advTestPath.trim(),
+                              onClick: () => runManagerTest([advTestPath.trim()]),
                             },
                             testBusy ? '运行中…' : '试运行',
                           ),
@@ -1452,7 +1600,7 @@ export function createToasterManager(deps) {
     }
 
     async function handleReloadConfigs() {
-      if (reloadingConfigs) return
+      if (reloadingConfigs || !confirmDiscardDirty('重扫磁盘配置')) return
       const curWin = focusedWindow()
       setReloadingConfigs(true)
       try {
@@ -1462,7 +1610,10 @@ export function createToasterManager(deps) {
             : typeof toasterClient.control === 'function'
               ? await toasterClient.control({ op: 'reloadConfigs' }, curWin)
               : null
-        if (!res) return
+        if (!res) {
+          setReloadFeedback({ ok: false, error: '重扫配置未响应或失败', warnings: [] })
+          return
+        }
         if (!res.ok) {
           setReloadFeedback({
             ok: false,
@@ -1646,12 +1797,15 @@ export function createToasterManager(deps) {
     function renderDeleteModal() {
       if (!deleteTarget) return null
       const managed = Boolean(deleteTarget.managedOutputDir)
+      const delSum = summaryMap[deleteTarget.id] || {}
+      const delBusy = Number(delSum.remaining) || 0
+      const delRoutes = Array.isArray(deleteTarget.watchRoutes) ? deleteTarget.watchRoutes.length : 0
       return h(
         'div',
         {
           className: 'fm-toaster-del-modal-overlay',
           'data-fm-mgr-delete-modal': '1',
-          onClick: () => setDeleteTarget(null),
+          onClick: closeDeleteModal,
         },
         h(
           'div',
@@ -1667,7 +1821,10 @@ export function createToasterManager(deps) {
           h(
             'div',
             { className: 'fm-toaster-del-modal-copy' },
-            '移除后将停止该卡片的监听与任务。',
+            '移除后将停止该卡片的监听与任务',
+            delBusy > 0 ? `（当前仍有 ${delBusy} 个运行/排队任务）` : '',
+            delRoutes > 0 ? `（绑定了 ${delRoutes} 条监听路由将被解除）` : '',
+            '。',
             h('strong', null, '默认不会删除磁盘上的任何产出文件'),
             deleteTarget.outputDir ? `（产出目录：${deleteTarget.outputDir}）。` : '。',
           ),
@@ -1679,6 +1836,7 @@ export function createToasterManager(deps) {
                   type: 'checkbox',
                   'data-fm-mgr-delete-trash-check': '1',
                   checked: Boolean(deleteTrashManaged),
+                  disabled: deleting,
                   onChange: (event) => setDeleteTrashManaged(Boolean(event.target.checked)),
                 }),
                 h('span', null, '同时将该卡片的默认托管目录移入回收站（默认不勾选，可在回收站还原）'),
@@ -1696,10 +1854,8 @@ export function createToasterManager(deps) {
               {
                 type: 'button',
                 className: 'fm-dialog-btn',
-                onClick: () => {
-                  setDeleteTarget(null)
-                  setDeleteTrashManaged(false)
-                },
+                disabled: deleting,
+                onClick: closeDeleteModal,
               },
               '取消',
             ),
@@ -1709,9 +1865,10 @@ export function createToasterManager(deps) {
                 type: 'button',
                 className: 'fm-dialog-btn fm-toaster-btn-danger',
                 'data-fm-mgr-delete-confirm': '1',
+                disabled: deleting,
                 onClick: confirmDeleteToaster,
               },
-              '确认移除',
+              deleting ? '移除中…' : '确认移除',
             ),
           ),
         ),
@@ -1738,11 +1895,11 @@ export function createToasterManager(deps) {
           if (event.key === 'Escape') {
             event.stopPropagation()
             if (deleteTarget) {
-              setDeleteTarget(null)
+              closeDeleteModal()
             } else if (openRouteMenuId) {
               setOpenRouteMenuId('')
             } else {
-              toasterClient.closeManager()
+              requestCloseManager()
             }
           }
         },
@@ -1755,7 +1912,7 @@ export function createToasterManager(deps) {
           'data-fm-float-drag-handle': '1',
           onPointerDown: startFloatDrag,
         },
-        renderFloatCloseDot(h, () => toasterClient.closeManager()),
+        renderFloatCloseDot(h, requestCloseManager),
         h('strong', null, '面包机管理控制台'),
         h(
           'div',
@@ -1797,6 +1954,40 @@ export function createToasterManager(deps) {
           ),
         ),
       ),
+      reloadFeedback &&
+        (!reloadFeedback.ok || (Array.isArray(reloadFeedback.warnings) && reloadFeedback.warnings.length > 0))
+        ? h(
+            'div',
+            {
+              className: 'fm-toaster-dev-warn' + (!reloadFeedback.ok ? ' is-err' : ''),
+              'data-fm-mgr-reload-banner': '1',
+              style: {
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '8px',
+                marginTop: '6px',
+              },
+            },
+            h(
+              'span',
+              null,
+              !reloadFeedback.ok
+                ? '⚠️ ' + (reloadFeedback.error || '重扫配置失败')
+                : `⚠️ 重扫跳过 ${reloadFeedback.warnings.length} 个异常目录：` +
+                    reloadFeedback.warnings.map((w) => `${w.dirName || w.id || '?'}(${w.code || 'WARN'})`).join('、'),
+            ),
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'fm-toaster-mini-btn',
+                onClick: () => setReloadFeedback(null),
+              },
+              '×',
+            ),
+          )
+        : null,
       // Main Flex Body
       h(
         'div',
@@ -1843,7 +2034,10 @@ export function createToasterManager(deps) {
                       key: t.id,
                       className: 'fm-toaster-mgr-card-row' + (isActive ? ' active' : ''),
                       'data-fm-mgr-item': t.id,
-                      onClick: () => setSelectedId(t.id),
+                      onClick: () => {
+                        if (t.id !== selectedId && !confirmDiscardDirty('切换面包机')) return
+                        setSelectedId(t.id)
+                      },
                     },
                     h(
                       'span',

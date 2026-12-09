@@ -12,7 +12,8 @@
  * unselected sibling names.
  */
 
-export const ILLEGAL_FILENAME_RE = /[\\/:*?"<>|]/
+export const ILLEGAL_FILENAME_RE = /[\\/:*?"<>|\x00-\x1f]/
+const RESERVED_WINDOWS_NAME_RE = /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/i
 
 export function splitNameExt(name, isDir = false) {
   const raw = String(name || '')
@@ -67,7 +68,23 @@ export function computeBatchRenamePlan(entries, siblingNames = [], config = {}) 
 
   const selectedKeys = new Set(list.map((e) => `${dirKeyOf(e.path)}::${String(e.name).toLowerCase()}`))
   const externalSiblings = new Set()
+  const siblingsMap =
+    config && config.siblingsByDir && typeof config.siblingsByDir === 'object' ? config.siblingsByDir : null
   const primaryDirKey = list.length > 0 ? dirKeyOf(list[0].path) : ''
+  if (siblingsMap) {
+    for (const dirKey of Object.keys(siblingsMap)) {
+      const normalizedDir = String(dirKey || '')
+        .replace(/\//g, '\\')
+        .replace(/\\+$/, '')
+        .toLowerCase()
+      for (const name of Array.isArray(siblingsMap[dirKey]) ? siblingsMap[dirKey] : []) {
+        const clean = String(name || '').trim()
+        if (!clean) continue
+        const key = `${normalizedDir}::${clean.toLowerCase()}`
+        if (!selectedKeys.has(key)) externalSiblings.add(key)
+      }
+    }
+  }
   for (const name of Array.isArray(siblingNames) ? siblingNames : []) {
     const clean = String(name || '').trim()
     if (!clean) continue
@@ -120,11 +137,14 @@ export function computeBatchRenamePlan(entries, siblingNames = [], config = {}) 
       newName = built + ext
     }
 
-    const trimmed = newName.trim()
+    const rawNewName = String(newName || '')
+    const trimmed = rawNewName.trim()
     let error = ''
     if (!trimmed) error = '名称不能为空'
     else if (trimmed === '.' || trimmed === '..') error = '名称非法'
     else if (ILLEGAL_FILENAME_RE.test(trimmed)) error = '包含非法字符 \\ / : * ? " < > |'
+    else if (/[. ]$/.test(trimmed)) error = '名称不能以句点或空格结尾'
+    else if (RESERVED_WINDOWS_NAME_RE.test(trimmed)) error = '不能使用 Windows 系统保留名称'
 
     return {
       from: entry.path,

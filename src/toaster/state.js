@@ -166,12 +166,13 @@ export function selectTopbarCapsules(toasters, activeSummary = null, maxInline =
     const isRailPinned = t.railPinned !== undefined ? Boolean(t.railPinned) : Boolean(t.pinned)
     if (isRailPinned) continue
     const s = byToaster[t.id] || {}
-    const isBusy = (Number(s.remaining) || 0) > 0 || (Number(s.running) || 0) > 0 || (Number(s.pending) || 0) > 0
+    const hasPending = (Number(s.pending) || 0) > 0
+    const isBusy = (Number(s.remaining) || 0) > 0 || (Number(s.running) || 0) > 0 || hasPending
     const hasErr = (Number(s.errorJobs) || 0) > 0 || Boolean(s.tripped)
     const hasUnread = (Number(s.unreadTotal) || 0) > 0 || (Number(s.unreadOutputs) || 0) > 0
     const lastAt = Math.max(Number(t.lastActivityAt) || 0, Number(s.lastActivityAt) || 0)
     const dismissedAt = Math.max(Number(t.dismissedTopbarAt) || 0, Number(s.dismissedTopbarAt) || 0)
-    if (isBusy || ((hasErr || hasUnread) && lastAt > dismissedAt)) {
+    if (hasPending || ((isBusy || hasErr || hasUnread) && (dismissedAt <= 0 || lastAt > dismissedAt))) {
       ephemeralCandidates.push({ toaster: t, ephemeral: true, sortTs: lastAt, isBusy })
     }
   }
@@ -194,20 +195,25 @@ export function cardMatchesExtensions(toaster, paths = []) {
   if (list.length === 0) return true
   const allowed = new Set(
     exts
-      .map((e) =>
-        String(e || '')
+      .map((e) => {
+        const clean = String(e || '')
           .trim()
-          .toLowerCase(),
-      )
+          .toLowerCase()
+        if (!clean) return ''
+        return clean.startsWith('.') ? clean : '.' + clean
+      })
       .filter(Boolean),
   )
   if (allowed.size === 0) return true
   for (const raw of list) {
     const s = String(raw || '').trim()
     if (!s) continue
-    const base = s.split(/[\\/]/).pop() || ''
+    // Trailing slash explicitly denotes a directory; allow drop so Host expands files inside.
+    if (/[\\/]$/.test(s)) return true
+    const cleanPath = s.replace(/[\\/]+$/, '')
+    const base = cleanPath.split(/[\\/]/).pop() || ''
     const dotIdx = base.lastIndexOf('.')
-    // Directories (no extension) are allowed to drop so Host can expand matching files inside
+    // Extensionless names / dotfiles may be directories during synchronous dragover; allow drop so Host filters.
     if (dotIdx <= 0) return true
     const ext = base.slice(dotIdx).toLowerCase()
     if (allowed.has(ext)) return true
@@ -410,8 +416,20 @@ export function reorderIds(ids, fromId, toId) {
 export function normalizeToasterKey(value) {
   const raw = String(value == null ? '' : value).trim()
   if (!raw) return ''
-  let normalized = raw.replace(/\\/g, '/').replace(/\/+/g, '/')
+  const slashed = raw.replace(/\\/g, '/')
+  const unc = slashed.startsWith('//')
+  let normalized = unc ? '//' + slashed.slice(2).replace(/\/+/g, '/') : slashed.replace(/\/+/g, '/')
   if (/^[a-zA-Z]:$/.test(normalized)) return normalized.toLowerCase() + '/'
+  if (normalized === '/') return '/'
+  if (unc) {
+    const parts = normalized.slice(2).split('/').filter(Boolean)
+    if (parts.length <= 2) {
+      normalized = '//' + parts.join('/')
+    } else {
+      normalized = normalized.replace(/\/+$/, '')
+    }
+    return normalized.toLowerCase()
+  }
   while (normalized.length > 1 && normalized.endsWith('/')) {
     if (/^[a-zA-Z]:\/$/.test(normalized)) break
     normalized = normalized.slice(0, -1)
@@ -475,25 +493,33 @@ export function hasAnyHiddenSurface(inst) {
 export function visibleToastersForWorkspace(toasters, placements, workspaceKey) {
   const list = Array.isArray(toasters) ? toasters.filter((t) => t && !t.archived && !isSurfaceHidden(t, 'rail')) : []
   const normWs = normalizeToasterKey(workspaceKey)
-  const hasLegacyScopes = list.some((t) => typeof t.scope === 'string' && t.scope)
-  if (hasLegacyScopes) {
-    const pinned = list.filter((t) => t.scope === 'global' || (!t.scope && t.pinned))
-    const workspace = normWs
-      ? list.filter((t) => t.scope === 'workspace' && normalizeToasterKey(t.workspaceKey) === normWs)
-      : []
-    return { pinned, workspace, allVisible: pinned.concat(workspace) }
-  }
   const byId = new Map(list.map((t) => [t.id, t]))
-  const pinned = list.filter((t) => (t.railPinned !== undefined ? Boolean(t.railPinned) : Boolean(t.pinned)))
+  const pinned = list.filter((t) => {
+    if (typeof t.scope === 'string' && t.scope) return t.scope === 'global'
+    return t.railPinned !== undefined ? Boolean(t.railPinned) : Boolean(t.pinned)
+  })
   const pinnedIds = new Set(pinned.map((t) => t.id))
   const byWs =
     placements && placements.byWorkspace && typeof placements.byWorkspace === 'object' ? placements.byWorkspace : {}
   const placedIds = lookupWorkspaceBucket(byWs, workspaceKey) || []
   const workspace = []
+  const seenWsIds = new Set()
   for (const id of placedIds) {
-    if (pinnedIds.has(id)) continue
+    if (pinnedIds.has(id) || seenWsIds.has(id)) continue
     const found = byId.get(id)
-    if (found) workspace.push(found)
+    if (found && (!found.scope || found.scope === 'workspace')) {
+      seenWsIds.add(id)
+      workspace.push(found)
+    }
+  }
+  if (normWs) {
+    for (const t of list) {
+      if (!t || pinnedIds.has(t.id) || seenWsIds.has(t.id)) continue
+      if (t.scope === 'workspace' && normalizeToasterKey(t.workspaceKey) === normWs) {
+        seenWsIds.add(t.id)
+        workspace.push(t)
+      }
+    }
   }
   return { pinned, workspace, allVisible: pinned.concat(workspace) }
 }
@@ -532,7 +558,7 @@ function toEnrichedWatcherEntry(toaster, route) {
 export function folderWatchersIndex(toasters) {
   const map = Object.create(null)
   for (const t of Array.isArray(toasters) ? toasters : []) {
-    if (!t || t.archived) continue
+    if (!t || t.archived || isSurfaceHidden(t, 'folder')) continue
     if (Array.isArray(t.watchRoutes) && t.watchRoutes.length > 0) {
       for (const route of t.watchRoutes) {
         if (!route || route.hidden || !route.folderPath) continue
@@ -543,7 +569,7 @@ export function folderWatchersIndex(toasters) {
       }
       continue
     }
-    if (!isSurfaceHidden(t, 'folder') && t.scope === 'folder' && t.watch && t.watch.folderPath) {
+    if (t.scope === 'folder' && t.watch && t.watch.folderPath) {
       const key = normalizeToasterKey(t.watch.folderKey || t.watch.folderPath)
       if (!key) continue
       if (!map[key]) map[key] = []
@@ -600,9 +626,7 @@ export function combinedDockItems(dockData, _showGlobalOnly, dockKey) {
   const seen = new Set()
   const out = []
   for (const item of globalItems.concat(legacyItems)) {
-    const key = String((item && item.path) || '')
-      .replace(/\\/g, '/')
-      .toLowerCase()
+    const key = normalizeToasterKey(item && item.path)
     if (!key || seen.has(key)) continue
     seen.add(key)
     out.push(Object.assign({}, item, { scope: 'global' }))
@@ -616,22 +640,14 @@ export function combinedDockItems(dockData, _showGlobalOnly, dockKey) {
  */
 export function dockHistoryItems(dockData, limit = 7) {
   const active = combinedDockItems(dockData)
-  const activeKeys = new Set(
-    active
-      .map((item) =>
-        String((item && item.path) || '')
-          .replace(/\\/g, '/')
-          .toLowerCase(),
-      )
-      .filter(Boolean),
-  )
+  const activeKeys = new Set(active.map((item) => normalizeToasterKey(item && item.path)).filter(Boolean))
   const raw = Array.isArray(dockData && dockData.history) ? dockData.history : []
   const seen = new Set()
   const out = []
   const maxItems = Math.max(1, Math.floor(Number(limit) || 7))
   for (const item of raw) {
     if (!item || !item.path || item.exists === false) continue
-    const key = String(item.path).replace(/\\/g, '/').toLowerCase()
+    const key = normalizeToasterKey(item.path)
     if (!key || activeKeys.has(key) || seen.has(key)) continue
     seen.add(key)
     out.push(item)
@@ -717,7 +733,7 @@ export function collectPathFilterOptions(toasterId, batches, notifications = [],
     if (!batch || batch.toasterId !== toasterId) continue
     for (const job of Array.isArray(batch.jobs) ? batch.jobs : []) {
       for (const out of Array.isArray(job && job.outputs) ? job.outputs : []) {
-        if (!out || out.status !== 'tray') continue
+        if (!out || out.status === 'trashed' || out.status === 'moved' || out.status === 'dismissed') continue
         totalItems += 1
         if (batch.routeFolderPath || out.routeFolderPath) {
           addScope(out.routeFolderPath || batch.routeFolderPath, 'route')
@@ -833,12 +849,23 @@ export function buildPopoverModel(toasterId, batches, notifications = [], option
 }
 
 /** Synthesize a crisp toaster-pop "ding!" using Web Audio API (no external audio assets). */
-export function playToasterChime() {
+export function playToasterChime(sharedCtxRef = null) {
+  let ownCtx = false
+  let ctx = null
   try {
     if (typeof window === 'undefined') return false
     const AudioCtx = window.AudioContext || window.webkitAudioContext
     if (!AudioCtx) return false
-    const ctx = new AudioCtx()
+    if (sharedCtxRef && sharedCtxRef.current && sharedCtxRef.current.state !== 'closed') {
+      ctx = sharedCtxRef.current
+    } else {
+      ctx = new AudioCtx()
+      if (sharedCtxRef) sharedCtxRef.current = ctx
+      else ownCtx = true
+    }
+    if (ctx.state === 'suspended' && typeof ctx.resume === 'function') {
+      Promise.resolve(ctx.resume()).catch(() => {})
+    }
     const now = ctx.currentTime
     const gain = ctx.createGain()
     gain.gain.setValueAtTime(0.001, now)
@@ -865,15 +892,26 @@ export function playToasterChime() {
     osc2.start(now + 0.03)
     osc2.stop(now + 0.48)
 
-    setTimeout(() => {
+    if (ownCtx) {
+      setTimeout(() => {
+        try {
+          if (ctx && typeof ctx.close === 'function') {
+            Promise.resolve(ctx.close()).catch(() => {})
+          }
+        } catch {
+          /* ignore */
+        }
+      }, 800)
+    }
+    return true
+  } catch {
+    if (ownCtx && ctx && typeof ctx.close === 'function') {
       try {
-        ctx.close()
+        Promise.resolve(ctx.close()).catch(() => {})
       } catch {
         /* ignore */
       }
-    }, 800)
-    return true
-  } catch {
+    }
     return false
   }
 }

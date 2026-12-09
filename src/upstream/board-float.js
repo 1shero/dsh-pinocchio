@@ -152,7 +152,7 @@ export function createUpstreamBoardFloatLayer(deps = {}) {
       let moved = false
       let done = false
 
-      if (shield && typeof shield.show === 'function') shield.show('grabbing')
+      if (shield && typeof shield.show === 'function') shield.show('default')
       const onMove = (ev) => {
         const vw = window.innerWidth || 1280
         const vh = window.innerHeight || 720

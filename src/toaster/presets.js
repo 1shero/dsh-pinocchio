@@ -205,16 +205,18 @@ export const WIZARD_PROMPT_TEMPLATES = Object.freeze([
 ])
 
 export function createInitialWizardDraft(options = {}) {
+  const mode = options.inputMode === 'event' ? 'event' : 'file'
+  const firstTpl = WIZARD_PROMPT_TEMPLATES.find((t) => t.inputMode === mode) || WIZARD_PROMPT_TEMPLATES[0]
   return {
-    name: '论文精读助手',
-    icon: '📄',
-    color: '#f59e0b',
-    description: '',
-    inputMode: options.inputMode === 'event' ? 'event' : 'file',
+    name: firstTpl ? firstTpl.name : '论文精读助手',
+    icon: (firstTpl && firstTpl.icon) || '📄',
+    color: (firstTpl && firstTpl.color) || '#f59e0b',
+    description: (firstTpl && firstTpl.desc) || '',
+    inputMode: mode,
     trigger: {
-      kind: options.inputMode === 'event' ? 'manual' : 'manual',
-      dailyOnOpen: false,
-      intervalMinutes: 60,
+      kind: mode === 'event' && firstTpl && firstTpl.triggerKind ? firstTpl.triggerKind : 'manual',
+      dailyOnOpen: Boolean(mode === 'event' && firstTpl && firstTpl.triggerKind === 'daily-open'),
+      intervalMinutes: (firstTpl && firstTpl.intervalMinutes) || 60,
       cooldownMinutes: 15,
       paused: false,
     },
@@ -222,17 +224,17 @@ export function createInitialWizardDraft(options = {}) {
     engine: 'agent',
     model: '',
     effort: '',
-    prompt: WIZARD_PROMPT_TEMPLATES[0].prompt,
-    deliveryMode: options.inputMode === 'event' ? 'notification' : 'file',
-    outputMode: 'store',
+    prompt: (firstTpl && firstTpl.prompt) || '',
+    deliveryMode: mode === 'event' ? (firstTpl && firstTpl.deliveryMode) || 'notification' : 'file',
+    outputMode: mode === 'event' && (!firstTpl || firstTpl.deliveryMode === 'notification') ? 'tray' : 'store',
     outputDir: '',
     managedOutputDir: true,
     storeDir: '',
     toastEnabled: true,
     muted: false,
-    batchMode: 'per-file',
-    extensionsText: '.pdf, .md, .txt, .docx, .pptx',
-    outputFilenameTemplate: '{{stem}}.summary.md',
+    batchMode: (firstTpl && firstTpl.batchMode) || 'per-file',
+    extensionsText: (firstTpl && firstTpl.extensions) || '',
+    outputFilenameTemplate: (firstTpl && firstTpl.outputFilenameTemplate) || '{{stem}}.summary.md',
     mergedFilenameTemplate: '{{folder_or_toaster}}_{{date}}.summary.md',
     railPinned: true,
     pinned: true,
@@ -253,6 +255,7 @@ export function applyModelTier(draft, tierId) {
 
 export function inferModelTier(toaster) {
   if (!toaster || typeof toaster !== 'object') return 'flash'
+  if (toaster.engine === 'code') return 'code'
   if (toaster.engine === 'llm') return 'llm'
   if (toaster.effort === 'high' || toaster.effort === 'xhigh') return 'pro'
   return 'flash'
@@ -276,11 +279,13 @@ export function explainStorePath(rawStoreDir, context = {}) {
   const raw = String(rawStoreDir || '').trim()
   const wsPath = String((context && context.workspacePath) || '').trim()
   if (!raw) {
+    const safeName = String((context && context.toasterName) || '').trim()
+    const managedRel = safeName ? `面包机工作区/${safeName}` : '面包机工作区'
     return {
-      kind: 'relative',
-      summary: '当前工作区根目录 / Toaster',
-      preview: wsPath ? joinPreviewPath(wsPath, 'Toaster') : '（当前打开的工作区）/Toaster',
-      detail: '未指定固定路径时，默认存放在当前工作区根目录的 Toaster 子文件夹中。',
+      kind: 'managed',
+      summary: managedRel,
+      preview: managedRel,
+      detail: '未指定自定义目录时，将存放在专属的面包机托管工作区内。',
     }
   }
   if (/^\{\{workspace_dir\}\}/i.test(raw)) {
@@ -369,6 +374,7 @@ export function draftToToasterPayload(draft) {
     .split(/[\s,;，；]+/)
     .map((s) => s.trim())
     .filter(Boolean)
+    .map((s) => (s.startsWith('.') ? s : '.' + s))
   const isEvent = d.inputMode === 'event'
   const trigKind = isEvent && d.trigger ? d.trigger.kind || 'manual' : 'manual'
   const customOutDir = String(d.outputDir !== undefined ? d.outputDir : d.storeDir || '').trim()
@@ -412,14 +418,18 @@ export function draftToToasterPayload(draft) {
       maxSizeMb:
         Number.isFinite(Number(d.maxSizeMb)) && Number(d.maxSizeMb) > 0 ? Math.round(Number(d.maxSizeMb)) : 100,
     },
-    outputFilenameTemplate: String(d.outputFilenameTemplate || '{{stem}}.summary.md').trim(),
-    mergedFilenameTemplate: String(d.mergedFilenameTemplate || '{{folder_or_toaster}}_{{date}}.summary.md').trim(),
+    outputFilenameTemplate: String(d.outputFilenameTemplate || '').trim() || '{{stem}}.summary.md',
+    mergedFilenameTemplate:
+      String(d.mergedFilenameTemplate || '').trim() || '{{folder_or_toaster}}_{{date}}.summary.md',
     trigger: {
       kind: trigKind,
       dailyOnOpen: trigKind === 'daily-open',
       intervalMinutes:
         trigKind === 'interval' ? Math.max(5, Math.floor(Number(d.trigger && d.trigger.intervalMinutes) || 60)) : 0,
-      cooldownMinutes: Math.max(0, Math.floor(Number((d.trigger && d.trigger.cooldownMinutes) ?? 15))),
+      cooldownMinutes: (() => {
+        const raw = Number(d.trigger && d.trigger.cooldownMinutes)
+        return Number.isFinite(raw) ? Math.max(0, Math.floor(raw)) : 15
+      })(),
       paused: Boolean(d.trigger && d.trigger.paused),
     },
     railPinned: railPin,

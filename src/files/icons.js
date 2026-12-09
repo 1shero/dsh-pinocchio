@@ -21,14 +21,20 @@ export function createIconPipeline(deps) {
   // Types whose shell icon belongs to the individual file. A shared per-ext icon
   // here is not just imprecise — every .url on screen would show the same favicon.
   const PER_FILE_ICON_EXTS = new Set(['exe', 'lnk', 'url'])
-  let extIcons = (() => {
+  const extIcons = (() => {
+    const table = Object.create(null)
     try {
       const raw = localStorage.getItem(EXT_ICON_KEY)
       const parsed = raw ? JSON.parse(raw) : null
-      return parsed && typeof parsed === 'object' ? parsed : {}
+      if (parsed && typeof parsed === 'object') {
+        for (const key of Object.keys(parsed)) {
+          if (typeof parsed[key] === 'string' && parsed[key]) table[key] = parsed[key]
+        }
+      }
     } catch (error) {
-      return {}
+      /* corrupt ext icon cache is non-fatal */
     }
+    return table
   })()
 
   function iconKeyFor(entry) {
@@ -42,18 +48,33 @@ export function createIconPipeline(deps) {
     return ext
   }
 
-  function rememberExtIcon(entry, url) {
+  function putIconCache(filePath, url) {
+    if (!filePath || !url) return
+    if (iconCache.has(filePath)) iconCache.delete(filePath)
+    iconCache.set(filePath, url)
+    while (iconCache.size > 80) {
+      const oldest = iconCache.keys().next().value
+      if (oldest === undefined) break
+      iconCache.delete(oldest)
+    }
+  }
+
+  function saveExtIconsToStorage() {
+    try {
+      localStorage.setItem(EXT_ICON_KEY, JSON.stringify(extIcons))
+    } catch (error) {
+      /* Quota is not fatal: the in-memory copy still helps this session. */
+    }
+  }
+
+  function rememberExtIcon(entry, url, opts) {
     const key = iconKeyFor(entry)
     if (!key || !url) return
     // '' means "do not cache by type" (see iconKeyFor).
     extIcons[key] = url
     const keys = Object.keys(extIcons)
     if (keys.length > 120) delete extIcons[keys[0]]
-    try {
-      localStorage.setItem(EXT_ICON_KEY, JSON.stringify(extIcons))
-    } catch (error) {
-      /* Quota is not fatal: the in-memory copy still helps this session. */
-    }
+    if (!(opts && opts.deferSave)) saveExtIconsToStorage()
   }
   // Nodes waiting for their shell icon, flushed as one request per batch.
   const pendingIconNodes = new Map()
@@ -67,29 +88,48 @@ export function createIconPipeline(deps) {
   // fire one request per file and stall the whole page.
   const iconQueue = { active: 0, waiting: [] }
 
-  function queueIconTask(task) {
+  function queueIconTask(task, isAlive) {
     return new Promise((resolve) => {
+      const dispatchNext = () => {
+        while (iconQueue.active < 2 && iconQueue.waiting.length > 0) {
+          const entry = iconQueue.waiting.shift()
+          if (!entry) continue
+          if (typeof entry.isAlive === 'function' && !entry.isAlive()) {
+            entry.resolve(null)
+            continue
+          }
+          entry.run()
+        }
+      }
       const run = () => {
+        if (typeof isAlive === 'function' && !isAlive()) {
+          resolve(null)
+          dispatchNext()
+          return
+        }
         iconQueue.active += 1
-        task()
+        Promise.resolve()
+          .then(task)
           .then(resolve, () => resolve(null))
           .finally(() => {
             iconQueue.active -= 1
-            const next = iconQueue.waiting.shift()
-            if (next) next()
+            dispatchNext()
           })
       }
       if (iconQueue.active < 2) run()
-      else iconQueue.waiting.push(run)
+      else iconQueue.waiting.push({ run, isAlive, resolve })
     })
   }
 
   /** True when the path looks like an image we can thumbnail. */
   function isImagePath(filePath) {
-    const ext = String(filePath || '')
-      .split('.')
-      .pop()
-      .toLowerCase()
+    const base =
+      String(filePath || '')
+        .split(/[\\/]/)
+        .pop() || ''
+    const dot = base.lastIndexOf('.')
+    if (dot <= 0 || dot >= base.length - 1) return false
+    const ext = base.slice(dot + 1).toLowerCase()
     return imageExt.indexOf(ext) >= 0
   }
 
@@ -99,21 +139,41 @@ export function createIconPipeline(deps) {
    */
   /** Replace the glyph inside a node with an image. */
   function paintIcon(node, url) {
-    if (!node || !node.isConnected || !url) return
+    if (!node || node.isConnected === false || !url) return
+    const first = node.firstElementChild
+    if (
+      node.dataset &&
+      node.dataset.fmIconUrl === url &&
+      first &&
+      String(first.tagName || '').toUpperCase() === 'IMG'
+    ) {
+      return
+    }
     node.textContent = ''
     const img = document.createElement('img')
     img.className = 'fm-thumb'
     img.src = url
     img.draggable = false
+    if (node.dataset) node.dataset.fmIconUrl = url
     node.appendChild(img)
   }
 
   /** Request every queued icon in one go, then paint (or fall back). */
   async function flushIconBatch() {
-    const entries = Array.from(pendingIconNodes)
+    const batch = Array.from(pendingIconNodes.entries())
     pendingIconNodes.clear()
-    if (entries.length === 0) return
-    const paths = entries.map(([file]) => file)
+    const liveEntries = []
+    for (const [file, nodesSet] of batch) {
+      const liveNodes = []
+      if (nodesSet) {
+        for (const n of nodesSet) {
+          if (n && n.isConnected !== false) liveNodes.push(n)
+        }
+      }
+      if (liveNodes.length > 0) liveEntries.push([file, liveNodes])
+    }
+    if (liveEntries.length === 0) return
+    const paths = liveEntries.map(([file]) => file)
     let icons = {}
     try {
       const value = await rpc('iconBatch', { paths })
@@ -121,22 +181,23 @@ export function createIconPipeline(deps) {
     } catch (error) {
       icons = {}
     }
-    for (const [file, node] of entries) {
+    let extDirty = false
+    for (const [file, liveNodes] of liveEntries) {
       const icon = icons[file]
       if (icon && icon.bytes) {
         const url = 'data:' + (icon.mime || 'image/png') + ';base64,' + icon.bytes
-        iconCache.set(file, url)
-        rememberExtIcon({ path: file }, url)
-        if (iconCache.size > 80) {
-          const oldest = iconCache.keys().next().value
-          if (oldest !== undefined) iconCache.delete(oldest)
+        putIconCache(file, url)
+        if (iconKeyFor({ path: file })) {
+          rememberExtIcon({ path: file }, url, { deferSave: true })
+          extDirty = true
         }
-        paintIcon(node, url)
+        for (const node of liveNodes) paintIcon(node, url)
         continue
       }
       // No system icon: keep the built-in glyph.
       trace('icon-miss', { name: String(file).split(/[\\/]/).pop() })
     }
+    if (extDirty) saveExtIconsToStorage()
   }
 
   const PRELOAD_EXTS = [
@@ -229,7 +290,7 @@ export function createIconPipeline(deps) {
         for (const file of wanted) {
           const icon = icons[file]
           if (!icon || !icon.bytes) continue
-          iconCache.set(file, 'data:' + (icon.mime || 'image/png') + ';base64,' + icon.bytes)
+          putIconCache(file, 'data:' + (icon.mime || 'image/png') + ';base64,' + icon.bytes)
         }
         // Repaint whatever is on screen; cached paths now paint immediately.
         patch({ tip: getState().tip })
@@ -259,7 +320,12 @@ export function createIconPipeline(deps) {
         paintIcon(node, typed)
         return
       }
-      pendingIconNodes.set(entry.path, node)
+      let nodesSet = pendingIconNodes.get(entry.path)
+      if (!nodesSet) {
+        nodesSet = new Set()
+        pendingIconNodes.set(entry.path, nodesSet)
+      }
+      nodesSet.add(node)
       if (!iconFlushTimer) {
         // One RPC per directory instead of one per file: a round trip costs
         // ~20ms, which is why icons used to appear one after another.
@@ -276,34 +342,25 @@ export function createIconPipeline(deps) {
     }
     const cached = iconCache.get(entry.path)
     if (cached) {
-      node.textContent = ''
-      const img = document.createElement('img')
-      img.className = 'fm-thumb'
-      img.src = cached
-      img.draggable = false
-      node.appendChild(img)
+      paintIcon(node, cached)
       return
     }
-    if (node.dataset.fmIconPending === '1') return
-    node.dataset.fmIconPending = '1'
-    queueIconTask(() => rpc(isImage ? 'thumbSmall' : 'icon', { path: entry.path }))
+    if (node.dataset && node.dataset.fmIconPending === '1') return
+    if (node.dataset) node.dataset.fmIconPending = '1'
+    queueIconTask(
+      () => rpc(isImage ? 'thumbSmall' : 'icon', { path: entry.path }),
+      () => Boolean(node && node.isConnected !== false),
+    )
       .then((value) => {
         if (!value || !value.bytes) return
         const url = 'data:' + (value.mime || 'image/jpeg') + ';base64,' + value.bytes
-        iconCache.set(entry.path, url)
-        if (iconCache.size > 80) {
-          const oldest = iconCache.keys().next().value
-          if (oldest !== undefined) iconCache.delete(oldest)
-        }
-        if (!node.isConnected) return
-        node.textContent = ''
-        const img = document.createElement('img')
-        img.className = 'fm-thumb'
-        img.src = url
-        img.draggable = false
-        node.appendChild(img)
+        putIconCache(entry.path, url)
+        paintIcon(node, url)
       })
       .catch(() => {})
+      .finally(() => {
+        if (node && node.dataset) node.dataset.fmIconPending = ''
+      })
   }
 
   /** Paint the small icon inside an AI reference chip. */
@@ -312,6 +369,7 @@ export function createIconPipeline(deps) {
     const entry = { path: item.path, name: item.name, dir: false }
     const key = iconKeyFor(entry)
     const paint = (url) => {
+      if (node.isConnected === false) return
       node.textContent = ''
       const image = document.createElement('img')
       image.className = 'fm-chip-icon'
@@ -324,18 +382,18 @@ export function createIconPipeline(deps) {
       paint(cached)
       return
     }
-    if (node.dataset.fmChipPending === '1') return
-    node.dataset.fmChipPending = '1'
+    if (node.dataset && node.dataset.fmChipPending === '1') return
+    if (node.dataset) node.dataset.fmChipPending = '1'
     rpc('icon', { path: item.path })
       .then((value) => {
-        node.dataset.fmChipPending = ''
+        if (node.dataset) node.dataset.fmChipPending = ''
         if (!value || !value.bytes) return
         const url = 'data:' + (value.mime || 'image/png') + ';base64,' + value.bytes
         rememberExtIcon(entry, url)
         paint(url)
       })
       .catch(() => {
-        node.dataset.fmChipPending = ''
+        if (node.dataset) node.dataset.fmChipPending = ''
       })
   }
 
