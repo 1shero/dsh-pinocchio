@@ -22,7 +22,6 @@ const releaseScriptSrc = fs.readFileSync(path.join(pkgRoot, 'scripts', 'build-re
 
 const COMPONENTS = [
   'pinocchio',
-  'pinocchio-selftest',
   'pinocchio-thumbs',
   'pinocchio-preview',
   'pinocchio-ai',

@@ -74,7 +74,7 @@ dsh-pinocchio/
   package.json       包名 dsh-pinocchio (v0.7.3)，exports 导出主入口、./client、./icon、./package.json、./locale/*.json 与 9 个可选组件；
                      devDependencies（esbuild / shiki / katex / micromark / mdast / prettier）不打入运行期依赖；
                      dependencies 仅保留 @hyzyla/pdfium 与 sql.js（零原生 C++ 插件；离线 Release 包打入 vendor/）
-  cordis.patch.yml   插入 10 个 Cordis 条目（pinocchio + 9 个可选开关子组件）
+  cordis.patch.yml   插入 9 个 Cordis 条目（pinocchio + 8 个可选开关子组件）
   build.mjs          esbuild 构建器：输出首屏 client.js 与 7 个 client-<chunk>.js 懒加载分块；
                      通过 browserRuntimeShimPlugin 把 shiki-runtime / katex-runtime 切换为浏览器代理分块实现
   index.js           Host 入口与 composition root：DATA_DIR 初始化、183 个 RPC case 分发、宿主生命周期、日志与路由挂载
@@ -84,7 +84,6 @@ dsh-pinocchio/
   src/               248 个客户端 ESM 模块（按 16 个子域组织）：
     app.js           唯一装配根：创建 store、bridge、chunkLoader、lazyChunkShell、服务、快捷键，注入 4 个 slots
     index.js         导出 factory
-    selftest.js      默认惰性的前端自检脚本（需历史自检开关显式武装才运行）
     nav-history.js   纯净前进/后退导航栈与缺失路径自动跳过算法
     window-geometry.js 窗口最大化/居中半宽/恢复几何纯函数
     chunks/ (7)      7 个按需懒加载入口：shiki / katex / prism / toaster / workspace-manager / theme-light / ui-overlays
@@ -116,7 +115,7 @@ dsh-pinocchio/
 
 1. **分层依赖规则（`npm run check:imports`）**：
    - `scripts/check-imports.mjs` 通过 `LAYERS` 映射校验 `src/` 下全部 248 个 `.js` 文件的静态 `import` 与 `export ... from` 再导出边，严禁**循环依赖**和**低层引用高层**：
-     - **Layer 0**：`core/`，以及未显式列入高层映射的基础纯模块（`markdown/`、`diagnostics/`、`plugin/` 与根级辅助模块 `nav-history.js`、`window-geometry.js`、`selftest.js`；按 `layerOf()` 默认归为 `0`，因此这些模块同样禁止反向依赖 Layer 1/2/3）；
+     - **Layer 0**：`core/`，以及未显式列入高层映射的基础纯模块（`markdown/`、`diagnostics/`、`plugin/` 与根级辅助模块 `nav-history.js`、`window-geometry.js`；按 `layerOf()` 默认归为 `0`，因此这些模块同样禁止反向依赖 Layer 1/2/3）；
      - **Layer 1**：`ui/`（共享状态容器与展示原语）；
      - **Layer 2**：`windows/`、`files/`、`preview/`、`ai/`、`desktop/`、`supervisor/`、`toaster/`、`prism/`、`upstream/`；
      - **Layer 3**：`chunks/`、`app.js`、`index.js`（懒加载入口与唯一装配根）。
@@ -171,11 +170,11 @@ Host 通过 `lib/raw-fs.js`（Electron 下优先加载 `original-fs`，防止将
 
 ---
 
-## 6. 10 个组件与 4 个 `pinocchio.*` 内容 Slot
+## 6. 9 个组件与 4 个 `pinocchio.*` 内容 Slot
 
-### 可独立开关的 10 个 Cordis 条目
+### 可独立开关的 9 个 Cordis 条目
 
-`cordis.patch.yml` 在宿主安装阶段注入主组件 `pinocchio` 以及 9 个可选开关子组件（完整启停说明见首页快照表）。关闭某子组件时，Host 侧对应的服务会在 `ctx.effect` 清理阶段置为非激活态（并返回禁用响应），Client 侧 `state.info` 下发对应能力位，UI 同步隐藏相关面板、菜单与按钮。注：若通过 `npm run release:coexist` 构建并存测试发行版，包名与全部 10 个组件 ID 会附加 `-release` 后缀，但因与开发版共用 `/api/pinocchio/*` 路由，同一 DSH 实例中切勿同时启用两份副本。
+`cordis.patch.yml` 在宿主安装阶段注入主组件 `pinocchio` 以及 8 个可选开关子组件（完整启停说明见首页快照表）。关闭某子组件时，Host 侧对应的服务会在 `ctx.effect` 清理阶段置为非激活态（并返回禁用响应），Client 侧 `state.info` 下发对应能力位，UI 同步隐藏相关面板、菜单与按钮。注：若通过 `npm run release:coexist` 构建并存测试发行版，包名与全部 9 个组件 ID 会附加 `-release` 后缀，但因与开发版共用 `/api/pinocchio/*` 路由，同一 DSH 实例中切勿同时启用两份副本。
 
 ### 4 个插件扩展 Slot
 

@@ -21,14 +21,13 @@
 
 ---
 
-## 10 个 Cordis 可选组件（`cordis.patch.yml`）
+## 9 个 Cordis 可选组件（`cordis.patch.yml`）
 
 `package.json` 的 `exports` 与 `cordis.patch.yml` 共同声明以下 **10** 个组件条目（其中除主插件外其余 9 个可独立启停）：
 
 | 组件 ID | 包导出入口 | Host 入口模块 | 职责与关闭后降级行为 |
 | :--- | :--- | :--- | :--- |
 | `pinocchio` | `dsh-pinocchio` | [index.js](../../index.js) | 核心桌面外壳、多窗口文件管理器、HTTP 路由与 Host RPC 调度中心 |
-| `pinocchio-selftest` | `dsh-pinocchio/selftest` | [lib/selftest-component.js](../../lib/selftest-component.js) | UI 自动化自检组件；仅置 `selftestActive() = true`，浏览器端需显式开关唤醒 |
 | `pinocchio-thumbs` | `dsh-pinocchio/thumbs` | [lib/thumbs-component.js](../../lib/thumbs-component.js) | 图片缩略图、`.exe` PE 图标与 PowerShell 系统图标管线；支持 `.thumbs-off` 熔断开关，关闭后回退字形 |
 | `pinocchio-preview` | `dsh-pinocchio/preview` | [lib/preview-component.js](../../lib/preview-component.js) | 右侧预览列与全文/PDF/Office/归档内容预览；关闭后隐藏预览切换按钮、菜单项与预览面板 |
 | `pinocchio-ai` | `dsh-pinocchio/ai` | [lib/ai-component.js](../../lib/ai-component.js) | 窗口内 AI 列、多单元并发、会话标签、底部输入栏与阶段章节/Sidechat 能力；关闭后窗口退化为纯文件管理器 |

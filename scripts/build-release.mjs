@@ -137,12 +137,11 @@ Copy-Item -Recurse -Force "$src\\*" $dest
 
 ## 包含的组件
 
-\`cordis.patch.yml\` 会插入十个条目，可在插件管理器里分别开关：
+\`cordis.patch.yml\` 会插入九个条目，可在插件管理器里分别开关：
 
 | 条目 | 作用 |
 |---|---|
 | \`pinocchio${suffix}\` | 主插件：桌面、窗口、文件操作、AI 列 |
-| \`pinocchio-selftest${suffix}\` | 顶栏「自检」按钮（10 项 UI 用例，临时目录 + 自动清理） |
 | \`pinocchio-thumbs${suffix}\` | 图标与缩略图（关闭后回退为字形） |
 | \`pinocchio-preview${suffix}\` | 文件预览列（关闭后没有 ▤ 按钮，宿主拒绝预览请求） |
 | \`pinocchio-ai${suffix}\` | AI 面板（关闭后无 AI 按钮/标签/输入框，窗口退化为文件管理器） |

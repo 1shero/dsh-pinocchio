@@ -39,7 +39,7 @@
 
 ### 2.3 `desktop/control-center.js` & `desktop/desktop-cache.js`
 
-- **`control-center.js`**：`createControlCenter(deps)` → `{ ControlCenterPopover }`，聚合外观模式（深色 / 浅色 / 跟随系统）、界面材质（磨玻璃 / 实体石墨）、3 套壁纸预设快捷切换与自定义入口、记住上次窗口布局开关与「清空」、本地缓存统计与「一键清理」（`cacheStats` / `cacheClear`）、减弱动态效果开关、调试日志/自检与底部的「退出桌面」。
+- **`control-center.js`**：`createControlCenter(deps)` → `{ ControlCenterPopover }`，聚合外观模式（深色 / 浅色 / 跟随系统）、界面材质（磨玻璃 / 实体石墨）、3 套壁纸预设快捷切换与自定义入口、记住上次窗口布局开关与「清空」、本地缓存统计与「一键清理」（`cacheStats` / `cacheClear`）、减弱动态效果开关、调试日志与底部的「退出桌面」。
 - **`desktop-cache.js`**：跨刷新窗口布局持久化与切换快照（键 `DESKTOP_CACHE_KEY = 'fm.desktop-cache.v1'`，`DESKTOP_CACHE_VERSION = 1`）：
   - 由 `core/appearance-state.js` 的 `persistWindows` 开关控制；通过 `snapshotWindow` 仅白名单存储几何、`zOrder`、`minimized`、`tile`、`sidebarExpanded`、`panelSummary`、轻量化 `tabs`（`id/path/title/viewMode/sortKey/sortDir`）、导航历史（上限 200）、`previewPath`/`previewWrap` 与滚动位置；
   - **绝不缓存** `entries`、`previewData`、`previewPdfUrl`、AI 消息正文或完整 `panelState`；恢复时由 `clampWindowToCanvas` 夹紧至当前画布可视区，并对非最小化窗口的活跃标签重载目录与预览，最小化/非活跃标签延迟加载。

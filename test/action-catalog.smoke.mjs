@@ -50,8 +50,6 @@ for (const name of [
   'clientEvents',
   'undo',
   'redo',
-  'selftestPrepare',
-  'selftestCleanup',
   'sessionUploadImage',
   'aiSlashExecute',
   'workspaceBriefingState',
@@ -291,8 +289,6 @@ const ALL_ACTIONS = [
   'redo',
   'supervisorOrganizeFiles',
   'supervisorChatWithdraw',
-  'selftestPrepare',
-  'selftestCleanup',
 ]
 eq(summarizeAction('trashDelete', { ids: ['a', 'b'] }), { count: 2 }, 'trashDelete summary counts ids')
 ok('FILE_MUTATION_SCOPE is frozen', Object.isFrozen(FILE_MUTATION_SCOPE))

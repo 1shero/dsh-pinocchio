@@ -60,9 +60,9 @@ Layer 2 纯几何算术引擎（只从 `core/settings-schema.js` 读取 `AI_MAX_
 - **`window-drag.js`**：
   - 拖动标题栏期间仅临时抬高当前帧 DOM `style.zIndex` 与 `will-change`/`transform: translate(...)` 不触发 React 重渲染；松手经 `bringToFront` + `patchWindow` 提交并清除此前的 `panelShift`；
   - 集成单标签窗口**跨窗标签拖并探测**：`isPointerInTabMergeZone` 与 `detectTabMergeTarget` 会考虑前景窗口遮挡，仅当拖拽指针悬停于目标文件夹窗口的文件标签条（含单标签展开热区）时高亮预展并松手并入目标窗口；
-  - 8 向缩放手柄（`.fm-win-grip`：`n/s/w/e/nw/ne/sw/se`，其中上缘手柄在标题栏顶端留 `5px` 且左右各让开 `14px` 防止干扰角标拖动）在拖拽期间直接缩放 DOM，松手通过 `panelActions.commitWindowResize` 一次性原子提交面板宽、`baseWidth` 与递增的 `sizeEpoch`（并清除 `panelShift`）。
-- **`split.js`**：`startPanelSplit` 与 `startUnitSplit` 接管跨面板分隔条与 AI 多单元分隔条拖动，按 `UNIT_MIN_WIDTH` 钳制实时 DOM，松手交 `panelActions.commitPanelSplit`/`commitUnitSplit` 提交。
-- **`drag-shield.js`**：`createDragShield` 在任何拖窗口/缩放/分隔拖拽起始时向 `document.body` 挂载 `z-index: 2147483647` 透明全屏防护层（支持自定义 `cursor` 如 `'ns-resize'`），杜绝内嵌 PDF viewer 吞噬全局指针事件。
+  - 8 向缩放手柄（`.fm-win-grip`：`n/s/w/e/nw/ne/sw/se`，其中上缘手柄在标题栏顶端留 `5px` 且左右各让开 `14px` 防止干扰角标拖动）在拖拽期间向 `dragShield` 传入对应方向缩放光标（`ns-resize`/`col-resize`/`nwse-resize`/`nesw-resize`）并直接缩放 DOM，松手通过 `panelActions.commitWindowResize` 一次性原子提交面板宽、`baseWidth` 与递增的 `sizeEpoch`（并清除 `panelShift`）。
+- **`split.js`**：`startPanelSplit` 与 `startUnitSplit` 接管跨面板分隔条与 AI 多单元分隔条拖动（均传入 `shield.show('col-resize')`），按 `UNIT_MIN_WIDTH` 钳制实时 DOM，松手交 `panelActions.commitPanelSplit`/`commitUnitSplit` 提交。
+- **`drag-shield.js`**：`createDragShield` 在任何拖窗口/缩放/分隔拖拽起始时向 `document.body` 挂载 `z-index: 2147483647` 透明全屏防护层（`.fm-drag-shield` 默认保持 `cursor: default` 普通桌面箭头，缩放/分隔拖动时支持传入自定义方向光标如 `'ns-resize'` / `'col-resize'`），杜绝内嵌 PDF viewer 吞噬全局指针事件。
 
 ---
 
@@ -71,6 +71,6 @@ Layer 2 纯几何算术引擎（只从 `core/settings-schema.js` 读取 `AI_MAX_
 - **`windows/frame.js`**：导出 `approxChromeTextPx`、`shouldCollapseTitlebarAi`、`buildCompactAiMenuItems`、`computeToolbarResponsive` 与 `createWindowFrame`。
   - **标题栏响应式收缩（`shouldCollapseTitlebarAi`）**：左端渲染 macOS 红黄绿灯（`.fm-traffic-lights`），普通 AI 窗口展示模型/推理强度/权限胶囊按钮；当标题栏净宽小于阈值（受模型标签宽、`title` 目标宽、是否含推理等级与面板切换钮数量影响，基线阈值 `560px` / 无推理 `500px`）时，自动合并收纳进紧凑下拉胶囊菜单（由 `buildCompactAiMenuItems` 构造嵌套子菜单）；右端按 `panelOrder` 显示面板开关（拖拽按钮可交换左右两个面板槽位）与贴靠角标。
   - **文件工具栏两阶段折叠（`computeToolbarResponsive`）**：随着文件面板变窄先自动收起棱镜文字仅保留图标（Stage 1，`prismIconOnly`），进一步变窄则把视图模式与网格缩放钮归并收纳进悬浮弹出胶囊（Stage 2，`compactViewControls` → `.fm-view-zoom-pop`）。
-  - **内部子视图与全量集成**：承载文件多标签（`.fm-file-tabs`）、可折叠星标侧栏/窄窗浮层抽屉、Grid / List Tree / Miller 分栏主体（全部接通 `elastic-scroll` 弹性滚动）、压缩智能面包屑（支持 750ms 弹簧拖放导航）、`Ctrl+F` 窗口内筛选与递归搜索、三页签回收站、以及底部 `~38px` 紧凑输入栏与附件/引用条；AI 内容列走 `pinocchio.ai` 子 Slot，预览列走 `pinocchio.preview` 子 Slot。
+  - **内部子视图与全量集成**：承载文件多标签（`.fm-file-tabs`，标签页右键菜单「在新窗口打开」`file-tab.open-new-window` 复用 `tabActions.tearOffTab(win.id, tab.id)` 在新错位窗口中打开并同步关闭旧标签，仅单标签页时自动禁用）、可折叠星标侧栏/窄窗浮层抽屉、Grid / List Tree / Miller 分栏主体（全部接通 `elastic-scroll` 弹性滚动）、压缩智能面包屑（支持 750ms 弹簧拖放导航）、`Ctrl+F` 窗口内筛选与递归搜索、三页签回收站、以及底部 `~38px` 紧凑输入栏与附件/引用条；AI 内容列走 `pinocchio.ai` 子 Slot，预览列走 `pinocchio.preview` 子 Slot。
 - **`windows/view-state.js`**：`createWindowViewState` 独立存储各窗口的体容器、输入栏与 AI 流 DOM 节点、按 `windowId|path`（含分栏/虚拟列表与预览面板键）索引的滚动位置记忆 `scrollMemory`、未按 Enter 提交的目录输入框草稿 `pathDrafts` 以及按单元追踪的 AI 流贴底锁定态 `isFlowPinned`。`scrollToEnd(id, force)` 在用户未向上滚动脱离底部的前提下平滑吸收后续 800ms 内的动态变高测量，支持在全画布工作区总管 ↔ 普通桌面间往返切换后零丢失还原阅读进度与输入草稿；插件卸载时调用 `dispose()` 清空所有节点引用。
 - **`windows/window-ai.js`**：导出只读聚合 selector `aiOfWindow(winOrUnit)`，实时把对应 `aiUnit` 中的对话/streaming/nativePending 与窗口的 `win.composer`（附件、引用、`@`/`/` 菜单草稿）组合为统一视图对象（旧 `win.ai` 副本已彻底淘汰）。

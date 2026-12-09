@@ -644,7 +644,6 @@ try {
       DROP_CSS: '',
       BUILD: 'test',
       toggleDebug: () => {},
-      runSelfTest: () => Promise.resolve(),
       cycleWallpaper: () => {},
       copyText: () => Promise.resolve(false),
       balanceWidget: bw,

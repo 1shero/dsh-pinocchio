@@ -55,7 +55,7 @@
 ### 4.1 内部多标签与全向跨窗合并（`files/tabs-state.js`）
 
 - 导出纯状态转换函数：`createFileTab`、`ensureWindowTabs`、`syncActiveTabFromWindow`、`projectActiveTabToWindow`、`openFileTab`、`switchFileTab`、`closeFileTab`、`reorderFileTabs`、`moveFileTabBetweenWindows`、`mergeAllTabsBetweenWindows`、`tearOffFileTab`、`sanitizePersistedTabs`（单标签历史最多保留 `MAX_TAB_HISTORY = 200` 条）；
-- **零侵入镜像规则**：窗口仅剩 1 个标签时 `.fm-file-tabs` 标签栏高度自动收起为 `0px`；窗口顶层字段（`path`、`entries`、`viewMode`、`sortKey`、`selection`、`expandedDirs`、`columnTrail`、`previewPath`、`scrollTop` 等）始终映射当前 `activeTabId`；拖拽支持页内重排、拖出新建独立窗口（tear-off）、基于 `isPointerInTabMergeZone` 的全向跨窗并入（`1→1 / 1→N / N→1 / N→N`）以及拖动文件在非活动标签上悬停 **500ms** 自动切换。
+- **零侵入镜像规则**：窗口仅剩 1 个标签时 `.fm-file-tabs` 标签栏高度自动收起为 `0px`；窗口顶层字段（`path`、`entries`、`viewMode`、`sortKey`、`selection`、`expandedDirs`、`columnTrail`、`previewPath`、`scrollTop` 等）始终映射当前 `activeTabId`；标签页拖出与右键菜单「在新窗口打开」共同复用 `tearOffFileTab`（同步关闭原窗口中的旧标签页、完整保留浏览历史/视图/排序/选中/列宽与侧栏状态，未传入拖拽坐标时相对原窗口向右下错位 `+28px, +28px` 弹出），同时支持页内重排、基于 `isPointerInTabMergeZone` 的全向跨窗并入（`1→1 / 1→N / N→1 / N→N`）以及拖动文件在非活动标签上悬停 **500ms** 自动切换。
 
 ### 4.2 Grid / List Tree / Miller Column 视图与虚拟滚动
 

@@ -3,7 +3,6 @@ import { renderTree } from './markdown/render.js'
 import { createHighlighter } from './markdown/highlight.js'
 import { createMathEngine } from './markdown/math.js'
 import { createChunkLoader } from './core/chunk-loader.js'
-import { runSelfTest } from './selftest.js'
 import {
   pushHistory,
   stepIndex,
@@ -2282,8 +2281,6 @@ export default function factory(require) {
     })
     return true
   }
-
-  let selftestStarted = false
 
   /** Rubber-band selection inside a window body (blank area only). */
   const drag = createDragService({
@@ -10537,10 +10534,6 @@ export default function factory(require) {
       },
       onToggleReducedMotion: toggleReducedMotion,
       onToggleDebug: toggleDebug,
-      onRunSelfTest: () => {
-        patch({ controlCenterOpen: false })
-        runSelfTest(window.__FM_TEST__).catch(() => {})
-      },
       closeDesktop: () => {
         patch({ controlCenterOpen: false })
         closeDesktop()
@@ -10580,7 +10573,6 @@ export default function factory(require) {
     DROP_CSS,
     BUILD,
     toggleDebug,
-    runSelfTest,
     cycleWallpaper,
     wallpaperPanel,
     copyText: copyToSystemClipboard,
@@ -10785,8 +10777,8 @@ export default function factory(require) {
       /* Theming is optional. */
     }
 
-    // Controlled test surface for dsh-pinocchio/selftest. Read-only
-    // accessors plus the few actions the suite needs; harmless when unused.
+    // Controlled test surface for Playwright E2E and diagnostics. Read-only
+    // accessors plus the few actions the suites need; harmless when unused.
     //
     // Phase 0 seam: `workspaceSnapshot()` is the stable read model for the
     // window/panel/session-unit refactor (docs/wiki/window-panel-unit-fix.md).
@@ -11104,15 +11096,7 @@ export default function factory(require) {
         },
       }
     } catch (error) {
-      /* A missing global only disables the optional self-test. */
-    }
-    if (!selftestStarted) {
-      selftestStarted = true
-      setTimeout(() => {
-        if (state.info && state.info.selftest) {
-          runSelfTest(window.__FM_TEST__).catch(() => {})
-        }
-      }, 1500)
+      /* A missing global only disables test hooks. */
     }
     const localeService = (() => {
       try {

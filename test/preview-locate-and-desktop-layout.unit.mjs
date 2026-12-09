@@ -704,7 +704,6 @@ test('Desktop grid coordinates, EntryItem rename preservation, and folder-drop v
     TOAST_CSS: '',
     DROP_CSS: '',
     toggleDebug: () => {},
-    runSelfTest: async () => {},
     cycleWallpaper: () => {},
     closeDesktop: () => {},
     openTrashWindow: () => {},

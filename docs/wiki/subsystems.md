@@ -10,7 +10,7 @@
 
 | 动作 / 管线 | 实现要点与边界 |
 | :--- | :--- |
-| `info` / `list` / `dirWatchPoll` | 返回平台目录基线（桌面按 `%USERPROFILE%\Desktop` → `%USERPROFILE%\桌面` → 家目录回退）、盘符状态与 10 个组件能力开关；`list` 一次返回直接子项并跳过系统隐藏噪声项（如 `$RECYCLE.BIN`、`System Volume Information`、`pagefile.sys`、`hiberfil.sys`、`swapfile.sys`）；`dirWatchPoll` 向桌面与已打开窗口提供 1.8s 节流轻量级修订轮询 |
+| `info` / `list` / `dirWatchPoll` | 返回平台目录基线（桌面按 `%USERPROFILE%\Desktop` → `%USERPROFILE%\桌面` → 家目录回退）、盘符状态与 9 个组件能力开关；`list` 一次返回直接子项并跳过系统隐藏噪声项（如 `$RECYCLE.BIN`、`System Volume Information`、`pagefile.sys`、`hiberfil.sys`、`swapfile.sys`）；`dirWatchPoll` 向桌面与已打开窗口提供 1.8s 节流轻量级修订轮询 |
 | `rename` / `batchRename` | 就地改名拒绝空名、`.`/`..` 与 `\ / : * ? " < > \|` 等非法字符；批量重命名经 `lib/core.js` 的 `batchRenamePairs` 两阶段改名支持循环互换（如 `A→B, B→A`），并支持单步撤销还原 |
 | `copy` / `paste` / `fileOpStart` | 支持 `copy` 与 `move`（`cut` 同 `move`），冲突策略 `skip / rename / overwrite`；优先同卷原生 `rename`，遇跨卷 `EXDEV` 自动退化为复制后删源；Windows 同盘/同 UNC 移动跳过耗时的递归预扫描，配合 `files/file-op-runner.js` 首轮自适应轮询（`25ms → 60ms → 120ms`）消除小操作弹窗延迟 |
 | `archive` / `archiveList` / `archiveInspect` | 委派 `lib/archive-ops.js` 调用系统原生 `bsdtar`（Windows 上为 `%SystemRoot%\System32\tar.exe`，POSIX 为 `tar`），支持 `.zip` 压缩及 `.zip`/`.tar`/`.tar.gz`/`.tgz`/`.7z` 免解压清单浏览与解压；解压全程执行路径遍历 Zip Slip 校验并在临时目录 staging 后原子落盘 |
@@ -167,4 +167,4 @@ window.__FM_THEME__.reset()
 - **刻意保留的内部兼容性标识符（历史升级平滑与 UI 测试契约）**：在仓库完成更名与开源迁移为 `dsh-pinocchio` 后，以下**内部浏览器/测试/构建兼容边界刻意保持不变**，以确保老用户的桌面布局与调试脚本无感继承：
   - **环境变量**：`FM_CACHE_DIR`（重定向缓存目录）、`FM_MINIFY`（`build.mjs` 是否压缩产物）、`FM_PLUGIN_ID`（并存测试版覆写注册 ID）、`DSH_FM_DEBUG_LOG`（Host 全量调试日志开关）；
   - **浏览器 Globals 与 CSS 契约**：`__FM_THEME__`、`__FM_TEST__`（供自动化与单元测试读取只读面板快照及 Slot 注入）、`__fmChunks__`（懒加载分块全局注册表），以及前端 DOM 类名与属性前缀 `.fm-*` / `data-fm-*`；
-  - **`localStorage` 键空间**：所有 `fm.*` 前缀键（如 `fm.appearance.v1`、`fm.reduced-motion.v1`、`fm.persist-windows.v1`、`fm.grid-zoom.desktop.v1`、`fm.grid-zoom.window.v1`、`fm.desktop-cache.v1`、`fm.desktop-layout.v1`、`fm.wallpaper.v1`、`fm.workspace-dock.v1`、`fm.workspace-manager.theme.v1`）、`dsh-fm-sidebar-prefs-v1`、`dsh.fm.toaster.popoverView`，以及历史升级沿用原作用域前缀后缀为 `{selftest, debug, debugLog, probe, ext-icons-v3, wallpaper, deleted-workspaces, notif-center-seen.v1, ai-draft.*, ai-interaction-history.v1}` 的浏览器存储键。
+  - **`localStorage` 键空间**：所有 `fm.*` 前缀键（如 `fm.appearance.v1`、`fm.reduced-motion.v1`、`fm.persist-windows.v1`、`fm.grid-zoom.desktop.v1`、`fm.grid-zoom.window.v1`、`fm.desktop-cache.v1`、`fm.desktop-layout.v1`、`fm.wallpaper.v1`、`fm.workspace-dock.v1`、`fm.workspace-manager.theme.v1`）、`dsh-fm-sidebar-prefs-v1`、`dsh.fm.toaster.popoverView`，及历史升级沿用原作用域前缀后缀为 `{debug, debugLog, probe, ext-icons-v3, wallpaper, deleted-workspaces, notif-center-seen.v1, ai-draft.*, ai-interaction-history.v1}` 的浏览器存储键。

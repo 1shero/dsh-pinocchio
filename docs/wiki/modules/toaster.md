@@ -1,6 +1,6 @@
 # toaster/（面包机 v5、文件停放区与工作流引擎）
 
-> [src/toaster/](../../../src/toaster/)（共 **12** 个模块）、[src/chunks/toaster.js](../../../src/chunks/toaster.js) 与 Host 侧 [lib/toaster-component.js](../../../lib/toaster-component.js)、[lib/toaster.js](../../../lib/toaster.js)、[lib/toaster-store.js](../../../lib/toaster-store.js)、[lib/toaster-migration.js](../../../lib/toaster-migration.js)、[lib/toaster-service.js](../../../lib/toaster-service.js) 共同实现面包机自动化批处理、文件夹监听、智能 4 槽顶栏胶囊、Shift 武器轮与全局文件停放区（Dock）。
+> [src/toaster/](../../../src/toaster/)（共 **13** 个模块）、[src/chunks/toaster.js](../../../src/chunks/toaster.js) 与 Host 侧 [lib/toaster-component.js](../../../lib/toaster-component.js)、[lib/toaster.js](../../../lib/toaster.js)、[lib/toaster-store.js](../../../lib/toaster-store.js)、[lib/toaster-migration.js](../../../lib/toaster-migration.js)、[lib/toaster-service.js](../../../lib/toaster-service.js) 共同实现面包机自动化批处理、文件夹监听、智能 4 槽顶栏胶囊、Shift 武器轮与全局文件停放区（Dock）。
 
 作为可选组件 `pinocchio-toaster`（包导出 `dsh-pinocchio/toaster`，入口 [lib/toaster-component.js](../../../lib/toaster-component.js)）交付，由 Host `info.toaster` 能力门控制；禁用后对文件窗口、AI 列、预览列与 `panelState` 零影响，全部 `toaster*` RPC 返回 `{ ok: false, disabled: true, error }`。UI 层通过 [src/chunks/toaster.js](../../../src/chunks/toaster.js) 打包为按需分块 `client-toaster.js`（导出 `ToasterRail`、`ToasterPopover`、`ToasterManagerModal`、`ToasterWizardModal`、`ToasterWheel` 与 `TOASTER_CSS`）。
 
@@ -37,10 +37,11 @@
 
 ---
 
-## 3. Client 模块（`src/toaster/` 12 个文件）
+## 3. Client 模块（`src/toaster/` 13 个文件）
 
 | 模块 | 公开入口与职责 |
 | :--- | :--- |
+| [float-bounds.js](../../../src/toaster/float-bounds.js) | 纯浮窗边界与事件生命周期辅助：`clampFloatBounds`（将非模态管理/向导浮窗位置与宽高钳制在视口内）与 `attachWindowPointerDrag`（统一托管 `pointermove`/`pointerup`/`pointercancel`/`blur`/卸载清理） |
 | [icons.js](../../../src/toaster/icons.js) | 16 组 SF 线性 SVG 图标映射（`TOASTER_SVG_ICON_KEYS`、`renderToasterGlyph`、兼容旧版 Emoji）与 9 组通用线框图标（`renderToasterChromeSvg`） |
 | [presets.js](../../../src/toaster/presets.js) | 模型档位 `WIZARD_MODEL_TIERS`、路径占位符、提示词模板与 2 步向导草稿映射（`draftToToasterPayload`） |
 | [state.js](../../../src/toaster/state.js) | 纯视图模型：`TOASTER_LED_SPECS` 7 态调色板、`resolveToasterLedAndStatus`、`selectTopbarCapsules`（`TOPBAR_MAX_INLINE = 4`）、`railWidthForColumns`（`56 / 98 / 140`）、`toasterAccentInk`（Rec.709 浅色压深）、`cardMatchesExtensions`、`folderWatchersIndex` / `folderWatchersForPath`、`combinedDockItems`、`buildPopoverModel`、`playToasterChime` |

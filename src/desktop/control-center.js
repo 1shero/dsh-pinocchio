@@ -1,6 +1,6 @@
 // macOS Control Center popover for Desktop Shell (Layer 2).
 // Houses appearance (Dark/Light/System), material (Glass/Solid), wallpaper shortcut,
-// window layout persistence, local cache stats/clear, reduced motion, debug/selftest & Exit Desktop.
+// window layout persistence, local cache stats/clear, reduced motion, debug & Exit Desktop.
 import { exitDesktopSvg } from '../ui/chrome-icons.js'
 import { usePresence } from '../ui/presence.js'
 import { WALLPAPER_PRESETS } from './wallpaper-state.js'
@@ -29,7 +29,6 @@ export function createControlCenter(deps) {
   const onClearCache = typeof deps.onClearCache === 'function' ? deps.onClearCache : () => {}
   const onToggleReducedMotion = typeof deps.onToggleReducedMotion === 'function' ? deps.onToggleReducedMotion : () => {}
   const onToggleDebug = typeof deps.onToggleDebug === 'function' ? deps.onToggleDebug : () => {}
-  const onRunSelfTest = typeof deps.onRunSelfTest === 'function' ? deps.onRunSelfTest : () => {}
   const closeDesktop = typeof deps.closeDesktop === 'function' ? deps.closeDesktop : () => {}
   const onClose = typeof deps.onClose === 'function' ? deps.onClose : () => {}
   const useEffectSafe = React && typeof React.useEffect === 'function' ? React.useEffect : null
@@ -71,7 +70,6 @@ export function createControlCenter(deps) {
     const cacheClearing = Boolean(props && props.cacheClearing)
     const effectiveReducedMotion = Boolean(props && props.effectiveReducedMotion)
     const debug = Boolean(props && props.debug)
-    const selftestAvailable = Boolean(props && props.selftestAvailable)
 
     const appearanceHint =
       effectiveAppearance === 'light'
@@ -261,22 +259,10 @@ export function createControlCenter(deps) {
         h(
           'div',
           { className: 'fm-cc-row' },
-          h('span', null, selftestAvailable ? '调试日志 & 自检' : '调试日志'),
+          h('span', null, '调试日志'),
           h(
             'div',
             { className: 'fm-cc-row-acts' },
-            selftestAvailable
-              ? h(
-                  'button',
-                  {
-                    type: 'button',
-                    className: 'fm-cc-mini-btn',
-                    'data-fm-cc-selftest': '1',
-                    onClick: () => onRunSelfTest(),
-                  },
-                  '运行自检',
-                )
-              : null,
             h('button', {
               type: 'button',
               role: 'switch',

@@ -2,9 +2,6 @@
     - id: pinocchio
       name: 'dsh-pinocchio'
       config: {}
-    - id: pinocchio-selftest
-      name: 'dsh-pinocchio/selftest'
-      config: {}
     # Image thumbnails only (no shell icons yet). Memory probe stays on while we
     # watch for growth; disable this entry to fall back to glyphs.
     - id: pinocchio-thumbs

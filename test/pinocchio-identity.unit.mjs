@@ -125,11 +125,10 @@ test('package.json declares dsh-pinocchio metadata, split dependencies, and rele
   }
 })
 
-test('cordis.patch.yml registers all 10 pinocchio entries without legacy names', () => {
+test('cordis.patch.yml registers all 9 pinocchio entries without legacy names', () => {
   const patch = readRel('cordis.patch.yml')
   const expected = [
     ['pinocchio', 'dsh-pinocchio'],
-    ['pinocchio-selftest', 'dsh-pinocchio/selftest'],
     ['pinocchio-thumbs', 'dsh-pinocchio/thumbs'],
     ['pinocchio-preview', 'dsh-pinocchio/preview'],
     ['pinocchio-ai', 'dsh-pinocchio/ai'],

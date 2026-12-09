@@ -318,7 +318,6 @@ await test('P0-3: dragging files onto topbar Trash button and Trash window calls
     TOAST_CSS: '',
     DROP_CSS: '',
     toggleDebug: () => {},
-    runSelfTest: async () => {},
     cycleWallpaper: () => {},
     closeDesktop: () => {},
     openTrashWindow: () => {},

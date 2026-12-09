@@ -34,7 +34,7 @@
 
 LLM 拥有几十万至百万 Token 的上下文与吞吐能力，但人脑的硬约束截然相反：**舒适并行记忆只有 1–7 项，高信息密度即时阅读上限约 100–300 字，视觉与空间识别远强于面对空白框从零回忆，且每一次组织输入本身都在消耗人脑上下文。** 随着模型越来越强，仅靠一个空白聊天框所能有效调动的能力占比反而越来越低。
 
-**匹诺曹桌面（DSH Pinocchio）** 在 DeepSeek Harness 内部种入一套原生桌面、多窗文件工作台与 10 个可独立开关的增强模块，试图在**文件所在处**为「人脑 ↔ LLM」做好**双向阻抗匹配**：
+**匹诺曹桌面（DSH Pinocchio）** 在 DeepSeek Harness 内部种入一套原生桌面、多窗文件工作台与 9 个可独立开关的增强模块，试图在**文件所在处**为「人脑 ↔ LLM」做好**双向阻抗匹配**：
 
 - **下行（LLM → 人脑）· 可追溯的降维压缩**：把多项目并发状态、几十轮长对话、整座目录与跨文件依赖，主动压缩并结构化进人脑的舒适带宽内；同时守住安全底线——**压缩越极致，越必须一键穿透回原文、精确行号与 Diff**，涉及变更与权限的决策绝不越权自动批准。
 - **上行（人脑 → LLM）· 专业化升维放大**：让目录与文件原地即上下文（不必先建工作区、再描述路径），把重复性、确定性的 Prompt 从前台对话框请到后台，固化为图标、拖拽、语义布局等可见操作把手——把「从空白框想 Prompt」转化为「一眼识别并触发」。
@@ -207,14 +207,13 @@ dsh plugin --profile web add github:1shero/dsh-pinocchio
 ## 技术参考与排查（展开查看）
 
 <details>
-<summary><b>可独立开关的 10 个组件（cordis.patch.yml）</b></summary>
+<summary><b>可独立开关的 9 个组件（cordis.patch.yml）</b></summary>
 
-`cordis.patch.yml` 在宿主中注册了以下 10 个 Cordis 组件条目，可在 DSH 插件管理器中按需单独启用或禁用：
+`cordis.patch.yml` 在宿主中注册了以下 9 个 Cordis 组件条目，可在 DSH 插件管理器中按需单独启用或禁用：
 
 | 组件 ID | 包导出入口 | 职责说明 | 关闭后的表现 |
 | :--- | :--- | :--- | :--- |
 | `pinocchio` | `dsh-pinocchio` | 主插件：桌面、多窗口、文件内核、本地回收站与通知中心 | 整个桌面入口与核心面板消失 |
-| `pinocchio-selftest` | `dsh-pinocchio/selftest` | UI 自动化自检按钮（在临时目录运行测试夹具并自动清理） | 顶栏不显示「自检」入口 |
 | `pinocchio-thumbs` | `dsh-pinocchio/thumbs` | 图片缩略图与系统/EXE 图标提取管线 | 文件与桌面图标回退为内置矢量字形 |
 | `pinocchio-preview` | `dsh-pinocchio/preview` | 右侧多格式文件预览栏（文本/代码/Markdown/图片/PDF/Office/归档） | 工具栏隐藏预览切换按钮，Host 拒绝预览请求 |
 | `pinocchio-ai` | `dsh-pinocchio/ai` | 窗口内嵌 AI 对话面板、长会话治理、时间线与顺便问浮窗 | 隐藏 AI 面板按钮与输入框，窗口退化为纯文件管理器 |
@@ -233,7 +232,7 @@ dsh plugin --profile web add github:1shero/dsh-pinocchio
 dsh-pinocchio/
 ├── index.js                   # Host 入口：插件生命周期、183 个 RPC 分发与鉴权
 ├── build.mjs                  # esbuild 客户端构建脚本（主包 + 7 个按需懒加载分块）
-├── cordis.patch.yml           # 10 个可开关 Cordis 组件注册清单
+├── cordis.patch.yml           # 9 个可开关 Cordis 组件注册清单
 ├── client.js                  # 预构建客户端主包（与 7 个 client-*.js 分块一并提交以支持免编译直装）
 ├── client-*.js                # shiki / katex / prism / toaster / workspace-manager / theme-light / ui-overlays
 ├── lib/                       # Host 模块（文件内核、缓存、依赖解析、PDF/Office、AI 治理、棱镜、溯流等）

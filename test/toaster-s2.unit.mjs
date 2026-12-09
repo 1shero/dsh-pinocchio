@@ -1634,7 +1634,6 @@ try {
       TOAST_CSS: '',
       DROP_CSS: '',
       toggleDebug: () => {},
-      runSelfTest: () => {},
       cycleWallpaper: () => {},
       closeDesktop: () => {},
       openTrashWindow: () => {},

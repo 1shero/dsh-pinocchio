@@ -19,7 +19,7 @@ desktop 桌面容器（.fm-root，承载壁纸与四态外观主题）
 | 术语 | 含义与对应 DOM / 模块 |
 | :--- | :--- |
 | **顶部菜单栏** / `topbar` | 桌面顶部固定 32px 控制栏（`.fm-topbar`）：左侧包含品牌控制中心按钮、停靠态工作区入口与最小化窗口胶囊（`inlineMinimized`）；右侧集成面包机胶囊（`pinocchio-toaster`）、余额胶囊（`pinocchio-balance`）、工作区总管开关（`pinocchio-workspace-manager`）及绑定通知中心抽屉入口的日期时钟。外壳 Chrome 统一禁选文字，仅弹窗内文本输入框保持可编辑选中。 |
-| **控制中心** / `ControlCenter` | 点击顶栏最左侧品牌徽标弹出的 macOS 风格系统设置浮层（`src/desktop/control-center.js`，通过 `ui-overlays` 分块按需加载），收纳深色/浅色/跟随系统（`appearance`）、实体石墨/磨玻璃（`wmTheme`）、壁纸快速预设与入口、跨刷新窗口持久化（`persistWindows`）、本地缓存统计与清理、减弱动态效果（`reducedMotionMode`）、调试/自检开关与「退出桌面」。 |
+| **控制中心** / `ControlCenter` | 点击顶栏最左侧品牌徽标弹出的 macOS 风格系统设置浮层（`src/desktop/control-center.js`，通过 `ui-overlays` 分块按需加载），收纳深色/浅色/跟随系统（`appearance`）、实体石墨/磨玻璃（`wmTheme`）、壁纸快速预设与入口、跨刷新窗口持久化（`persistWindows`）、本地缓存统计与清理、减弱动态效果（`reducedMotionMode`）、调试日志开关与「退出桌面」。 |
 | **通知中心** / `Notification Center` | 由右上角实时浮窗栈 `.fm-file-ops`（`src/ui/notification-center.js` + `src/ui/file-op-toast.js`）与右侧无边框滑动抽屉 `NotificationCenterDrawer`（`src/desktop/notification-center-drawer.js`，`ui-overlays` 分块）共同组成；底层通过 Host `notifications/notifications.db`（`lib/notification-store.js`）持久化提醒设置、未读 AI 回复结构化摘要与交互历史。 |
 | **盘符栏** / `drive bar` | 桌面画布上方横向条带（`.fm-drives`），包含「回收站」（空/满双态切换，支持文件直接拖入回收与单击聚焦复用）及本地盘符按钮（单击新开文件夹窗口）。 |
 | **桌面叠放** / `Stacks` | 当桌面启用按文件类别叠放时（`src/desktop/desktop-stacks.js`），桌面同类散落文件收拢为带堆栈图标与数量的叠放组，支持原位或 FLIP 展开浏览并受独立 4 档桌面缩放驱动。 |

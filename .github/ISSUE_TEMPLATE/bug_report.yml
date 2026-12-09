@@ -57,7 +57,6 @@ body:
       label: 涉及组件（可多选）/ Affected Components
       options:
         - label: pinocchio（桌面 / 窗口 / 文件浏览 / 通知中心）
-        - label: pinocchio-selftest（UI 自动化自检）
         - label: pinocchio-thumbs（缩略图与系统/EXE 图标）
         - label: pinocchio-preview（文件预览 / PDF / Office）
         - label: pinocchio-ai（窗口 AI 面板 / 阶段章节 / 顺便问）

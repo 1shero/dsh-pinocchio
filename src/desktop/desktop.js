@@ -50,7 +50,6 @@ export function createDesktop(deps) {
   const TOAST_CSS = deps.TOAST_CSS
   const DROP_CSS = deps.DROP_CSS
   const toggleDebug = deps.toggleDebug
-  const runSelfTest = deps.runSelfTest
   const cycleWallpaper = deps.cycleWallpaper
   const wallpaperPanel = deps.wallpaperPanel || null
   const copyText = typeof deps.copyText === 'function' ? deps.copyText : () => Promise.resolve(false)
@@ -1659,7 +1658,6 @@ export function createDesktop(deps) {
             cacheClearing: Boolean(snapshot.cacheClearing),
             effectiveReducedMotion,
             debug: Boolean(snapshot.debug),
-            selftestAvailable: Boolean(snapshot.info && snapshot.info.selftest),
           })
         : null,
       wallpaperPanel && typeof wallpaperPanel.WallpaperControl === 'function'

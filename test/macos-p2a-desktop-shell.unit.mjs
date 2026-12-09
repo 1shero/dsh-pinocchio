@@ -512,7 +512,6 @@ test('T6-control-center: renders all locked controls and invokes callbacks inclu
       motionToggled += 1
     },
     onToggleDebug: () => {},
-    onRunSelfTest: () => {},
     closeDesktop: () => {
       exited += 1
     },
@@ -529,7 +528,6 @@ test('T6-control-center: renders all locked controls and invokes callbacks inclu
     cacheClearing: false,
     effectiveReducedMotion: false,
     debug: false,
-    selftestAvailable: true,
   })
   const text = JSON.stringify(tree)
   for (const label of [
@@ -574,7 +572,7 @@ test('T6-topbar-clock-and-min-tray: 32px topbar has max 3+N minimize capsules, C
     active: true,
     loading: false,
     error: null,
-    info: { desktop: 'D:\\Desktop', drives: [{ name: 'C:', path: 'C:\\' }], workspaceManager: true, selftest: true },
+    info: { desktop: 'D:\\Desktop', drives: [{ name: 'C:', path: 'C:\\' }], workspaceManager: true },
     desktop: { path: 'D:\\Desktop', entries: [] },
     windows: [
       { id: 'w1', kind: 'folder', title: 'Alpha', path: 'D:\\Alpha', minimized: true },
@@ -623,7 +621,6 @@ test('T6-topbar-clock-and-min-tray: 32px topbar has max 3+N minimize capsules, C
     TOAST_CSS: '',
     DROP_CSS: '',
     toggleDebug: () => {},
-    runSelfTest: () => {},
     cycleWallpaper: () => {},
     closeDesktop: () => {},
     openTrashWindow: () => {},
@@ -1370,7 +1367,6 @@ test('R6-wallpaper-popover-anchor: detached WallpaperControl mounts under .fm-ro
     TOAST_CSS: '',
     DROP_CSS: '',
     toggleDebug: () => {},
-    runSelfTest: () => {},
     cycleWallpaper: () => {},
     closeDesktop: () => {},
     openTrashWindow: () => {},
@@ -1439,7 +1435,6 @@ test('R7-eager-pin-flip-balance-bubbles: eager CSS keeps pin/flip/balance-bubble
     TOAST_CSS: '',
     DROP_CSS: '',
     toggleDebug: () => {},
-    runSelfTest: () => {},
     cycleWallpaper: () => {},
     closeDesktop: () => {},
     openTrashWindow: () => {},
@@ -1612,7 +1607,6 @@ test('R9-desktop-stacks-integration: marquee ignores stack hits, stale expandedS
     TOAST_CSS: '',
     DROP_CSS: '',
     toggleDebug: () => {},
-    runSelfTest: () => {},
     cycleWallpaper: () => {},
     closeDesktop: () => {},
     openTrashWindow: () => {},
@@ -1878,7 +1872,6 @@ test('QA4-stack-z-index-and-topbar-order: .fm-grid isolates stacks below windows
     TOAST_CSS: '',
     DROP_CSS: '',
     toggleDebug: () => {},
-    runSelfTest: () => {},
     cycleWallpaper: () => {},
     closeDesktop: () => {},
     openTrashWindow: () => {},

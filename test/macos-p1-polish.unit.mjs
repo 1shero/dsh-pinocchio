@@ -665,7 +665,6 @@ test('Polish-3e: desktop trash icon, drives bar, and topbar suppress desktop bla
     TOAST_CSS: '',
     DROP_CSS: '',
     toggleDebug: () => {},
-    runSelfTest: () => {},
     cycleWallpaper: () => {},
     closeDesktop: () => {},
     openTrashWindow: () => {},

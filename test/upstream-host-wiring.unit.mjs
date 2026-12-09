@@ -70,7 +70,7 @@ async function testComponentToggleAndManifests() {
 
   const releaseScript = fs.readFileSync(path.join(pkgRoot, 'scripts', 'build-release.mjs'), 'utf8')
   assert.ok(releaseScript.includes('pinocchio-upstream'), 'build-release.mjs documents upstream component')
-  assert.ok(releaseScript.includes('十个条目'), 'build-release.mjs updates total component count to 10')
+  assert.ok(releaseScript.includes('九个条目'), 'build-release.mjs documents all 9 components')
 
   const checkImports = fs.readFileSync(path.join(pkgRoot, 'scripts', 'check-imports.mjs'), 'utf8')
   assert.ok(checkImports.includes("['upstream', 2]"), 'check-imports.mjs registers upstream at Layer 2')

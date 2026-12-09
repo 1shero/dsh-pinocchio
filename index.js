@@ -33,8 +33,6 @@ import { createFolderStatsManager } from './lib/folder-stats.js'
 import { createSessionTrash } from './lib/session-trash.js'
 import { createSessionTransferService } from './lib/session-transfer.js'
 import { createWorkspaceRelocateService } from './lib/workspace-relocate.js'
-import { selftestEnabled, selftestPrepare, selftestCleanup, selftestDisarm } from './lib/selftest-fixtures.js'
-import { selftestActive } from './lib/selftest-component.js'
 import { makeImage, makeThumb, thumbsActive, thumbsError, thumbsReady } from './lib/thumbs.js'
 import { classifyPreview, previewActive, readTextLineWindow, textReadLimit } from './lib/preview.js'
 import { aiActive } from './lib/ai.js'
@@ -2094,14 +2092,6 @@ async function dispatch(action, payload) {
       await notifyToasterFileMutation(syncDetail)
       return { ok: true, label: entry.label, paths: touched, moved: syncDetail.moved }
     }
-    case 'selftestPrepare': {
-      return selftestPrepare()
-    }
-    case 'selftestCleanup': {
-      const cleaned = selftestCleanup()
-      if (body.disarm) selftestDisarm()
-      return cleaned
-    }
     case 'info': {
       const env = roots()
       let drives = env.drives
@@ -2122,14 +2112,12 @@ async function dispatch(action, payload) {
       } catch {
         /* Trash presence probe is best effort. */
       }
-      // `selftest` lets the client run its scripted UI checks once, when armed.
       return {
         ...env,
         drives,
         node: process.version,
         dataDirectory: DATA_DIR,
         trashHasItems,
-        selftest: selftestActive(),
         thumbs: thumbsActive(),
         shellIcons: thumbsActive(),
         preview: previewActive(),

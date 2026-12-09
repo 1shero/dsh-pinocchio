@@ -11,8 +11,6 @@ Thumbs.db
 /client.next.js
 /client-*.next.js
 
-/.selftest
-
 /.thumbs-off
 
 # 发布产物（可用 `npm run release` 重新生成）

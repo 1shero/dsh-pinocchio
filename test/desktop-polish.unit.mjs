@@ -165,7 +165,6 @@ function makeMemoryStorage(initial = {}) {
     TOAST_CSS: '',
     DROP_CSS: '',
     toggleDebug: () => {},
-    runSelfTest: async () => {},
     cycleWallpaper: () => {},
     closeDesktop: () => {},
     openTrashWindow: () => {

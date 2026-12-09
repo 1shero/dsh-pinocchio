@@ -176,7 +176,6 @@ await test('Desktop renders WindowFrames in stable DOM order while flipping CSS 
     TOAST_CSS: '',
     DROP_CSS: '',
     toggleDebug: () => {},
-    runSelfTest: () => {},
     cycleWallpaper: () => {},
     closeDesktop: () => {},
     openTrashWindow: () => {},

@@ -32,7 +32,6 @@
     "./icon": "./icon.svg",
     "./package.json": "./package.json",
     "./locale/*.json": "./locale/*.json",
-    "./selftest": "./lib/selftest-component.js",
     "./thumbs": "./lib/thumbs-component.js",
     "./preview": "./lib/preview-component.js",
     "./ai": "./lib/ai-component.js",

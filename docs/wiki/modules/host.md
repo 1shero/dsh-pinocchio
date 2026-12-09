@@ -17,18 +17,17 @@
 
 | 角色 | 所在模块 | 说明 |
 | :--- | :--- | :--- |
-| Cordis 入口与 10 个组件 | [index.js](../../../index.js)、[cordis.patch.yml](../../../cordis.patch.yml)、[package.json](../../../package.json)、[lib/*-component.js](../../../lib/selftest-component.js) | `index.js` 顶层仅硬声明 `export const inject = ['webServer']`，业务能力经 `ctx.get(...)` 动态获取；`cordis.patch.yml` 注册 `pinocchio` 及 9 个可选组件 |
+| Cordis 入口与 9 个组件 | [index.js](../../../index.js)、[cordis.patch.yml](../../../cordis.patch.yml)、[package.json](../../../package.json)、[lib/*-component.js](../../../lib/thumbs-component.js) | `index.js` 顶层仅硬声明 `export const inject = ['webServer']`，业务能力经 `ctx.get(...)` 动态获取；`cordis.patch.yml` 注册 `pinocchio` 及 8 个可选组件 |
 | HTTP 传输层（5 类 / 11 条精确路由） | [lib/http-routes.js](../../../lib/http-routes.js) | 以 `kind: 'exact'` 向 `ctx.webServer` 注册 `/api/pinocchio/{rpc,pdf,wallpaper,upload}` 与 7 条 `/api/pinocchio/bundle/<name>.js` 分块路由（参见 [host-and-transport](../host-and-transport.md)） |
 | 动作目录与分发校验 | [lib/action-catalog.js](../../../lib/action-catalog.js)、[index.js](../../../index.js) | `ACTION_NAMES` 冻结 **183** 个动作；`dispatch` 先校验 `hasAction(action)`，执行后记脱敏 `opLog` 并按 `mutationScope` 失效工作区缓存 |
 | 持久化数据目录 | `%LOCALAPPDATA%\dsh-pinocchio\`（非 Windows 回退 `~/.local/share/dsh-pinocchio/`） | 存放 `log.jsonl`、`settings.json`、`trash/`、`wallpapers/`、`notifications/notifications.db`、`ai-usage-ledger.db`、`ai-panel/sidechat-sessions.json`、`balance-usage*.json`、`internal-workspace/`、`supervisor/`、`toaster/`（`toasters/<cardDir>/toaster.json`、`runtime-state.json`、`placements.json`、`dock.json`、`ledger.json`、`batches.json`）、`prism/prism.db`、`upstream/` |
 | 可清理缓存根目录 | [lib/cache.js](../../../lib/cache.js)（默认 `<packageRoot>/cache/`，可配 `settings.cache.dir` 或 `FM_CACHE_DIR`） | 存放 `pic/`、`pdf/`、`ico/`、`thumb/`、`summary/`（含 `turn-summaries.db`）、`briefing/`、`prism/`（`prism-cache.db`）；清空缓存不影响用户配置与账本 |
 
-### 10 个 Cordis 组件清单（[cordis.patch.yml](../../../cordis.patch.yml)）
+### 9 个 Cordis 组件清单（[cordis.patch.yml](../../../cordis.patch.yml)）
 
 | Cordis ID | Package 导出名 | Host 组件入口 | 停用影响 |
 | :--- | :--- | :--- | :--- |
 | `pinocchio` | `dsh-pinocchio` | [index.js](../../../index.js) | 主插件路由、RPC 调度与侧栏入口 |
-| `pinocchio-selftest` | `dsh-pinocchio/selftest` | [lib/selftest-component.js](../../../lib/selftest-component.js) | 关闭 UI 自检与临时夹具准备 |
 | `pinocchio-thumbs` | `dsh-pinocchio/thumbs` | [lib/thumbs-component.js](../../../lib/thumbs-component.js) | 仅退化为字形图标，停用 Sharp 缩略图与内存探针 |
 | `pinocchio-preview` | `dsh-pinocchio/preview` | [lib/preview-component.js](../../../lib/preview-component.js) | 移除预览列与 `▤` 开关，拒绝 `preview` 等动作 |
 | `pinocchio-ai` | `dsh-pinocchio/ai` | [lib/ai-component.js](../../../lib/ai-component.js) | 移除嵌入式 AI 面板、标签栏与会话交互 |
@@ -51,8 +50,8 @@
   - `/api/pinocchio/upload`（`POST`）：浏览器外部拖入文件流式上传，上限 `MAX_UPLOAD_BYTES = 2 GB`（超限 `413`），`resolveUploadTarget` 拦截路径穿越/盘符/非法字符与空字节（`400`），写入 `.part` 临时文件后原子 `rename` 落盘，并触发 `onUploaded` 失效工作区缓存；
   - `/api/pinocchio/bundle/<name>.js`（`GET`/`HEAD`）：严格白名单分发 `CHUNK_NAMES`（`shiki`、`katex`、`prism`、`toaster`、`workspace-manager`、`theme-light`、`ui-overlays`）产出文件 `client-<name>.js`，附 Weak ETag 与 `304 Not Modified` 支持。
 - **[lib/action-catalog.js](../../../lib/action-catalog.js)**：
-  - `ACTION_NAMES` 冻结 **183** 个 RPC 动作，由 `scripts/check-action-catalog.mjs` 与 `index.js` 唯一 `switch (action)` 双向比对；
-  - `FILE_MUTATION_SCOPE` / `mutationScope(action)` 登记 **19** 个文件变更动作的缓存失效粒度：8 项局部路径失效 `'paths'`（`newFolder`、`newFile`、`rename`、`batchRename`、`paste`、`trash`、`copy`、`archive`）与 11 项全量失效 `'all'`（`trashRestore`、`trashDelete`、`trashEmpty`、`undo`、`redo`、`supervisorOrganizeFiles`、`supervisorChatWithdraw`、`toasterOutputs`、`workspaceRelocateStart`、`selftestPrepare`、`selftestCleanup`）；
+  - `ACTION_NAMES` 冻结 **181** 个 RPC 动作，由 `scripts/check-action-catalog.mjs` 与 `index.js` 唯一 `switch (action)` 双向比对；
+  - `FILE_MUTATION_SCOPE` / `mutationScope(action)` 登记 **17** 个文件变更动作的缓存失效粒度：8 项局部路径失效 `'paths'`（`newFolder`、`newFile`、`rename`、`batchRename`、`paste`、`trash`、`copy`、`archive`）与 9 项全量失效 `'all'`（`trashRestore`、`trashDelete`、`trashEmpty`、`undo`、`redo`、`supervisorOrganizeFiles`、`supervisorChatWithdraw`、`toasterOutputs`、`workspaceRelocateStart`）；
   - `summarizeAction(action, body)` 对日志记录统一脱敏，不将上传 Base64、AI 正文、搜索词、API Key（`balanceKeySave` 仅记 `{ remove, hasValue }`）、Prism/Upstream Prompt 或选区原文写入 `log.jsonl`。
 
 ### 3.2 内核文件系统、回收站、文件任务、归档与统计
@@ -75,7 +74,6 @@
 - **[lib/shared-session-list.js](../../../lib/shared-session-list.js)**：Host 侧共享 `sessionController.list` 缓存（`800ms` TTL + 在途请求去重），`createSharedSessionProxy` 仅拦截 `list()` 方法并保留宿主对象原生私有字段与 getter 绑定。
 - **[lib/internal-workspaces.js](../../../lib/internal-workspaces.js)**：管理统一嵌套内部工作区树 `<DATA_DIR>/internal-workspace`（根工作区 **「匹诺曹桌面（内部）」**，下挂子工作区 `supervisor`「AI 总管」、`toaster`「面包机」、`prism`「棱镜」、`temp`「临时与试运行」，同时兼容历史 `supervisor-router` 与 `toaster-runs`）；默认从公开工作区列表与会话统计隐藏（受 `settings.ai.showInternalWorkspaces` 控制），并提供 `disposeDisposableSession` 与 `archiveAndTrimSessions` 清理临时目录并标记 `purged-sessions.json` 避免进入用户回收站。
 - **[lib/folder-picker.js](../../../lib/folder-picker.js)**：按需启动的原生 OS 目录选择器（`pickDirectory`）：Windows 通过 PowerShell `-STA` 调用现代资源管理器 `IFileOpenDialog`（`FOS_PICKFOLDERS`）并回退 WinForms，macOS 使用 `osascript`，Linux 回退 `zenity` / `kdialog`；无常驻进程。
-- **[lib/selftest-fixtures.js](../../../lib/selftest-fixtures.js)**：受根目录 `.selftest` 开关保护，仅在操作系统 `os.tmpdir()` 下创建/清理 `dsh-fm-selftest-*` 临时夹具目录。
 
 ### 3.4 媒体预览、图标与缩略图管线
 
