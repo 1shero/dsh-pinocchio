@@ -39,6 +39,7 @@ function snapshotTools(rows) {
       name: row.name,
       arguments: row.arguments,
       result: row.result,
+      error: row.error,
       status: row.status,
     })
   }
@@ -56,6 +57,7 @@ function sameTools(rows, tools) {
     if (row.name !== tool.name) return false
     if (row.arguments !== tool.arguments) return false
     if (row.result !== tool.result) return false
+    if (row.error !== tool.error) return false
     if (row.status !== tool.status) return false
   }
   return true

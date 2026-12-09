@@ -164,14 +164,6 @@ export function createComposerAttachments(deps) {
         })
         continue
       }
-      if (mediaType.indexOf('image/') === 0 && !isImage) {
-        rejected.push({
-          name,
-          code: 'UNSUPPORTED_TYPE',
-          error: '图片「' + name + '」类型不支持（仅 PNG/JPEG/WebP/GIF）',
-        })
-        continue
-      }
       const size = Number(file && file.size) || 0
       const maxBytes = isImage ? limits.maxImageBytes : limits.maxFileBytes || CLIENT_IMAGE_LIMITS.maxFileBytes
       if (size > maxBytes) {

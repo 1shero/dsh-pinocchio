@@ -1026,8 +1026,21 @@ export function createWorkspaceSupervisorView(deps) {
     const suppressClickRef = React.useRef(false)
     const pointerDownOnItemRef = React.useRef(false)
     const marqueeRef = React.useRef(null)
+    const resizeCleanupRef = React.useRef(null)
     const badgeRef = React.useRef(null)
     const badgeMoveRef = React.useRef(null)
+
+    React.useEffect(
+      () => () => {
+        if (marqueeRef.current && typeof marqueeRef.current.cleanup === 'function') {
+          marqueeRef.current.cleanup()
+        }
+        if (typeof resizeCleanupRef.current === 'function') {
+          resizeCleanupRef.current()
+        }
+      },
+      [],
+    )
 
     function changeSelection(ids, anchor) {
       props.onSelectionChange(Array.isArray(ids) ? ids : [], anchor === undefined ? null : anchor)
@@ -1448,6 +1461,8 @@ export function createWorkspaceSupervisorView(deps) {
         state.frame = 0
         document.removeEventListener('pointermove', onMove)
         document.removeEventListener('pointerup', cleanup)
+        document.removeEventListener('pointercancel', cleanup)
+        if (typeof window !== 'undefined') window.removeEventListener('blur', cleanup)
         if (box.parentNode) box.parentNode.removeChild(box)
         if (state.moved) suppressClickRef.current = true
         document.body.style.userSelect = previousSelect
@@ -1456,6 +1471,8 @@ export function createWorkspaceSupervisorView(deps) {
       marqueeRef.current = { cleanup }
       document.addEventListener('pointermove', onMove)
       document.addEventListener('pointerup', cleanup, { once: true })
+      document.addEventListener('pointercancel', cleanup, { once: true })
+      if (typeof window !== 'undefined') window.addEventListener('blur', cleanup, { once: true })
       state.frame = requestAnimationFrame(tick)
     }
 
@@ -1664,6 +1681,9 @@ export function createWorkspaceSupervisorView(deps) {
     function startColumnResize(event, key) {
       const column = columnDef(key)
       if (!column) return
+      if (typeof resizeCleanupRef.current === 'function') {
+        resizeCleanupRef.current()
+      }
       resizingRef.current = true
       beginColumnResize(event, {
         startWidth: columnStateRef.current.widths[key] || column.width,
@@ -1675,9 +1695,16 @@ export function createWorkspaceSupervisorView(deps) {
       // gesture ends so persistence keeps the same cadence as before.
       const save = () => {
         resizingRef.current = false
+        resizeCleanupRef.current = null
         window.removeEventListener('pointerup', save, true)
         window.removeEventListener('pointercancel', save, true)
         saveColumnState(storage, columnStateRef.current)
+      }
+      resizeCleanupRef.current = () => {
+        resizingRef.current = false
+        resizeCleanupRef.current = null
+        window.removeEventListener('pointerup', save, true)
+        window.removeEventListener('pointercancel', save, true)
       }
       window.addEventListener('pointerup', save, true)
       window.addEventListener('pointercancel', save, true)

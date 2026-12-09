@@ -474,6 +474,7 @@ export function createAiUnitView(deps) {
       }
       if (releasePin) setSmoothPinKey('')
     }
+    React.useEffect(() => () => cancelSmoothGlide(false), [])
     const [changedMetaTick, bumpChangedMetaTick] = React.useState(0)
     const [summaryTick, bumpSummaryTick] = React.useState(0)
     const [phaseTick, bumpPhaseTick] = React.useState(0)
@@ -4654,18 +4655,7 @@ export function createAiUnitView(deps) {
         setSearchOpen((prev) => !prev)
         return
       }
-      if (!bookmarkDrawerEnabled) return
       const key = String(event.key || '')
-      if (
-        !isEditableKeyTarget(event.target) &&
-        ((key === '[' && !event.ctrlKey && !event.metaKey && !event.altKey) ||
-          (key === '\\' && (event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey))
-      ) {
-        event.preventDefault()
-        event.stopPropagation()
-        setTimelineMode((prev) => !prev)
-        return
-      }
       if (key === 'Escape') {
         if (organizeModal) {
           event.preventDefault()
@@ -4685,11 +4675,22 @@ export function createAiUnitView(deps) {
           setSearchOpen(false)
           return
         }
-        if (timelineMode && drawerLayout.mode === 'overlay' && !drawerEditMode) {
+        if (bookmarkDrawerEnabled && timelineMode && drawerLayout.mode === 'overlay' && !drawerEditMode) {
           event.preventDefault()
           event.stopPropagation()
           setTimelineMode(false)
         }
+        return
+      }
+      if (!bookmarkDrawerEnabled) return
+      if (
+        !isEditableKeyTarget(event.target) &&
+        ((key === '[' && !event.ctrlKey && !event.metaKey && !event.altKey) ||
+          (key === '\\' && (event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey))
+      ) {
+        event.preventDefault()
+        event.stopPropagation()
+        setTimelineMode((prev) => !prev)
       }
     }
     return h(

@@ -491,10 +491,12 @@ export function createSupervisorChatView(deps = {}) {
       if (existing) return String(existing)
       if (!rpc) return ''
       if (ensureSessionPromiseRef.current) return ensureSessionPromiseRef.current
+      const startSeq = chatStateSeqRef.current
       const pending = Promise.resolve(rpc('supervisorChatSessions', { op: 'ensure' }))
         .then((res) => {
-          const sid = res && res.sessionId ? String(res.sessionId) : ''
-          if (sid && mountedRef.current) {
+          if (!res || res.ok === false) return ''
+          const sid = res.sessionId ? String(res.sessionId) : ''
+          if (sid && mountedRef.current && chatStateSeqRef.current === startSeq) {
             chatStateSeqRef.current += 1
             chatSessionsSeqRef.current += 1
             chatStateRef.current = Object.assign({}, chatStateRef.current, { sessionId: sid })
@@ -504,7 +506,9 @@ export function createSupervisorChatView(deps = {}) {
         })
         .catch(() => '')
         .finally(() => {
-          ensureSessionPromiseRef.current = null
+          if (ensureSessionPromiseRef.current === pending) {
+            ensureSessionPromiseRef.current = null
+          }
         })
       ensureSessionPromiseRef.current = pending
       return pending
@@ -1515,6 +1519,7 @@ export function createSupervisorChatView(deps = {}) {
       setSessionsBusyId(targetSessionId)
       try {
         const res = await rpc('supervisorChatSessions', { op: 'switch', sessionId: targetSessionId })
+        if (!mountedRef.current) return
         chatStateSeqRef.current += 1
         chatSessionsSeqRef.current += 1
         if (res && typeof res === 'object') {
@@ -1534,9 +1539,9 @@ export function createSupervisorChatView(deps = {}) {
         setChatError(null)
         await loadChatState()
       } catch (error) {
-        setTip(String((error && error.message) || error || '切换会话失败'))
+        if (mountedRef.current) setTip(String((error && error.message) || error || '切换会话失败'))
       } finally {
-        setSessionsBusyId('')
+        if (mountedRef.current) setSessionsBusyId('')
       }
     }
 

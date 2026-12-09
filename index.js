@@ -2218,12 +2218,16 @@ async function dispatch(action, payload) {
       try {
         const fileTrash = await trash.list()
         if (Array.isArray(fileTrash) && fileTrash.length > 0) trashHasItems = true
-        else if (sessionTrash && typeof sessionTrash.list === 'function') {
-          const sessTrash = await sessionTrash.list()
-          if (Array.isArray(sessTrash) && sessTrash.length > 0) trashHasItems = true
-        }
       } catch {
         /* Trash presence probe is best effort. */
+      }
+      if (!trashHasItems && sessionTrash && typeof sessionTrash.list === 'function') {
+        try {
+          const sessTrash = await sessionTrash.list()
+          if (Array.isArray(sessTrash) && sessTrash.length > 0) trashHasItems = true
+        } catch {
+          /* Session trash presence probe is best effort. */
+        }
       }
       return {
         ...env,
@@ -3037,6 +3041,17 @@ async function dispatch(action, payload) {
     case 'workspaceMetrics': {
       // M9.3 batch statistics. One call returns every workspace (or `ids`);
       // `sinceRevision` makes the steady-state poll cheap without a Host push.
+      if (!workspaceManagerActive()) {
+        return {
+          ok: true,
+          available: false,
+          disabled: true,
+          revision: 0,
+          generatedAt: Date.now(),
+          workspaces: [],
+          unchanged: false,
+        }
+      }
       if (!workspaceMetricsService) throw new Error('workspace metrics 服务不可用')
       const ids = Array.isArray(body.ids) ? body.ids.filter((id) => typeof id === 'string' && id) : undefined
       const value = await workspaceMetricsService.summary({
@@ -3054,6 +3069,17 @@ async function dispatch(action, payload) {
     case 'workspaceCards': {
       // Only the visible/prefetched cards, plus the pluggable file provider's
       // bounded `limitFiles` result. Never a full directory dump.
+      if (!workspaceManagerActive()) {
+        return {
+          ok: true,
+          available: false,
+          disabled: true,
+          revision: 0,
+          generatedAt: Date.now(),
+          cards: [],
+          unchanged: false,
+        }
+      }
       if (!workspaceMetricsService) throw new Error('workspace metrics 服务不可用')
       const ids = Array.isArray(body.ids) ? body.ids.filter((id) => typeof id === 'string' && id) : undefined
       const value = await workspaceMetricsService.cards({
@@ -3072,6 +3098,9 @@ async function dispatch(action, payload) {
     case 'workspaceSessions': {
       // M9.3 lazy per-workspace session statistics. One workspace per call:
       // no file data, no whole-profile batch and no event log contents.
+      if (!workspaceManagerActive()) {
+        return { ok: true, available: false, disabled: true, sessions: [] }
+      }
       if (!workspaceMetricsService) throw new Error('workspace metrics 服务不可用')
       return workspaceMetricsService.sessions({
         workspaceId: typeof body.workspaceId === 'string' ? body.workspaceId : '',
@@ -3082,6 +3111,9 @@ async function dispatch(action, payload) {
     case 'workspacePreview': {
       // M9.4 lazy preview for ONE selected workspace: top 32 recent files plus
       // enriched parent/subagent session rows and cached per-session summaries.
+      if (!workspaceManagerActive()) {
+        return { ok: true, available: false, disabled: true, files: [], sessions: [], revision: 0 }
+      }
       if (!workspaceMetricsService) throw new Error('workspace metrics 服务不可用')
       return workspaceMetricsService.preview({
         workspaceId: typeof body.workspaceId === 'string' ? body.workspaceId : '',
@@ -3099,6 +3131,9 @@ async function dispatch(action, payload) {
     case 'cardSummaryRequest': {
       // M9.3-sum / M9.4 on-demand AI summary trigger (workspace card or one
       // specific preview session). Host resolves the session and full reply text.
+      if (!workspaceManagerActive()) {
+        return { status: 'disabled', summary: { status: 'disabled', text: null, fingerprint: null } }
+      }
       if (!cardSummaryService) throw new Error('card summary 服务不可用')
       return cardSummaryService.requestSummary({
         workspaceId: typeof body.workspaceId === 'string' ? body.workspaceId : '',
@@ -3108,6 +3143,7 @@ async function dispatch(action, payload) {
     }
     case 'workspaceBriefingState': {
       // M9.5-S1 read-only briefing + subagent progress cache projection.
+      if (!workspaceManagerActive()) return { ok: true, disabled: true, briefing: null, subagents: {} }
       if (!supervisorBriefingService) throw new Error('supervisor briefing 服务不可用')
       return supervisorBriefingService.getState({
         workspaceId: typeof body.workspaceId === 'string' ? body.workspaceId : '',
@@ -3117,6 +3153,7 @@ async function dispatch(action, payload) {
     }
     case 'workspaceBriefingRequest': {
       // M9.5-S1 on-demand briefing or subagent 3-line progress diagnosis.
+      if (!workspaceManagerActive()) return { ok: false, disabled: true, status: 'disabled' }
       if (!supervisorBriefingService) throw new Error('supervisor briefing 服务不可用')
       return supervisorBriefingService.requestBriefing({
         kind: body.kind === 'subagent' ? 'subagent' : 'workspace',
@@ -3148,6 +3185,7 @@ async function dispatch(action, payload) {
     }
     case 'supervisorChatState': {
       // M9.5-S2 router chat state, turn checkpoints, memory meta & audit counts.
+      if (!workspaceManagerActive()) return { ok: false, disabled: true, error: '工作区总管组件未启用' }
       if (!supervisorChatService) throw new Error('supervisor chat 服务不可用')
       return supervisorChatService.getChatState({
         workspaceId: typeof body.workspaceId === 'string' ? body.workspaceId : '',
@@ -3155,6 +3193,7 @@ async function dispatch(action, payload) {
     }
     case 'supervisorChatSend': {
       // M9.5-S2 Chat mode prompt dispatch + checkpoint + immutable log (Task deferred).
+      if (!workspaceManagerActive()) return { ok: false, disabled: true, error: '工作区总管组件未启用' }
       if (!supervisorChatService) throw new Error('supervisor chat 服务不可用')
       return supervisorChatService.sendMessage({
         text: typeof body.text === 'string' ? body.text : '',
@@ -3167,6 +3206,7 @@ async function dispatch(action, payload) {
     }
     case 'supervisorChatReset': {
       // M9.5-S2 reset one-shot Chat session without deleting audit logs/memories.
+      if (!workspaceManagerActive()) return { ok: false, disabled: true, error: '工作区总管组件未启用' }
       if (!supervisorChatService) throw new Error('supervisor chat 服务不可用')
       return supervisorChatService.resetChat({
         reason: typeof body.reason === 'string' ? body.reason : 'user-reset',
@@ -3174,6 +3214,7 @@ async function dispatch(action, payload) {
     }
     case 'supervisorChatWithdraw': {
       // M9.5-S2 withdraw turn (preview or execute atomic rollback + sessionFork).
+      if (!workspaceManagerActive()) return { ok: false, disabled: true, error: '工作区总管组件未启用' }
       if (!supervisorChatService) throw new Error('supervisor chat 服务不可用')
       return supervisorChatService.withdrawTurn({
         turnId: typeof body.turnId === 'string' ? body.turnId : '',
@@ -3182,6 +3223,7 @@ async function dispatch(action, payload) {
     }
     case 'supervisorChatLogReply': {
       // M9.5-S2 deduped append of completed assistant reply to immutable ledger.
+      if (!workspaceManagerActive()) return { ok: false, disabled: true, error: '工作区总管组件未启用' }
       if (!supervisorChatService) throw new Error('supervisor chat 服务不可用')
       return supervisorChatService.logAssistantReply({
         sessionId: typeof body.sessionId === 'string' ? body.sessionId : '',
@@ -3192,6 +3234,7 @@ async function dispatch(action, payload) {
     }
     case 'supervisorChatSessions': {
       // M9.5-S2 list, ensure, switch, create, archive or unarchive supervisor router Chat sessions.
+      if (!workspaceManagerActive()) return { ok: false, disabled: true, error: '工作区总管组件未启用' }
       if (!supervisorChatService) throw new Error('supervisor chat 服务不可用')
       const op = typeof body.op === 'string' ? body.op : 'list'
       if (op === 'ensure') return supervisorChatService.ensureChatSession()
@@ -3221,6 +3264,7 @@ async function dispatch(action, payload) {
     }
     case 'supervisorMemory': {
       // M9.5-S2 read or save layered global/workspace long-term memory + logs.
+      if (!workspaceManagerActive()) return { ok: false, disabled: true, error: '工作区总管组件未启用' }
       if (!supervisorChatService) throw new Error('supervisor chat 服务不可用')
       if (body.op === 'save') {
         return supervisorChatService.saveMemory({
@@ -3237,6 +3281,7 @@ async function dispatch(action, payload) {
     }
     case 'supervisorStaleSessions': {
       // M9.5-S2 scan or confirm-archive inactive ordinary sessions.
+      if (!workspaceManagerActive()) return { ok: false, disabled: true, error: '工作区总管组件未启用' }
       if (!supervisorChatService) throw new Error('supervisor chat 服务不可用')
       if (body.op === 'archive') {
         return supervisorChatService.archiveStaleSessions({
@@ -3252,6 +3297,7 @@ async function dispatch(action, payload) {
     }
     case 'supervisorOrganizeFiles': {
       // M9.5-S2 preview or execute core.js root file organization with Undo + checkpoint.
+      if (!workspaceManagerActive()) return { ok: false, disabled: true, error: '工作区总管组件未启用' }
       if (!supervisorChatService) throw new Error('supervisor chat 服务不可用')
       if (body.op === 'execute') {
         return supervisorChatService.executeFileOrganize({
@@ -3621,18 +3667,22 @@ async function dispatch(action, payload) {
       }
     }
     case 'workspaceRelocateInspect':
+      if (!workspaceManagerActive()) return { ok: false, disabled: true, error: '工作区总管组件未启用' }
       return workspaceRelocateService.inspect({
         moves: body.moves,
         paths: body.paths,
         busyOnly: body.busyOnly === true,
       })
     case 'workspaceRelocateStart':
+      if (!workspaceManagerActive()) return { ok: false, disabled: true, error: '工作区总管组件未启用' }
       return workspaceRelocateService.start({
         moves: body.moves,
       })
     case 'workspaceRelocateStatus':
+      if (!workspaceManagerActive()) return { ok: false, disabled: true, error: '工作区总管组件未启用' }
       return workspaceRelocateService.status(body.jobId)
     case 'workspaceRelocateCancel':
+      if (!workspaceManagerActive()) return { ok: false, disabled: true, error: '工作区总管组件未启用' }
       return workspaceRelocateService.cancel(body.jobId)
     case 'balanceGet': {
       if (!balanceActive() || !balanceService) return { ok: false, disabled: true, error: '余额组件未启用' }
@@ -3807,6 +3857,18 @@ async function dispatch(action, payload) {
       if (aiTurnSummaryStore && typeof aiTurnSummaryStore.reset === 'function') {
         await aiTurnSummaryStore.reset().catch(() => {})
       }
+      if (cardSummaryService && typeof cardSummaryService.clear === 'function') {
+        cardSummaryService.clear()
+      }
+      if (supervisorBriefingService && typeof supervisorBriefingService.clear === 'function') {
+        supervisorBriefingService.clear()
+      }
+      if (replySummaryService && typeof replySummaryService.clear === 'function') {
+        replySummaryService.clear()
+      }
+      if (aiTurnSearchService && typeof aiTurnSearchService.clear === 'function') {
+        aiTurnSearchService.clear()
+      }
       return clearAllCache()
     }
     case 'batchRename': {
@@ -3848,14 +3910,15 @@ async function dispatch(action, payload) {
     case 'folderStatsCancel':
       return folderStats.cancel(body.jobId)
     case 'aiTurnSummaryGet': {
-      if (!aiTurnSummaryService) return { ok: true, promptHash: '', summaries: {}, hitCount: 0, missCount: 0 }
+      if (!aiActive() || !aiTurnSummaryService)
+        return { ok: true, promptHash: '', summaries: {}, hitCount: 0, missCount: 0 }
       return aiTurnSummaryService.getSummaries({
         sessionId: body.sessionId,
         items: Array.isArray(body.items) ? body.items : [],
       })
     }
     case 'aiTurnSummaryRequest': {
-      if (!aiTurnSummaryService) return { ok: false, status: 'error', code: 'service-unavailable' }
+      if (!aiActive() || !aiTurnSummaryService) return { ok: false, status: 'error', code: 'service-unavailable' }
       return aiTurnSummaryService.requestSummary({
         sessionId: body.sessionId,
         seq: body.seq,
@@ -3868,7 +3931,7 @@ async function dispatch(action, payload) {
       })
     }
     case 'aiTurnSummaryBatch': {
-      if (!aiTurnSummaryService) return { ok: false, error: '摘要服务不可用' }
+      if (!aiActive() || !aiTurnSummaryService) return { ok: false, error: '摘要服务不可用' }
       if (body.statusOnly === true) {
         return (
           aiTurnSummaryService.getBatchStatus(body.sessionId) || {
@@ -3887,11 +3950,11 @@ async function dispatch(action, payload) {
       })
     }
     case 'aiTurnSummaryCancel': {
-      if (!aiTurnSummaryService) return { ok: true, cancelled: false }
+      if (!aiActive() || !aiTurnSummaryService) return { ok: true, cancelled: false }
       return aiTurnSummaryService.cancelBatch(body.sessionId)
     }
     case 'aiTurnDiff': {
-      if (!aiTurnDiffService) {
+      if (!aiActive() || !aiTurnDiffService) {
         return { ok: true, available: false, source: 'none', fallbackToFile: true, reason: 'Diff 服务不可用' }
       }
       return aiTurnDiffService.getTurnDiff({
@@ -3911,7 +3974,8 @@ async function dispatch(action, payload) {
       })
     }
     case 'aiTurnSearch': {
-      if (!aiTurnSearchService) return { ok: false, mode: 'error', matches: [], code: 'service-unavailable', ms: 0 }
+      if (!aiActive() || !aiTurnSearchService)
+        return { ok: false, mode: 'error', matches: [], code: 'service-unavailable', ms: 0 }
       return aiTurnSearchService.search({
         sessionId: body.sessionId,
         query: body.query,
@@ -3921,7 +3985,7 @@ async function dispatch(action, payload) {
       })
     }
     case 'aiTurnSearchHistory': {
-      if (!aiTurnSummaryStore) return { ok: true, items: [] }
+      if (!aiActive() || !aiTurnSummaryStore) return { ok: true, items: [] }
       const op = String(body.op || 'list').trim()
       if (op === 'clear') {
         await aiTurnSummaryStore.clearSearchHistory(body.sessionId)
@@ -3939,7 +4003,7 @@ async function dispatch(action, payload) {
       return { ok: true, items }
     }
     case 'aiUsageLogs': {
-      if (!aiTurnSummaryStore) {
+      if ((!aiActive() && !workspaceManagerActive()) || !aiTurnSummaryStore) {
         return {
           ok: true,
           rows: [],
@@ -3975,6 +4039,7 @@ async function dispatch(action, payload) {
       return Object.assign({ ok: true }, res)
     }
     case 'aiSidechatList': {
+      if (!aiActive()) return { ok: true, sessions: [], disabled: true }
       if (!aiSidechatService)
         return {
           ok: true,
@@ -3986,6 +4051,7 @@ async function dispatch(action, payload) {
       })
     }
     case 'aiSidechatForkAndSend': {
+      if (!aiActive()) return { ok: false, disabled: true, error: 'AI 面板组件未启用' }
       if (!aiSidechatService) throw new Error('Sidechat 服务未就绪')
       return aiSidechatService.forkAndSend({
         parentSessionId: body.parentSessionId,
@@ -4000,26 +4066,27 @@ async function dispatch(action, payload) {
       })
     }
     case 'aiSidechatClose': {
-      if (!aiSidechatService) return { ok: false, archived: false, cancelled: false, error: 'Sidechat 服务未就绪' }
+      if (!aiActive() || !aiSidechatService)
+        return { ok: false, archived: false, cancelled: false, error: 'Sidechat 服务未就绪' }
       return aiSidechatService.close({
         sessionId: body.sessionId,
         cancelIfBusy: body.cancelIfBusy !== false,
       })
     }
     case 'aiSidechatResume': {
-      if (!aiSidechatService) return { ok: false, error: 'Sidechat 服务未就绪' }
+      if (!aiActive() || !aiSidechatService) return { ok: false, error: 'Sidechat 服务未就绪' }
       return aiSidechatService.resume({
         sessionId: body.sessionId,
       })
     }
     case 'aiSidechatPromote': {
-      if (!aiSidechatService) return { ok: false, error: 'Sidechat 服务未就绪' }
+      if (!aiActive() || !aiSidechatService) return { ok: false, error: 'Sidechat 服务未就绪' }
       return aiSidechatService.promote({
         sessionId: body.sessionId,
       })
     }
     case 'aiSidechatDelete': {
-      if (!aiSidechatService) return { ok: true, deletedCount: 0, deletedIds: [] }
+      if (!aiActive() || !aiSidechatService) return { ok: true, deletedCount: 0, deletedIds: [] }
       return aiSidechatService.remove({
         sessionIds: Array.isArray(body.sessionIds) ? body.sessionIds : undefined,
         parentSessionId: body.parentSessionId,
@@ -4027,24 +4094,29 @@ async function dispatch(action, payload) {
       })
     }
     case 'orphanSessionPatrolScan': {
+      if (!workspaceManagerActive()) return { ok: false, disabled: true, error: '工作区总管组件未启用' }
       if (!orphanSessionPatrol) throw new Error('孤儿会话巡查服务未就绪')
       startWorkspacePump()
-      await waitWorkspaceBaseline(1200)
+      const baselineReady = await waitWorkspaceBaseline(1200)
+      if (!baselineReady) {
+        return { ok: false, baselineReady: false, candidates: [], error: '工作区会话基线尚未就绪，请稍后重试' }
+      }
       return orphanSessionPatrol.scan()
     }
     case 'orphanSessionPatrolTrash': {
+      if (!workspaceManagerActive()) return { ok: false, disabled: true, error: '工作区总管组件未启用' }
       if (!orphanSessionPatrol) throw new Error('孤儿会话巡查服务未就绪')
       return orphanSessionPatrol.trashSelected(Array.isArray(body.items) ? body.items : [])
     }
     case 'aiPhaseGet': {
-      if (!aiPhaseService) return { ok: true, phases: [], rejections: [], inherited: false }
+      if (!aiActive() || !aiPhaseService) return { ok: true, phases: [], rejections: [], inherited: false }
       return aiPhaseService.getPhases({
         sessionId: body.sessionId,
         loadedTurnAnchors: body.loadedTurnAnchors || null,
       })
     }
     case 'aiPhaseOrganizeHistory': {
-      if (!aiPhaseService) return { ok: false, error: '阶段整理服务不可用' }
+      if (!aiActive() || !aiPhaseService) return { ok: false, error: '阶段整理服务不可用' }
       return aiPhaseService.startOrganizeHistory({
         sessionId: body.sessionId,
         workspaceId: body.workspaceId,
@@ -4056,15 +4128,15 @@ async function dispatch(action, payload) {
       })
     }
     case 'aiPhaseOrganizeStatus': {
-      if (!aiPhaseService) return { ok: true, job: null }
+      if (!aiActive() || !aiPhaseService) return { ok: true, job: null }
       return { ok: true, job: aiPhaseService.getOrganizeStatus(body.sessionId) }
     }
     case 'aiPhaseOrganizeCancel': {
-      if (!aiPhaseService) return { ok: true, cancelled: false }
+      if (!aiActive() || !aiPhaseService) return { ok: true, cancelled: false }
       return aiPhaseService.cancelOrganize(body.sessionId)
     }
     case 'aiPhaseDetectBoundary': {
-      if (!aiPhaseService) return { ok: true, ended: false, cutAfterTurn: null, cutAfterSeq: 0 }
+      if (!aiActive() || !aiPhaseService) return { ok: true, ended: false, cutAfterTurn: null, cutAfterSeq: 0 }
       return aiPhaseService.detectBoundary({
         sessionId: body.sessionId,
         workspaceId: body.workspaceId,
@@ -4073,7 +4145,7 @@ async function dispatch(action, payload) {
       })
     }
     case 'aiPhaseSummarizeSpan': {
-      if (!aiPhaseService) return { ok: false, error: '阶段总结服务不可用', phases: [] }
+      if (!aiActive() || !aiPhaseService) return { ok: false, error: '阶段总结服务不可用', phases: [] }
       return aiPhaseService.summarizeSpans({
         sessionId: body.sessionId,
         workspaceId: body.workspaceId,
@@ -4082,7 +4154,7 @@ async function dispatch(action, payload) {
       })
     }
     case 'aiPhaseSaveManual': {
-      if (!aiPhaseService) return { ok: false, error: '阶段存储服务不可用', phases: [] }
+      if (!aiActive() || !aiPhaseService) return { ok: false, error: '阶段存储服务不可用', phases: [] }
       return aiPhaseService.saveManual({
         sessionId: body.sessionId,
         phases: Array.isArray(body.phases) ? body.phases : [],
@@ -4090,7 +4162,7 @@ async function dispatch(action, payload) {
       })
     }
     case 'aiPhaseRejectCut': {
-      if (!aiPhaseService) return { ok: true, recorded: false }
+      if (!aiActive() || !aiPhaseService) return { ok: true, recorded: false }
       return aiPhaseService.rejectCut({
         sessionId: body.sessionId,
         cutAfterSeq: body.cutAfterSeq,

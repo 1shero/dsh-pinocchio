@@ -272,7 +272,11 @@ export function createAiUsageLedgerModal(deps = {}) {
       try {
         const res = await rpc('aiUsageLogs', { op: 'clear', kind: targetKind === 'all' ? '' : targetKind, limit: 1000 })
         if (!mountedRef.current || reqSeqRef.current !== reqId) return
-        if (res && res.ok !== false && Array.isArray(res.rows)) {
+        if (res && res.ok === false) {
+          setError(String(res.error || '清空账本失败'))
+          return
+        }
+        if (res && Array.isArray(res.rows)) {
           setRows(res.rows)
           setTotals(res.totals && typeof res.totals === 'object' ? res.totals : null)
         } else {

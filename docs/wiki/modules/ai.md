@@ -35,7 +35,7 @@ AI 面板是**可选组件**：`pinocchio-ai`（包导出 `dsh-pinocchio/ai`，�
 | 会话列表周期同步 | **1000 ms** | `startSync()`（页面隐藏时跳过），Host 侧复用 `lib/shared-session-list.js` **800ms** TTL 缓存 |
 | 空闲回退阈值 | **6 次** | 连续 6 次无帧后核查 `sessionState`，刷新 `busy` / `pendingInput` / `queue` |
 
-  - 重连收到 `snapshot` 时经 `applyFramePreservingHistory` 保留已翻页加载的更早历史行与最小 `earliestSeq`；`stopIfIdle` 在等待首帧快照期间保留 10 tick 保护窗口防止空闲会话过早停泵。
+  - 重连收到 `snapshot` 时经 `applyFramePreservingHistory` 保留已翻页加载的更早历史行与最小 `earliestSeq`；`stopIfIdle` 在等待首帧快照期间保留 10 tick 保护窗口防止空闲会话过早停泵；建立 `openDirectFollow` 前先登记 `directStreams` 槽位并在回调入口校验证件，拦截已替换/关闭旧直连流的延迟事件。
 - **`ai/conv-cache.js`**：`createConvCache({ rpc, createConversation, applyFrame })` 维护 LRU 上限 **6** 个会话，支持 `prefetch(sessionId)` 预热标签页切换及 `cloneTo` 支持跨工作区移动瞬时 0ms 切换。
 
 ### 2.2 `ai/conversation.js`、`ai/process-rows.js`、`ai/assistant-text.js` & `ai/projection-badges.js`
@@ -54,10 +54,10 @@ AI 面板是**可选组件**：`pinocchio-ai`（包导出 `dsh-pinocchio/ai`，�
 
 ### 3.1 `ai/rows.js`、`ai/native-rows.js`、`ai/rows-view.js` & `ai/dsh-primitives.js`
 
-- **`ai/rows.js`**：纯函数 `chronologicalRows`（按 turn/time/seq 排序）与 `deriveRows(rows, { toolGroupThreshold=3, foldProcess=true, busy, activeTurn })` 产出 `user/pending/assistant/tool/tool-group/process/notice/approval/question/change/artifact` 行；另有 `ai/row-cache.js`（按输入版本决定是否重算）与 `ai/row-memo.js`（`reconcileRows`、`sameConversationRowProps`、`createStableRowHandlers`）。
-- **`ai/native-rows.js` / `ai/turn-fold.js` / `ai/process-summary.js`**：插入合成 `turn-process`（整回合折叠控制，锚定至同轮首个过程/推理行前）与 `turn-tail`（`ChangedFilesCard`、`PresentedFilesSection`、`TurnUsagePill`），由 `rehomeFoldedTurnTails` 在折叠时重挂尾卡。
-- **`ai/dsh-primitives.js` & `ai/rows-view.js`**：优先复用宿主 `@deepseek-ai/dsh-client-ui-primitives`（`DisclosureRow`、`TextShimmer`、`StateDot`、`DiffBlock`、`TerminalBlock`、`WebBlock`、`ReadBlock`、`SearchBlock`、`FileTypeIcon`、`ImageLightbox` 等），缺失时回退 `#dsw-icon-*` sprite 与内置 DOM；`MessageImageGallery` + `ImageAttachment` 缓存上限 48 张缩略图、支持原图灯箱。
-- **`ai/disclosure.js` & `ai/group-body.js`**：共用过程组折叠外壳、滚动限高与 24px 边缘淡出。
+- **`ai/rows.js`**：纯函数 `chronologicalRows`（按 turn/time/seq 排序）与 `deriveRows(rows, { toolGroupThreshold=3, foldProcess=true, busy, activeTurn })` 产出 `user/pending/assistant/tool/tool-group/process/notice/approval/question/change/artifact` 行；另有 `ai/row-cache.js`（监听包括 `tool.error` 在内的原地字段变更刷新版本号）与 `ai/row-memo.js`（`reconcileRows`、`sameConversationRowProps`、`createStableRowHandlers`）。
+- **`ai/native-rows.js` / `ai/turn-fold.js` / `ai/process-summary.js`**：插入合成 `turn-process`（整回合折叠控制，锚定至同轮首个过程/推理行前）与 `turn-tail`（`ChangedFilesCard` 持最新 `onChangedMetaRef` 回调、`PresentedFilesSection`、`TurnUsagePill`），由 `rehomeFoldedTurnTails` 在折叠时重挂尾卡。
+- **`ai/dsh-primitives.js` & `ai/rows-view.js`**：优先复用宿主 `@deepseek-ai/dsh-client-ui-primitives`（`DisclosureRow`、`TextShimmer`、`StateDot`、`DiffBlock`、`TerminalBlock`、`WebBlock`、`ReadBlock`、`SearchBlock`、`FileTypeIcon`、`ImageLightbox` 等），缺失时回退 `#dsw-icon-*` sprite 与内置 DOM（fallback 灯箱支持 `Escape` 关闭）；`MessageImageGallery` + `ImageAttachment` 缓存上限 48 张缩略图、支持原图灯箱。
+- **`ai/disclosure.js` & `ai/group-body.js`**：共用过程组折叠外壳、滚动限高与 24px 边缘淡出（`onOpenChange` 回调在 `setOpen` state updater 外安全触发）。
 
 ### 3.2 `ai/interactive.js`、`ai/interactive-card.js` & `ai/protocol-adapter.js`
 
@@ -69,13 +69,13 @@ AI 面板是**可选组件**：`pinocchio-ai`（包导出 `dsh-pinocchio/ai`，�
 
 - **`ai/unit-view.js`**：渲染单个 AI 会话单元（同面板支持最多 `AI_MAX_CONCURRENT_UNITS = 4` 个单元并排，`onActivateUnit` 切换本窗输入焦点与 `.fm-ai-active` 高亮）。集成：
   - `ai/row-virtualizer.js`：阈值 30 行、overscan 4、测量型变高虚拟窗口；`AI_CONTENT_MAX_WIDTH = 800` 与 `computeReadingColumnWidth` 保证宽屏恒定 800px 排版测量宽度，宽度调整按比例缩放高度缓存并用 `useLayoutEffect` 同步 `scrollTop`；
-  - `ai/bookmark-drawer.js`：Scheme A 自适应书签大纲抽屉（`BOOKMARK_DOCK_BREAKPOINT = 660px` 自动在停靠与浮层模式间切换，默认宽 276px `[236..420]`）与折叠态悬浮书脊（停靠关闭 `t=0ms` 即刻预留 22px 避免二次重排，滑出后淡入防 Glass 重影）；
+  - `ai/bookmark-drawer.js`：Scheme A 自适应书签大纲抽屉（`BOOKMARK_DOCK_BREAKPOINT = 660px` 自动在停靠与浮层模式间切换，默认宽 276px `[236..420]`）与折叠态悬浮书脊（停靠关闭 `t=0ms` 即刻预留 22px 避免二次重排，滑出后淡入防 Glass 重影）；`onPanelKeyDown` 中 `Escape` 关闭弹窗/搜索不受书签抽屉开关阻塞，组件卸载时同步清理平滑滑动定时器；
   - `SCROLLBAR_SETTLE_MS = 280` 防开窗滚动条闪缩、离底「回到底部」胶囊与底部原生 pending 镜像卡。
 - **`ai/session-tabs.js` & `ai/session-menu.js`**：每窗按 `runtime.activeSessionOf(win.id)` 独立高亮；多并发场景自动将未打开会话收进「其他会话(N)」上拉栏；已归档会话独立收进「已归档(M)」上拉栏（只读浏览，输入区切换为 `.fm-cmd.is-archived` 禁用并提示「已归档会话无法发消息」）；非唯一标签支持拖出拆分为独立 AI 窗口，标签右侧悬浮 `×` 关闭单元/面板/窗口；右键菜单支持置顶、重命名、分叉、归档与移入会话回收站。
 
 ### 3.4 输入区、队列、附件、补全与草稿
 
-- **`ai/composer-bar.js` & `ai/queue-dock.js`**：共享自增长输入框（1 行 28px 到 14 行 336px）与上方 `QueueDock`（单条直显、多条折叠，支持编辑/删除/`steer` 插话），由 `WindowFrame` 与 `SidechatFloatCard` 共同复用；提供 `+` 命令启动器（文件、`/goal`、`/plan`、`/feedback`、`/compact`、`/permission`、`/model`、`/export` 等原生本地化入口）、`@` 与 `/` 弹层及外部拖入/粘贴自动分流；
+- **`ai/composer-bar.js` & `ai/queue-dock.js`**：共享自增长输入框（1 行 28px 到 14 行 336px）与上方 `QueueDock`（单条直显、多条折叠，支持编辑/删除/`steer` 插话），由 `WindowFrame` 与 `SidechatFloatCard` 共同复用；提供 `+` 命令启动器（文件、`/goal`、`/plan`、`/feedback`、`/compact`、`/permission`、`/model`、`/export` 等原生本地化入口）、`@` 与 `/` 弹层及外部拖入/粘贴自动分流（附件添加失败时不覆盖错误提示）；
 - **`ai/composer.js` & `ai/send-queue.js`**：按会话（未建会话时按窗口）独立在途 FIFO 队列，同工作区不同会话可并发发送互不阻塞；发送先建 `pending:<requestId>` 气泡（`ai/pending.js`），收到 `source.rpcId` 回声后自动消除；
 - **`ai/composer-attachments.js` & `ai/attachments.js`**：调用 `sessionUploadImage` / `sessionUploadFile` 绑定真实上传回执（客户端上限 8 MiB/个、4 个/条、12 MiB/条，与宿主 `attachments.imageLimits` 取交集）；
 - **`ai/mentions.js` / `ai/commands.js` / `ai/references.js` / `ai/options.js` / `ai/drafts.js`**：`@` 路径补全、`/` 技能命令、文件引用 `@"path"`、模型/推理强度/权限回填及 `MAX_DRAFTS = 100` 的草稿持久化。
@@ -88,34 +88,34 @@ AI 面板是**可选组件**：`pinocchio-ai`（包导出 `dsh-pinocchio/ai`，�
 
 | 能力 | Client 模块 | Host 模块与持久化 | 关键契约与限额 |
 | :--- | :--- | :--- | :--- |
-| 单轮摘要与精简 | `ai/turn-summary-client.js` | `lib/ai-turn-summary-service.js`、`lib/ai-turn-summary-store.js` | `AUTO_COMPRESS_MIN_CHARS = 400`、`USER_AUTO_FOLD_CHARS = 300`、`TITLE_MAX_CHARS = 30`、批并发 `AI_TURN_BATCH_CONCURRENCY = 2`；存储于 `<cacheRoot>/summary/turn-summaries.db`（WASM `sql.js`，支持深达 32 层的 Fork 祖先共享与 `answer_hash + prompt_hash` 锚定） |
-| 单轮/章节 Diff | `preview/panel.js` | `lib/ai-turn-diff.js` | 三级解析回退：`workspaceChanges` 单文件 Patch → `edit`/`write`/`apply_patch` 工具参数合成 → 只读 `git diff` fallback；二进制或无 Diff 诚实返回 `fallbackToFile: true` |
-| 本地+AI 混合搜索 | `ai/turn-search.js` | `lib/ai-turn-search.js` | 本地关键字命中后由 Flash 精排（或 0 命中语义兜底）；输入载荷严格截顶 `AI_TURN_SEARCH_MAX_CHARS = 24000`（优先保留候选与最近 80 轮），严格白名单校验轮号防止幻觉，输出 Top 1..5（`reason <= 36` 字）并缓存于 `search_cache` |
-| 用量账本弹窗 | `ai/usage-ledger-modal.js` | `lib/ai-turn-summary-store.js` | 持久化于 `%LOCALAPPDATA%\dsh-pinocchio\ai-usage-ledger.db`，记录回复/用户精简、AI 精选搜索、卡片摘要、通知摘要、总管简报/Chat 标题 7 类后台调用 Token、耗时、重试次数与 CSV 公式注入防护导出 |
+| 单轮摘要与精简 | `ai/turn-summary-client.js` | `lib/ai-turn-summary-service.js`、`lib/ai-turn-summary-store.js` | `AUTO_COMPRESS_MIN_CHARS = 400`、`USER_AUTO_FOLD_CHARS = 300`、`TITLE_MAX_CHARS = 30`、批并发 `AI_TURN_BATCH_CONCURRENCY = 2`；存储于 `<cacheRoot>/summary/turn-summaries.db`（WASM `sql.js`，支持深达 32 层的 Fork 祖先共享、多级 Fork 区间重叠去重、SQLite `BEGIN/COMMIT/ROLLBACK` 事务、`reset()` 清理库文件、`startBatch` 占位防重入与信号隔离） |
+| 单轮/章节 Diff | `preview/panel.js` | `lib/ai-turn-diff.js` | 三级解析回退：`workspaceChanges` 单文件 Patch → `edit`/`write`/`apply_patch` 工具参数合成（收紧 `sameFilePath`、512 KB 累计回放上限与 `apply_patch` 回退、`seq` 分页止点保护） → 只读 `git diff` fallback；二进制或无 Diff 诚实返回 `fallbackToFile: true` |
+| 本地+AI 混合搜索 | `ai/turn-search.js` | `lib/ai-turn-search.js` | 本地关键字命中后由 Flash 精排（或 0 命中语义兜底）；输入载荷严格截顶 `AI_TURN_SEARCH_MAX_CHARS = 24000`（优先保留候选与最近 80 轮），严格白名单校验轮号防止幻觉，输出 Top 1..5（`reason <= 36` 字）并缓存于 `search_cache`；Host 侧支持 `inflight` 并发去重、`clear()` 与 `dispose()` |
+| 用量账本弹窗 | `ai/usage-ledger-modal.js` | `lib/ai-turn-summary-store.js` | 持久化于 `%LOCALAPPDATA%\dsh-pinocchio\ai-usage-ledger.db`（`usageDirty` 仅在落盘成功后清零，`clearLogs` 失败直接报错不误报成功），记录回复/用户精简、AI 精选搜索、卡片摘要、通知摘要、总管简报/Chat 标题 7 类后台调用 Token、耗时、重试次数与 CSV 公式注入防护导出 |
 
 ### 4.2 Wave 1.5 v2：`seq` 锚定阶段章节、只读高思考分块 Agent 与时间线
 
 - **底层规范轮次与展示主轮次分离**：Client（`turn-summary-client.js` `extractTimelineTurns`）与 Host（`lib/ai-phase-service.js`）严格按事件 `seq` 升序切分 **1..N 规范轮次**，每轮锚定 `startSeq <= seq <= endSeq < next.startSeq`；UI 派生 `displayTurn` / `displayBadgeKind`——仅开启新宿主回合的人工轮次顺编 `#1..#N`，中途插话与非人工唤醒分别显示 `插话` / `子智能体` / `后台任务` 中性胶囊；`NON_SPLITTABLE_TRIGGER_KINDS`（`subagent-settled`、`agent-message`、`team-message`、`tool-jobs`、`goal`）严格绑定前序人工任务，禁止独立开章。
 - **高精度只读分块 Agent（`lib/ai-phase-service.js`）**：
-  - 使用独立只读 Agent 会话（锚定 `internal-workspace/temp`，优先 `settings.ai.phaseModel` 或 DeepSeek Flash 4.1，推理强度 `high`，无 maxTokens 上限，**900s 硬超时**，失败/取消零破坏保留旧章节）；
+  - 使用独立只读 Agent 会话（锚定 `internal-workspace/temp`，优先 `settings.ai.phaseModel` 或 DeepSeek Flash 4.1，推理强度 `high`，无 maxTokens 上限，**900s 硬超时**，失败/取消或非增量作用域返回空分块时零破坏保留旧章节，作业记录上限 64 条）；
   - 向 Agent 传入完整用户输入、首工具调用前的 `initialReasoning`、回复摘要、Git commit 提取结果、时间间隔与落盘 `raw/turn-NNN-*.md` 路径，不确定时允许主动 `read` 原文核实；并输出结构化分块依据 `rationale`（`cutSummary`、`confidence`、`clues` 与 Host 核实的 `inspectedTurns`）；
   - `session_phases` 表通过 `PHASE_SCHEMA_VERSION = 2` 自动忽略旧版 v1 错位章节。
 - **前端编排与防晕折叠**：
   - `ai/phase-client.js`：协调 `aiPhaseGet` / `OrganizeHistory`（`incremental` / `all` 最多 50 轮 / `recent` 默认 20 轮 / `range`）与 850ms 轮询（容错 5 次瞬态错误），同步推送任务卡至通知中心；
   - `ai/phase-editor.js` & `ai/timeline-drag.js`：纯剪辑式边界编辑状态机与 WAAPI FLIP 磁吸分隔条拖拽（成对调用 `dragShield`）；
-  - `ai/timeline-view.js` & `ai/phase-organize-modal.js` & `ai/phase-overlay.js`：均懒加载于 `client-ui-overlays.js`；时间线后台自动翻页上限 `TIMELINE_AUTO_SYNC_MAX_PAGES = 20`（`phase-unit-controller.js`），支持浏览态/编辑态切换与顶层右键/分块依据浮窗；
+  - `ai/timeline-view.js` & `ai/phase-organize-modal.js` & `ai/phase-overlay.js`：均懒加载于 `client-ui-overlays.js`；时间线后台自动翻页上限 `TIMELINE_AUTO_SYNC_MAX_PAGES = 20`（`phase-unit-controller.js`），支持浏览态/编辑态切换（内联重命名同步维护 `undoStackRef` 撤销栈）与顶层右键/分块依据浮窗；
   - `ai/phase-sticky-collapse.js` & `ai/collapse-anchor.js`：Scheme B 绘制前同步锚点锁定（`sticky-top` / `header-exact` / `message-click` / `safe-top`）、动态尾部缓冲垫与方向性收起遮罩（`COLLAPSE_EASE = 'cubic-bezier(.32,.72,0,1)'`）；双击切换精简/原文全链路接入 [core/compact-diag.js](../../../src/core/compact-diag.js) 静默诊断探针与 [ui/error-boundary.js](../../../src/ui/error-boundary.js) 错误边界，异常时自动落盘 `localStorage['dsh-fm.compact-diag.v1']` 并可通过 `window.__FM_COMPACT_DIAG__.dump()` 导出。
 
 ### 4.3 Wave 2：Sidechat（顺便问一句）、回复通知、交互历史与孤儿巡查
 
 - **Sidechat 顺便问一句**：
-  - Host：[lib/ai-sidechat-store.js](../../../lib/ai-sidechat-store.js) 持久化 `<DATA_DIR>/ai-panel/sidechat-sessions.json`（`schemaVersion: 1`），自启动起同步暴露 `isHidden` / `getHiddenSessionIds` 保证未转正 Sidechat 100% 隐藏于普通列表、指标与简报，隔离运行于 `internal-workspace/temp`，支持「转正到当前工作区」零模型调用迁移；
+  - Host：[lib/ai-sidechat-store.js](../../../lib/ai-sidechat-store.js) 严格原子落盘 `<DATA_DIR>/ai-panel/sidechat-sessions.json`（`schemaVersion: 1`，去除重命名失败后的非原子写降级），自启动起同步暴露 `isHidden` / `getHiddenSessionIds` 保证未转正 Sidechat 100% 隐藏于普通列表、指标与简报，隔离运行于 `internal-workspace/temp`，支持「转正到当前工作区」零模型调用迁移；
   - Client：[sidechat-entry.js](../../../src/ai/sidechat-entry.js) 驻留 `client.js` 渲染输入栏悬浮「增量检测」与「顺便问」胶囊按钮；[sidechat-float-model.js](../../../src/ai/sidechat-float-model.js) 管理纯状态契约（`SIDECHAT_MAX_FLOATS = 3` 个并发浮窗、空闲 LRU 淘汰、`SIDECHAT_Z_BASE = 9640..9649` 层级与原文字块带入主对话 `bringVerbatimTextToMain`）；[sidechat-bubble.js](../../../src/ai/sidechat-bubble.js) 与 [sidechat-float.js](../../../src/ai/sidechat-float.js) 懒加载于 `client-ui-overlays.js`。
 - **未打开会话回复通知（[src/ai/reply-notifier.js](../../../src/ai/reply-notifier.js)）**：
-  - `isOrdinaryUserSession` 仅监控普通用户会话，通过 `defaultIsInternalPath` 自动过滤 `/.dsh-internal/`、`/dsh-pinocchio/toasters` 与 `/dsh-pinocchio/supervisor` 内部路径及子智能体；
+  - `isOrdinaryUserSession` 仅监控普通用户会话，通过 `defaultIsInternalPath` 自动过滤 `/.dsh-internal/`、`/dsh-pinocchio/toasters` 与 `/dsh-pinocchio/supervisor` 内部路径及子智能体；Host [lib/reply-summary.js](../../../lib/reply-summary.js) 仅缓存成功的 LLM 摘要并在落盘前复查 `disposed`；
   - 检测未在任何可见窗口或工作区预览打开的会话完成后，调用 `notifReplySummarize` 弹出 6.5s 浮窗卡：点击卡片直接进会话（不写通知中心），点 `×` 忽略不存档，超时自动消隐后调用 `notifReplyCommit` 落盘 `notifications.db`；一旦用户打开该会话，`syncViewedReadState` 立即清除未读。
 - **审批/提问历史（[src/ai/interaction-history.js](../../../src/ai/interaction-history.js)）**：保留 `AI_HISTORY_STORAGE_KEY` 兼容迁移旧 `localStorage` 数据并写入 `notifications.db`（上限 `MAX_AI_HISTORY_ITEMS = 200`）。
 - **会话迁移、安全取消、会话回收站与孤儿巡查**：
-  - `ai/session-actions.js` + `ai/session-transfer-client.js` + `lib/session-transfer.js`：驱动同盘/跨工作区移动、复制与 Sidechat/Toaster 转正（支持 3 并发子智能体树克隆、取消全回滚、双边锁防重入）；
+  - `ai/session-actions.js` + `ai/session-transfer-client.js` + `lib/session-transfer.js`：驱动同盘/跨工作区移动、复制与 Sidechat/Toaster 转正（支持 3 并发子智能体树克隆、取消全回滚、双边锁防重入、`dispose()` 立即终止状态轮询）；
   - `lib/session-cancel.js`：统一以 `Promise.resolve` + `try/catch` 包装 `sessionController.cancel`，防止宿主同步返回 `undefined` 触发 `.catch is not a function`；
-  - `lib/session-trash.js` + `lib/orphan-session-patrol.js`：实现一级会话回收站（`session-trash.json` / `purged-sessions.json`）与 4 类残留只读扫描（`orphan-subagent`、`orphan-sidechat`、`stray-toaster`、`stray-prism`，保留最近 `ORPHAN_KEEP_ARCHIVED_LIMIT = 3` 条已归档运行记录供排障）。
+  - `lib/session-trash.js` + `lib/orphan-session-patrol.js`：实现一级会话回收站（`session-trash.json` / `purged-sessions.json`）与 4 类残留只读扫描（`orphan-subagent`、`orphan-sidechat`、`stray-toaster`、`stray-prism`，保留最近 `ORPHAN_KEEP_ARCHIVED_LIMIT = 3` 条已归档运行记录供排障，`orphanSessionPatrolScan` 在 `waitWorkspaceBaseline(1200)` 就绪后方可执行）。

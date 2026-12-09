@@ -986,14 +986,16 @@ export function computeHorizontalCardWindow({
     }
   } else {
     const left = Math.max(0, Number(scrollLeft) || 0)
-    const firstVisible = Math.max(0, Math.floor(left / stride))
-    const lastVisible = Math.min(total - 1, Math.floor((left + vp) / stride))
+    const maxIndex = Math.max(0, total - 1)
+    const firstVisible = Math.min(maxIndex, Math.max(0, Math.floor(left / stride)))
+    const lastVisible = Math.min(maxIndex, Math.max(firstVisible, Math.floor((left + vp) / stride)))
     startIndex = Math.max(0, firstVisible - safeOverscan)
     endIndex = Math.min(total, lastVisible + 1 + safeOverscan)
     if (ensure >= 0) {
       if (ensure < startIndex) startIndex = Math.max(0, ensure - safeOverscan)
       if (ensure >= endIndex) endIndex = Math.min(total, ensure + 1 + safeOverscan)
     }
+    if (startIndex > endIndex) startIndex = Math.max(0, endIndex - 1)
   }
 
   const leadingPx = startIndex > 0 ? Math.max(0, startIndex * stride - g) : 0

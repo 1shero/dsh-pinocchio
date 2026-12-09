@@ -632,7 +632,9 @@ export function createTimelineView(deps) {
       const cur = editDraftRef.current.phases.find((p) => p && p.phaseId === pid)
       if (!cur || trimmed === String(cur.title18 || '')) return
       const snapshot = cloneEditDraft(editDraftRef.current)
-      setUndoStack((st) => st.concat([snapshot]))
+      const nextStack = undoStackRef.current.concat([snapshot])
+      undoStackRef.current = nextStack
+      setUndoStack(nextStack)
       setEditDraft((prev) => {
         if (!prev) return prev
         const next = setDraftTitle(prev, pid, trimmed)

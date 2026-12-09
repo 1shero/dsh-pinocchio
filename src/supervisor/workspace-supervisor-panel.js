@@ -279,7 +279,8 @@ export function createSupervisorPanel(deps = {}) {
     const activeTabRef = React.useRef(ui.activeTab)
     activeTabRef.current = ui.activeTab
     const autoRequestedRef = React.useRef(new Map())
-    const wrappedCarriersRef = React.useRef(new Map())
+    const wrappedCarriersRef = React.useRef(null)
+    if (!wrappedCarriersRef.current) wrappedCarriersRef.current = new WeakMap()
     const queuedFollowTimerRef = React.useRef(0)
 
     React.useEffect(() => {

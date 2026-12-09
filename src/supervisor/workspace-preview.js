@@ -817,6 +817,14 @@ export function createWorkspacePreview(deps) {
 
     useLayoutEffect(() => {
       const node = sessionsTrackRef.current
+      if (node && node.scrollLeft !== 0) {
+        node.scrollLeft = 0
+        setTrackBox({ width: Math.max(0, Math.floor(Number(node.clientWidth) || 0)), scrollLeft: 0 })
+      }
+    }, [workspaceId])
+
+    useLayoutEffect(() => {
+      const node = sessionsTrackRef.current
       if (!node || !splitState.upperVisible || uiState.upperTab !== 'sessions' || parents.length === 0) {
         return undefined
       }

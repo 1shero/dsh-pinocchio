@@ -476,10 +476,15 @@ export function createPolling(deps) {
     }
     missingCounts.delete(sessionId)
     missingNextAt.delete(sessionId)
+    directStreams.set(sessionId, entry)
     entry.handle = openDirectFollow({
       sessionId,
-      onFrames: (frames) => queueDirectFrames(sessionId, frames),
+      onFrames: (frames) => {
+        if (directStreams.get(sessionId) !== entry) return
+        queueDirectFrames(sessionId, frames)
+      },
       onStatus: (status) => {
+        if (directStreams.get(sessionId) !== entry) return
         if (status.state === 'fallback') {
           failDirect(sessionId, status.error || new Error('direct transport failed'))
           return
@@ -496,7 +501,6 @@ export function createPolling(deps) {
         }
       },
     })
-    directStreams.set(sessionId, entry)
   }
 
   function reconcileDirect() {

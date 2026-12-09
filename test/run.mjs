@@ -191,6 +191,8 @@ const LEGACY = [
   'test/wm-ai-p1b-wm-client.unit.mjs',
   'test/wm-ai-p1c-ai-transport.unit.mjs',
   'test/wm-ai-p1d-ai-rendering.unit.mjs',
+  'test/wm-ai-p2-host-fixes.unit.mjs',
+  'test/wm-ai-p2-client-fixes.unit.mjs',
 ]
 
 const AI = [
@@ -260,6 +262,8 @@ const AI = [
   'test/wm-ai-p1a-host-fixes.unit.mjs',
   'test/wm-ai-p1c-ai-transport.unit.mjs',
   'test/wm-ai-p1d-ai-rendering.unit.mjs',
+  'test/wm-ai-p2-host-fixes.unit.mjs',
+  'test/wm-ai-p2-client-fixes.unit.mjs',
 ]
 
 // Cross-module cache checks: real disk tiers under a temp FM_CACHE_DIR, fake
@@ -395,6 +399,8 @@ const FAST = [
   'test/wm-ai-p1b-wm-client.unit.mjs',
   'test/wm-ai-p1c-ai-transport.unit.mjs',
   'test/wm-ai-p1d-ai-rendering.unit.mjs',
+  'test/wm-ai-p2-host-fixes.unit.mjs',
+  'test/wm-ai-p2-client-fixes.unit.mjs',
 ]
 
 const GROUPS = {

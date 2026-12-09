@@ -205,6 +205,8 @@ function renderSpriteSheet(doc, spec) {
   }
 
   const url = typeof canvas.toDataURL === 'function' ? canvas.toDataURL('image/png') : null
+  canvas.width = 0
+  canvas.height = 0
   if (!url) return null
 
   return {

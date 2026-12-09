@@ -1052,6 +1052,14 @@ export function createRowsView(deps) {
             role: 'dialog',
             'aria-modal': 'true',
             'aria-label': '查看原图',
+            tabIndex: -1,
+            onKeyDown: (event) => {
+              stopBubble(event)
+              if (event && event.key === 'Escape') {
+                if (typeof event.preventDefault === 'function') event.preventDefault()
+                onClose()
+              }
+            },
             onPointerDown: stopBubble,
             onMouseDown: (event) => {
               stopBubble(event)
@@ -1801,6 +1809,8 @@ export function createRowsView(deps) {
   function ChangedFilesCard(props) {
     const [summary, setSummary] = React.useState(null)
     const [expanded, setExpanded] = React.useState(false)
+    const onChangedMetaRef = React.useRef(props.onChangedMeta)
+    onChangedMetaRef.current = props.onChangedMeta
     React.useEffect(() => {
       setSummary(null)
       setExpanded(false)
@@ -1810,7 +1820,7 @@ export function createRowsView(deps) {
         .then((value) => {
           if (alive && value && value.available && value.total > 0) {
             setSummary(value)
-            if (typeof props.onChangedMeta === 'function' && props.turn) {
+            if (typeof onChangedMetaRef.current === 'function' && props.turn) {
               const fileNames = Array.isArray(value.files)
                 ? value.files.map((f) => (f && (f.display || f.path)) || '').filter(Boolean)
                 : []
@@ -1824,7 +1834,7 @@ export function createRowsView(deps) {
                       deleted: Number(f.deleted) || 0,
                     }))
                 : []
-              props.onChangedMeta(props.turn, {
+              onChangedMetaRef.current(props.turn, {
                 total: Number(value.total) || fileNames.length,
                 added: Number(value.added) || 0,
                 deleted: Number(value.deleted) || 0,

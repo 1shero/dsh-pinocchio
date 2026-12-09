@@ -29,7 +29,7 @@
 ### 2.2 中心总管视图、纯模型与实时流
 
 - **[workspace-manager-view.js](../../../src/supervisor/workspace-manager-view.js)**：`createWorkspaceSupervisorView(deps)` → `{ SupervisorView }`：
-  - 支持 **Grid / List / Card** 三视图切换、框选/Shift 连选/拖拽、List 行内展开会话、表头列宽拖拽（复用 `ui/column-resize.js`）与表头换序；
+  - 支持 **Grid / List / Card** 三视图切换、框选/Shift 连选/拖拽（补齐 `pointercancel` / `window.blur` 中止与列宽拖拽/框选卸载清理）、List 行内展开会话、表头列宽拖拽（复用 `ui/column-resize.js`）与表头换序；
   - Card 视图及 Preset C 磨玻璃设置面板（`⚙️`）支持开启卡片 AI 概括、调整 `previewMaxLiveStreams`（`1–32`，默认 `10`）、切换「显示内部系统工作区」（`settings.ai.showInternalWorkspaces`）及触发「🧹 清理一次性会话」孤儿巡查；
   - 卡片 AI 区域由 `workspace-manager-summary.js`（`fm.workspace-manager.ai-summary.v1`，上限 500 条工作区排除记录）驱动 4 态右下角悬浮角标（`三` / `....` / `正在概括...` / `原文 · ↺ 重试`），`<=200` 字或 busy 态隐藏角标；List 选中普通会话行自动同步右栏预览聚焦。
 - **[workspace-manager-data.js](../../../src/supervisor/workspace-manager-data.js)**：批量数据源协调器——每个节拍仅发 1 次 `workspaceMetrics` 与至多 1 次 `workspaceCards`（覆盖渲染卡加 overscan，范围上限 `WM_CARDS_SCOPE_LIMIT = 48`），均携带 `sinceRevision` 支持 `{ unchanged: true }` 增量跳过；轮询间隔可见页 **2s**、隐藏页 **15s**；`workspaceSessions` 仅在 List 展开工作区时懒加载。
@@ -42,10 +42,10 @@
 
 ### 3.1 M9.4 右栏工作区预览（`workspace-preview*.js` & `led-sprite-cache.js`）
 
-- **[workspace-preview.js](../../../src/supervisor/workspace-preview.js)**：`createWorkspacePreview(deps)` → `{ WorkspacePreview }`，围绕主焦点工作区提供 **24 工作区内存 LRU 缓存**、0ms 乐观骨架（`seedPreviewFromSnapshot`）+ `stage: 'fast'`（90ms 预算）优先拉取 Top-6 父会话 + `180ms`（`PREVIEW_HYDRATE_POLL_MS`）渐进补齐，稳态后恢复 visible 2s / hidden 15s 轮询：
-  - **上半区 `[ 会话 | 最近文件 ]`**：`会话`（默认）横排展示父会话大卡片（`>8` 张自动激活 `computeHorizontalCardWindow` 横向虚拟化）、工作区级 SVG 自动概括开关与单卡按需角标，单击过滤下区子智能体树，双击以半宽居中 AI 窗口打开该会话；`最近文件`展示最新修改的最多 **32 个**普通文件（网格/列表切换，复用 `files/icons` 缩略图与系统图标）；
-  - **下半区（多级嵌套子智能体监控）**：通过 `buildSubagentTree` 构建最大 6 级（`MAX_SUBAGENT_DEPTH = 6`）DFS 树并从 `subagentCatalog` 解析 `label`/`name`；提供 `[ 宽列表 | 名称灯阵(默认) | 密集灯阵 ]` 三视图与 `6–24px` 胶囊滑块，悬停指示灯 **300ms** 弹出实时流式浮窗并按「300ms 悬停子智能体 > 运行中父会话 > 运行中子智能体」调度 `previewMaxLiveStreams` 并发流。
-- **[workspace-preview-model.js](../../../src/supervisor/workspace-preview-model.js)** & **[led-sprite-cache.js](../../../src/supervisor/led-sprite-cache.js)**：实现 7 态拟物竖直胶囊指示灯状态机（`thinking` 蓝 / `output` 浅琥珀 6Hz 快闪、`tool` 黄绿 / `code` 紫常亮且切调用单闪、`pending` 亮黄 / `running` 蓝 / `idle` 哑灰 / `error` 红，统一 11px 外漫射光晕）及 `(theme, width, height, dpr)` 8×2 离屏 Canvas 精灵缓存。
+- **[workspace-preview.js](../../../src/supervisor/workspace-preview.js)**：`createWorkspacePreview(deps)` → `{ WorkspacePreview }`，围绕主焦点工作区提供 **24 工作区内存 LRU 缓存**、切换工作区自动重置横向滚动条位置、0ms 乐观骨架（`seedPreviewFromSnapshot`）+ `stage: 'fast'`（90ms 预算）优先拉取 Top-6 父会话 + `180ms`（`PREVIEW_HYDRATE_POLL_MS`）渐进补齐，稳态后恢复 visible 2s / hidden 15s 轮询：
+  - **上半区 `[ 会话 | 最近文件 ]`**：`会话`（默认）横排展示父会话大卡片（`>8` 张自动激活 `computeHorizontalCardWindow` 横向虚拟化并钳制越界 `scrollLeft` 防止卡片窗口空白）、工作区级 SVG 自动概括开关与单卡按需角标，单击过滤下区子智能体树，双击以半宽居中 AI 窗口打开该会话；`最近文件`展示最新修改的最多 **32 个**普通文件（网格/列表切换，复用 `files/icons` 缩略图与系统图标）；
+  - **下半区（多级嵌套子智能体监控）**：通过 `buildSubagentTree` 构建最大 6 级（`MAX_SUBAGENT_DEPTH = 6`）DFS 树并从 `subagentCatalog` 解析 `label`/`name`；提供 `[ 宽列表 | 名称灯阵(默认) | 密集灯阵 ]` 三视图与 `6–24px` 胶囊滑块，悬停指示灯 **300ms** 弹出实时流式浮窗（`z-index: 9850`，低于孤儿巡查遮罩 `9900`）并按「300ms 悬停子智能体 > 运行中父会话 > 运行中子智能体」调度 `previewMaxLiveStreams` 并发流。
+- **[workspace-preview-model.js](../../../src/supervisor/workspace-preview-model.js)** & **[led-sprite-cache.js](../../../src/supervisor/led-sprite-cache.js)**：实现 7 态拟物竖直胶囊指示灯状态机（`thinking` 蓝 / `output` 浅琥珀 6Hz 快闪、`tool` 黄绿 / `code` 紫常亮且切调用单闪、`pending` 亮黄 / `running` 蓝 / `idle` 哑灰 / `error` 红，统一 11px 外漫射光晕）及 `(theme, width, height, dpr)` 8×2 离屏 Canvas 精灵缓存（导出 DataURL 后立即归零 Canvas 宽高释放位图内存）。
 - **[workspace-preview-state.js](../../../src/supervisor/workspace-preview-state.js)**：持久化垂直分割比（`fm.workspace-manager.preview-split.v1`，默认 **6:4**、范围 `0.15–0.85`、单区最小高度 `120px`）与界面偏好（`fm.workspace-manager.preview-ui.v1`，`autoSummaryWorkspaces` 上限 500）。
 
 ### 3.2 M9.5 左栏 AI 总管（`workspace-supervisor-*.js`）
@@ -54,17 +54,17 @@
 | :--- | :--- |
 | [workspace-supervisor-state.js](../../../src/supervisor/workspace-supervisor-state.js) | 持久化左栏偏好至 `fm.workspace-manager.supervisor-ui.v1`（`activeTab: 'chat' \| 'briefing' \| 'pending'` 默认 `'briefing'`、`subagentFilter` 默认 `'all'`、`chatMode: 'chat' \| 'task'`） |
 | [workspace-supervisor-model.js](../../../src/supervisor/workspace-supervisor-model.js) | `mergePendingInboxItems`（合并实时 `uiSession` 原生载体 `answerable: true` 与 Host `pendingInbox` 后台项 `answerable: false`，按 `approval > plan-review > question` 排序）、`parseBriefingSections`（解析三段式简报）、`shouldAutoRequestBriefing`（20s 冷却与失败保护）、引用规范化与拖放解析 |
-| [workspace-supervisor-panel.js](../../../src/supervisor/workspace-supervisor-panel.js) | 顶栏 `[ 对话 \| 简报 \| 待处理(N) ]` 切换、全局琥珀色待处理提醒条；`简报` 展示当前选中工作区最近 3 轮普通父会话简报 + 子智能体 3 行诊断；`待处理` 嵌入共享 `NativePendingCard` 原地审批/提问（绝不自动批准） |
-| [workspace-supervisor-chat.js](../../../src/supervisor/workspace-supervisor-chat.js) | M9.5-S2 对话与治理面板：自动引用并支持拖放工作区/会话/子智能体/文件，复用 `ai/attachments` / `commands` / `mentions` 输入条（悬停浮现 `[ Chat \| Task ]` 切换，当前 `Task` 保持阶段 3 占位提示）；顶栏集成 Chat 会话切换/归档抽屉、过时会话巡查归档、根目录文件整理预览执行、全局/工作区长期记忆与不可变日志抽屉，以及每轮「撤回并回退」确认卡（`sessionFork` + 逆序操作回退） |
+| [workspace-supervisor-panel.js](../../../src/supervisor/workspace-supervisor-panel.js) | 顶栏 `[ 对话 \| 简报 \| 待处理(N) ]` 切换、全局琥珀色待处理提醒条；`简报` 展示当前选中工作区最近 3 轮普通父会话简报 + 子智能体 3 行诊断；`待处理` 嵌入共享 `NativePendingCard` 原地审批/提问（绝不自动批准，载体包装缓存改用 `WeakMap` 防止泄漏） |
+| [workspace-supervisor-chat.js](../../../src/supervisor/workspace-supervisor-chat.js) | M9.5-S2 对话与治理面板：自动引用并支持拖放工作区/会话/子智能体/文件，复用 `ai/attachments` / `commands` / `mentions` 输入条（悬停浮现 `[ Chat \| Task ]` 切换，当前 `Task` 保持阶段 3 占位提示）；顶栏集成 Chat 会话切换/归档抽屉（补充请求序号与挂载态校验防止竞态误覆盖）、过时会话巡查归档、根目录文件整理预览执行、全局/工作区长期记忆与不可变日志抽屉，以及每轮「撤回并回退」确认卡（`sessionFork` + 逆序操作回退） |
 
 ---
 
 ## 4. Host 侧聚合、文件索引、摘要简报与总管存储（`lib/`）
 
 - **[lib/workspace-metrics.js](../../../lib/workspace-metrics.js)** & **[lib/workspace-metrics-service.js](../../../lib/workspace-metrics-service.js)**：
-  - 严格只读真实宿主投影（`sessionController.list` / `projections` / `events` / `state`），不估算 Token 或轮数（缺失保持 `null`）；`workspaceMember` Fork 计为工作区独立成员而非子智能体；
-  - 提供交互高优（默认 6 并发）与后台低优（默认 1–3 并发）双通道调度、`DEFAULT_LIST_TTL_MS = 300` 列表合并、切焦点丢弃过期排队任务、`workspacePreview` 两阶段预热（`FAST_PREVIEW_BUDGET_MS = 90`），以及内部工作区隐藏过滤（默认过滤 `internal-workspace/*` 及历史 `supervisor-router`/`toaster-runs`，随 `settings.ai.showInternalWorkspaces` 实时切换）。
-- **[lib/workspace-file-index.js](../../../lib/workspace-file-index.js)**：有界文件索引（递归常规文件，排除 `.git`、`node_modules`、`cache`、`$RECYCLE.BIN` 等 `DEFAULT_EXCLUDED_DIRS` 噪声目录且不跟随符号链接；共享 semaphore `DEFAULT_SCAN_CONCURRENCY = 3`，`DEFAULT_FILE_TTL_MS = 10s`，单工作区 `DEFAULT_MAX_FILES = 200000`，保留最新 `DEFAULT_MAX_KEEP_FILES = 32` 文件），持久化缓存 `<DATA_DIR>/workspace-file-index.json` 并与文件/上传变更联动失效。
-- **[lib/card-summary.js](../../../lib/card-summary.js)**：单并发（`concurrency = 1`）卡片摘要队列，直调 `ctx.llm.stream`（首选 Flash + 最低推理强度）；跳过 `<= 200` 字（`CARD_SUMMARY_SHORT_LIMIT`），超过 `50,000` 字取头 15,000 + 尾 35,000，**15s 超时**，结果落盘 `cache/summary/`；另导出共享 `resolveSummaryModelSpec`、`streamLlmText` 与 `streamLlmTextWithRetry`。
-- **[lib/supervisor-briefing.js](../../../lib/supervisor-briefing.js)**：工作区最近 3 轮普通父会话简报（`【近期主线】`/`【已达成】`/`【待继续】`）与子智能体 3 行诊断（`🎯`/`✅`/`⏳`，提取任务指令 + 最多 20 条尾过程事件），`BRIEFING_COOLDOWN_MS = 20s`、`BRIEFING_TIMEOUT_MS = 20s`，落盘 `cache/briefing/`。
-- **[lib/supervisor-store.js](../../../lib/supervisor-store.js)** & **[lib/supervisor-chat.js](../../../lib/supervisor-chat.js)**：AI 总管 `Chat` 会话锚定 `<DATA_DIR>/internal-workspace/supervisor`（兼容旧 `supervisor-router/`），在 `<DATA_DIR>/supervisor/` 下持久化 `state.json`（最近 100 轮）、不可变 `logs/messages.jsonl` 与 `logs/operations.jsonl`、分层记忆 `memory/global.md` / `memory/workspaces/<key>.md`（单文件上限 64 KB）及每轮回退检查点 `checkpoints/<turnId>/`。
+  - 严格只读真实宿主投影（`sessionController.list` / `projections` / `events` / `state`），不估算 Token 或轮数（缺失保持 `null`，纯工具调用空文本回复不覆盖既有有效文本，`row.stats.turns` 优先并兼容 `turnCount`）；`workspaceMember` Fork 计为工作区独立成员而非子智能体；
+  - 提供交互高优（默认 6 并发）与后台低优（默认 1–3 并发）双通道调度、`DEFAULT_LIST_TTL_MS = 300` 列表合并、切焦点丢弃过期排队任务、`workspacePreview` 两阶段预热（`FAST_PREVIEW_BUDGET_MS = 90`，`previewRevisionState` 存 SHA-1 指纹并做 64 条 LRU 淘汰），以及兼容 `\\?\UNC\` 的内部工作区隐藏过滤（默认过滤 `internal-workspace/*` 及历史 `supervisor-router`/`toaster-runs`，随 `settings.ai.showInternalWorkspaces` 实时切换）。
+- **[lib/workspace-file-index.js](../../../lib/workspace-file-index.js)**：有界文件索引（递归常规文件，排除 `.git`、`node_modules`、`cache`、`$RECYCLE.BIN` 等 `DEFAULT_EXCLUDED_DIRS` 噪声目录且不跟随符号链接；共享 semaphore `DEFAULT_SCAN_CONCURRENCY = 3`，`DEFAULT_FILE_TTL_MS = 10s`，单工作区 `DEFAULT_MAX_FILES = 200000`，保留最新 `DEFAULT_MAX_KEEP_FILES = 32` 文件），使用 PID+递增序号 `.tmp` 持久化缓存 `<DATA_DIR>/workspace-file-index.json`，在 `dispose()` 时先落盘再终止扫描，并与文件/上传变更联动失效。
+- **[lib/card-summary.js](../../../lib/card-summary.js)**：单并发（`concurrency = 1`）卡片摘要队列，直调 `ctx.llm.stream`（首选 Flash + 最低推理强度）；自动跳过纯工具空回复与 `<= 200` 字（`CARD_SUMMARY_SHORT_LIMIT`），超过 `50,000` 字取头 15,000 + 尾 35,000，**15s 超时**（通过 `Promise.race` 响应取消并在结束时清理迭代器），支持并发 `await` 后状态复核与 `clear()` 复位，结果落盘 `cache/summary/`；另导出共享 `resolveSummaryModelSpec`、`streamLlmText` 与 `streamLlmTextWithRetry`。
+- **[lib/supervisor-briefing.js](../../../lib/supervisor-briefing.js)**：工作区最近 3 轮普通父会话简报（`【近期主线】`/`【已达成】`/`【待继续】`）与子智能体 3 行诊断（`🎯`/`✅`/`⏳`，提取任务指令 + 最多 20 条尾过程事件），`BRIEFING_COOLDOWN_MS = 20s`、`BRIEFING_TIMEOUT_MS = 20s`，落盘 `cache/briefing/` 并记录 `sourceSessionIds` 支持 `purgeSessions` 与 `clear()` 清理。
+- **[lib/supervisor-store.js](../../../lib/supervisor-store.js)** & **[lib/supervisor-chat.js](../../../lib/supervisor-chat.js)**：AI 总管 `Chat` 会话锚定 `<DATA_DIR>/internal-workspace/supervisor`（兼容旧 `supervisor-router/`），在 `<DATA_DIR>/supervisor/` 下通过内置 `runSerialized` 写锁与带重试的原子写入持久化 `state.json`（最近 100 轮）、不可变 `logs/messages.jsonl` 与 `logs/operations.jsonl`（2 MB 自动日志轮转）、分层记忆 `memory/global.md` / `memory/workspaces/<key>.md`（单文件上限 64 KB）及每轮回退检查点 `checkpoints/<turnId>/`（16 MB 备份上限与 200 项旧检查点裁剪）。

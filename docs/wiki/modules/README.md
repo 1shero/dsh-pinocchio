@@ -12,7 +12,7 @@
 
 - **Client 源码（`src/`）**：共 **251** 个 `.js` 模块（横跨 16 个目录组，全部由 `npm run check:imports` 与 `npm run check:state` 检查），打包产出首屏 `client.js`（**1967.7 KB**）及 `src/chunks/` 下 **7** 个按需懒加载分块（`shiki`、`katex`、`prism`、`toaster`、`workspace-manager`、`theme-light`、`ui-overlays`）；
 - **Host 源码（`index.js` + `lib/`）**：`lib/` **80** 个文件（79 个 `.js` 与 [lib/shell-icon.ps1](../../../lib/shell-icon.ps1)），连同 `index.js` 共 **81** 个文件，支撑 [lib/action-catalog.js](../../../lib/action-catalog.js) 中的 **181** 个注册 RPC 动作；
-- **测试体系（`test/`）**：`test/run.mjs` 编排 **4** 项静态架构守卫 + **118** 项快速套件（`npm test` 共 **122** 项）与全量 **142** 项矩阵（`npm run test:full`：4 守卫 + 78 legacy + 58 AI + 2 磁盘集成）。
+- **测试体系（`test/`）**：`test/run.mjs` 编排 **4** 项静态架构守卫 + **126** 项快速套件（`npm test` 共 **130** 项）与全量 **165** 项矩阵（`npm run test:full`：4 守卫 + 94 legacy + 65 AI + 2 磁盘集成）。
 
 ---
 

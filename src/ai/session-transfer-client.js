@@ -605,8 +605,9 @@ export function createSessionTransferClient(deps) {
         (latest.status === 'running' || latest.status === 'cancelling' || latest.status === 'rolling-back')
       ) {
         await sleep(POLL_INTERVAL_MS)
+        if (disposed) break
         const next = await rpc('sessionMoveStatus', { jobId })
-        if (!next) break
+        if (disposed || !next) break
         latest = next
         if (latest.status === 'running' || latest.status === 'cancelling' || latest.status === 'rolling-back') {
           upsertOverlayJob(toOverlaySnapshot(latest))

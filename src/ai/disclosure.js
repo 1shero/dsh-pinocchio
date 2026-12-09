@@ -24,6 +24,8 @@ export function createDisclosure(deps) {
     const initiallyOpen = isControlled ? props.controlledOpen : props.open === true
     const [open, setOpen] = React.useState(initiallyOpen)
     const effectiveOpen = isControlled ? props.controlledOpen : open
+    const openRef = React.useRef(open)
+    openRef.current = open
     const ref = React.useRef(null)
     const onOpenChangeRef = React.useRef(props.onOpenChange)
     onOpenChangeRef.current = props.onOpenChange
@@ -47,12 +49,13 @@ export function createDisclosure(deps) {
       }
       const sync = () => {
         const next = Boolean(node.open)
-        setOpen((prev) => {
-          if (prev !== next && typeof onOpenChangeRef.current === 'function') {
+        if (openRef.current !== next) {
+          openRef.current = next
+          setOpen(next)
+          if (typeof onOpenChangeRef.current === 'function') {
             onOpenChangeRef.current(next)
           }
-          return next
-        })
+        }
       }
       node.addEventListener('toggle', sync)
       sync()

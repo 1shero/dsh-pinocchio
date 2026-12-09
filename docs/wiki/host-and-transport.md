@@ -73,13 +73,13 @@ Host 模块只在导出顶层声明 `export const inject = ['webServer']`，业�
 
 ---
 
-## 4. Host RPC 动作目录概览（183 个注册动作）
+## 4. Host RPC 动作目录概览（181 个注册动作）
 
-全部 RPC 动作定义于 `lib/action-catalog.js` 的 `ACTION_NAMES`（当前共 **181** 个，受 `node scripts/check-action-catalog.mjs` 与 `index.js` 唯一 `switch (action)` 双向校验）。文件变更动作另通过 `mutationScope(action)` 划分为 `paths`（局部路径缓存失效，8 项：`newFolder`、`newFile`、`rename`、`batchRename`、`paste`、`trash`、`copy`、`archive`）与 `all`（全量缓存失效，9 项：`trashRestore`、`trashDelete`、`trashEmpty`、`undo`、`redo`、`supervisorOrganizeFiles`、`supervisorChatWithdraw`、`toasterOutputs`、`workspaceRelocateStart`）；`summarizeAction()` 负责为审计日志脱敏截取路径及统计数量，绝不把文件内容或敏感原文写入 `log.jsonl`。
+全部 RPC 动作定义于 `lib/action-catalog.js` 的 `ACTION_NAMES`（当前共 **181** 个，受 `node scripts/check-action-catalog.mjs` 与 `index.js` 唯一 `switch (action)` 双向校验）。文件变更动作另通过 `mutationScope(action)` 划分为 `paths`（局部路径缓存失效，8 项：`newFolder`、`newFile`、`rename`、`batchRename`、`paste`、`trash`、`copy`、`archive`）与 `all`（全量缓存失效，9 项：`trashRestore`、`trashDelete`、`trashEmpty`、`undo`、`redo`、`supervisorOrganizeFiles`、`supervisorChatWithdraw`、`toasterOutputs`、`workspaceRelocateStart`）；`summarizeAction()` 负责为审计日志脱敏截取路径及统计数量，绝不把文件内容或敏感原文写入 `log.jsonl`。各可选组件专属动作均在 `index.js` 按 `aiActive()` / `workspaceManagerActive()` / `balanceActive()` / `toasterActive()` / `prismActive()` / `upstreamActive()` 实施 fail-closed 门控（跨组件 `aiUsageLogs` 要求 `aiActive() || workspaceManagerActive()`）。
 
 | 业务域（动作数） | 代表 RPC Action 与核心职责 |
 | :--- | :--- |
-| 基础信息、配置与日志（10） | `opLog`、`clientEvents`、`undo`、`redo`、`info`、`settings`、`saveSettings`、`cacheStats`、`cacheClear`、`report` |
+| 基础信息、配置与日志（10） | `opLog`、`clientEvents`、`undo`、`redo`、`info`、`settings`、`saveSettings`、`cacheStats`、`cacheClear`、`report`（`info.trashHasItems` 独立探测文件回收站与会话回收站，互不屏蔽） |
 | 文件浏览、变更、回收站与预览管线（40） | `list`、`dirWatchPoll`、`historyState`、`newFolder`、`newFile`、`rename`、`batchRename`、`copy`、`paste`、`trash`/`trashList`/`Restore`/`Delete`/`Empty`、`fileOpStart`/`Status`/`Cancel`、`archive`/`archiveList`/`Inspect`、`search`、`statMeta`、`diskSpace`、`folderStatsStart`/`Status`/`Cancel`、`clipboardWrite`/`Read`、`openFile`、`openTerminal`、`pickDirectory`、`preview`、`officeToPdf`、`pdfBytes`、`thumb`/`thumbSmall`/`thumbsProbe`、`icon`/`iconBatch`、`changesSummary` |
 | 桌面壁纸与余额记账（10） | `wallpaperList`、`wallpaperImport`、`wallpaperDelete`（3）；`balanceGet`、`balanceRecords`、`balanceSettingsGet`/`Save`、`balanceAdjustmentsGet`/`Save`、`balanceKeySave`（7，`pinocchio-balance` 门控） |
 | 会话运行、模型权限、附件斜杠与迁移回收（38） | `sessionList`、`sessionCreate`、`sessionPrompt`、`sessionCancel`、`sessionUpdateQueue`、`sessionState`、`sessionEvents`、`sessionFollow`、`sessionDrain`、`sessionStop`、`sessionRename`、`sessionFork`、`sessionArchive`/`Unarchive`、`sessionPin`/`Unpin`、`sessionUploadImage`/`File`、`sessionAttachment`、`modelCatalog`、`sessionSelectModel`、`permissionCatalog`/`State`/`Set`、`aiSlashCatalog`/`Execute`、`protocolStatus`、`questionAnswer`、`sessionMoveStart`/`Status`/`Cancel`、`sessionTrash`/`List`/`Restore`/`Purge`/`Empty`、`orphanSessionPatrolScan`/`Trash` |
@@ -87,7 +87,7 @@ Host 模块只在导出顶层声明 `export const inject = ['webServer']`，业�
 | 工作区、总管统计、简报、迁徙与 AI 总管 Chat（26） | `workspaceList`/`Create`/`Rename`/`Delete`/`State`、`workspaceMetrics`、`workspaceCards`、`workspaceSessions`、`workspacePreview`、`cardSummaryRequest`、`workspaceBriefingState`/`Request`、`pendingInbox`、`workspaceRelocateInspect`/`Start`/`Status`/`Cancel`、`supervisorChatState`/`Send`/`Reset`/`Withdraw`/`LogReply`/`Sessions`、`supervisorMemory`、`supervisorStaleSessions`、`supervisorOrganizeFiles` |
 | 通知中心、面包机 v5、棱镜与溯流证据墙（35） | 通知中心 7 项（`notifState`、`notifSettingsSave`、`notifReplySummarize`/`Commit`/`Dismiss`、`notifInteractionSave`/`Delete`）；面包机 9 项（`toasterState`/`Save`/`Place`/`Watch`/`InspectDrop`/`Enqueue`/`Control`/`Outputs`/`Dock`）；棱镜 5 项（`prismState`/`Preflight`/`Generate`/`Config`/`GitDiff`）；溯流 · 证据墙 14 项（`upstreamBoardList`/`Get`/`Start`/`Expand`/`Synthesize`/`Audit`/`Update`/`Status`/`Cancel`/`Close`/`Delete`、`upstreamDiagGet`/`Probe`、`upstreamResetAll`） |
 
-> 注：精确计数（12 + 40 + 10 + 38 + 22 + 26 + 35 = **183**）以 [lib/action-catalog.js](../../lib/action-catalog.js) 中冻结的 `ACTION_NAMES` 数组及 `node scripts/check-action-catalog.mjs` 的校验输出为唯一准绳。
+> 注：精确计数（10 + 40 + 10 + 38 + 22 + 26 + 35 = **181**）以 [lib/action-catalog.js](../../lib/action-catalog.js) 中冻结的 `ACTION_NAMES` 数组及 `node scripts/check-action-catalog.mjs` 的校验输出为唯一准绳。
 
 ---
 
@@ -98,13 +98,13 @@ Host 模块只在导出顶层声明 `export const inject = ['webServer']`，业�
 | 投影字段 | 宿主来源接口 | 关键处理规则 |
 | :--- | :--- | :--- |
 | 会话元信息与 Token | `sessionController.list({})` | 从 `projections.values` 提取 `title` / `sessionTitle`、`subagentCatalog` 与 `tokenUsage`（`uncachedInputTokens + outputTokens + cacheReadTokens + cacheWriteTokens`） |
-| 轮数与模型用时 | `sessionController.projections({ sessionId })` | 读取独立 `sessionStats: { turns, llmMs, steps }`（不在 list 汇总中默认下发） |
-| 首末消息快照 | `sessionController.events({ address, ... })` | 仅统计已完成提交的消息对；进行中的流式文本归入 `live` 投影字段 |
+| 轮数与模型用时 | `sessionController.projections({ sessionId })` | 读取独立 `sessionStats: { turns, llmMs, steps }`（优先取 `turns`，兼容 `turnCount`） |
+| 首末消息快照 | `sessionController.events({ address, ... })` | 仅统计已完成提交且含有效文本的回复对（纯工具空文本回复仅刷新时间，不覆盖既有预览）；进行中的流式文本归入 `live` 投影字段 |
 | 子智能体归属 | `subagentCatalog` ∪ `parentSessionId/origin` | `workspaceMember` Fork 计为工作区独立成员而不折算为子智能体；保留 `subagentLabel`/`subagentName` 语义名称 |
-| 文件索引 | `lib/workspace-file-index.js` | 递归常规文件（跳过构建噪声、不跟随符号链接），提供总文件数、`workspaceCards` 最近 2 个文件以及 `workspacePreview` 最多 32 个最近文件 |
+| 文件索引 | `lib/workspace-file-index.js` | 递归常规文件（跳过构建噪声、不跟随符号链接），提供总文件数、`workspaceCards` 最近 2 个文件以及 `workspacePreview` 最多 32 个最近文件；唯一临时文件名落盘并在 `dispose()` 时先 flush 再停扫描 |
 
 ### 核心投影 RPC 返回边界
 
-- **增量游标复用**：`workspaceMetrics`、`workspaceCards`、`workspacePreview` 均支持 `{ sinceRevision, budgetMs, fileWaitMs, includeArchived }`；命中相同 `sinceRevision` 时返回 `{ unchanged: true }` 避免重复序列化。
-- **M9.3-sum 与 M9.5-S1 简报**：`cardSummaryRequest` 与 `workspaceBriefingRequest` 使用单并发或冷却节流的旁路 `ctx.llm.stream` 生成（不污染宿主会话列表），缓存落盘至 `<cacheRoot>/summary/` 与 `<cacheRoot>/briefing/`。
-- **M9.5-S2 AI 总管与统一内部工作区**：总管 `Chat` 会话默认锚定 `<DATA_DIR>/internal-workspace/supervisor`（兼容历史 `supervisor-router`），面包机运行态与棱镜采编运行态、未转正 Sidechat 分别隔离至 `internal-workspace/toaster`、`internal-workspace/prism`、`internal-workspace/temp`；整棵内部工作区树由 `workspaceList`/`State`、`sessionList` 与 `workspaceMetricsService` 默认隐藏，可通过 `settings.ai.showInternalWorkspaces` 即时切换显隐。
+- **增量游标复用**：`workspaceMetrics`、`workspaceCards`、`workspacePreview` 均支持 `{ sinceRevision, budgetMs, fileWaitMs, includeArchived }`；命中相同 `sinceRevision` 时返回 `{ unchanged: true }` 避免重复序列化，`previewRevisionState` 改存 SHA-1 指纹并限定 64 条 LRU 上限。
+- **M9.3-sum 与 M9.5-S1 简报**：`cardSummaryRequest` 与 `workspaceBriefingRequest` 使用单并发或冷却节流的旁路 `ctx.llm.stream` 生成（不污染宿主会话列表），缓存落盘至 `<cacheRoot>/summary/` 与 `<cacheRoot>/briefing/`，支持工作区 `sourceSessionIds` 联动清洗、并发状态复核与 `clear()` 复位。
+- **M9.5-S2 AI 总管、迁移与孤儿巡查**：总管 `Chat` 会话默认锚定 `<DATA_DIR>/internal-workspace/supervisor`（兼容历史 `supervisor-router`），面包机运行态与棱镜采编运行态、未转正 Sidechat 分别隔离至 `internal-workspace/toaster`、`internal-workspace/prism`、`internal-workspace/temp`；`workspaceRelocate*` 支持 `\\?\UNC\` 按段路径改写及重叠迁移互斥；`orphanSessionPatrolScan` 要求 `waitWorkspaceBaseline(1200)` 就绪，防止冷启动期误报。

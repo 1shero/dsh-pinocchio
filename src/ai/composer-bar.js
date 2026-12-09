@@ -425,24 +425,39 @@ export function createComposerBar(deps) {
           plan.pathRefs.map((r) => r.path),
         )
       }
+      let attachmentResult = null
+      let attachmentFailed = false
       if (uploadFiles.length > 0 && addAttachments) {
         try {
-          const result = await addAttachments(targetId, uploadFiles)
-          if (result && result.error) setTip(result.error)
+          attachmentResult = await addAttachments(targetId, uploadFiles)
+          if (attachmentResult && attachmentResult.error) {
+            attachmentFailed = true
+            setTip(attachmentResult.error)
+          }
         } catch (err) {
+          attachmentFailed = true
           setTip(String((err && err.message) || err || '添加附件失败'))
         }
       } else if (uploadFiles.length > 0 && !addAttachments) {
+        attachmentFailed = true
         setTip('宿主暂不支持直接上传附件')
       }
+      const addedCount =
+        attachmentResult && Array.isArray(attachmentResult.added)
+          ? attachmentResult.added.length
+          : !attachmentFailed && uploadFiles.length > 0
+            ? uploadFiles.length
+            : 0
       if (plan.rejected.length > 0) {
         setTip(plan.rejected[0].name + '：' + plan.rejected[0].reason)
-      } else if (plan.pathRefs.length > 0 && uploadFiles.length === 0) {
-        setTip('已引用 ' + plan.pathRefs.length + ' 个文件')
-      } else if (uploadFiles.length > 0 && plan.pathRefs.length === 0) {
-        setTip('已添加 ' + uploadFiles.length + ' 个附件')
-      } else if (uploadFiles.length > 0 && plan.pathRefs.length > 0) {
-        setTip(`已添加 ${uploadFiles.length} 个附件并引用 ${plan.pathRefs.length} 个文件`)
+      } else if (!attachmentFailed) {
+        if (plan.pathRefs.length > 0 && addedCount === 0) {
+          setTip('已引用 ' + plan.pathRefs.length + ' 个文件')
+        } else if (addedCount > 0 && plan.pathRefs.length === 0) {
+          setTip('已添加 ' + addedCount + ' 个附件')
+        } else if (addedCount > 0 && plan.pathRefs.length > 0) {
+          setTip(`已添加 ${addedCount} 个附件并引用 ${plan.pathRefs.length} 个文件`)
+        }
       }
       focusComposer()
     }

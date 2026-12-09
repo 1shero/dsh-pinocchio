@@ -665,7 +665,7 @@ export const SUPERVISOR_CSS = [
   '.fm-wm-sup-cmd .fm-mention-menu{left:0;right:0;z-index:35}',
   '.fm-wm[data-fm-wm-theme="glass"] .fm-mention-menu{background:linear-gradient(180deg,rgba(255,255,255,.1) 0%,rgba(255,255,255,.04) 100%),rgba(50,54,66,.52);backdrop-filter:blur(24px) saturate(195%) brightness(1.05);-webkit-backdrop-filter:blur(24px) saturate(195%) brightness(1.05);border-color:rgba(255,255,255,.24);box-shadow:0 18px 44px rgba(0,0,0,.46),inset 0 1px 0 rgba(255,255,255,.26)}',
   '.fm-wm-internal-ws-row{padding-top:8px;margin-top:2px;border-top:1px solid rgba(255,255,255,.09);justify-content:space-between;gap:8px}',
-  '.fm-orphan-patrol-backdrop{position:fixed;inset:0;z-index:9720;background:rgba(8,10,16,.58);display:flex;align-items:center;justify-content:center;padding:24px;box-sizing:border-box}',
+  '.fm-orphan-patrol-backdrop{position:fixed;inset:0;z-index:9900;background:rgba(8,10,16,.58);display:flex;align-items:center;justify-content:center;padding:24px;box-sizing:border-box}',
   '.fm-orphan-patrol-card{width:min(640px,92vw);max-height:80vh;display:flex;flex-direction:column;border-radius:14px;border:1px solid rgba(255,255,255,.16);background:#1c1e26;color:#f2f2f7;color-scheme:dark;box-shadow:0 24px 64px rgba(0,0,0,.58);overflow:hidden}',
   '.fm-wm[data-fm-wm-theme="glass"] .fm-orphan-patrol-card{background:rgba(24,27,36,.88);-webkit-backdrop-filter:blur(24px) saturate(165%);backdrop-filter:blur(24px) saturate(165%);border-color:rgba(255,255,255,.22)}',
   '.fm-orphan-patrol-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:14px 16px 10px;border-bottom:1px solid rgba(255,255,255,.09)}',
