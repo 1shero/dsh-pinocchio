@@ -310,7 +310,89 @@ export function renderBookmarkSpineCallout(h, hoverState) {
   )
 }
 
+export function sameSpineCallout(a, b) {
+  if (a === b) return true
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false
+  if ((a.winId || '') !== (b.winId || '')) return false
+  if (Number(a.left) !== Number(b.left) || Number(a.top) !== Number(b.top)) return false
+  const ta = a.tick
+  const tb = b.tick
+  if (ta === tb) return true
+  if (!ta || !tb || typeof ta !== 'object' || typeof tb !== 'object') return false
+  return (
+    ta.id === tb.id &&
+    ta.ordinal === tb.ordinal &&
+    ta.title18 === tb.title18 &&
+    ta.oneLine36 === tb.oneLine36 &&
+    ta.phaseType === tb.phaseType &&
+    ta.typeLabel === tb.typeLabel &&
+    ta.turnCount === tb.turnCount &&
+    ta.loaded === tb.loaded &&
+    ta.isOngoing === tb.isOngoing
+  )
+}
+
+export function createSpineCalloutStore() {
+  let current = null
+  const listeners = new Set()
+  const emit = () => {
+    for (const listener of Array.from(listeners)) {
+      try {
+        listener()
+      } catch {
+        /* Isolate subscriber errors. */
+      }
+    }
+  }
+  return {
+    get: () => current,
+    subscribe: (listener) => {
+      if (typeof listener !== 'function') return () => {}
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    },
+    set: (next) => {
+      const resolvedRaw = typeof next === 'function' ? next(current) : next
+      const resolved = resolvedRaw && resolvedRaw.tick ? resolvedRaw : null
+      if (sameSpineCallout(current, resolved)) return
+      current = resolved
+      emit()
+    },
+    clear: () => {
+      if (!current) return
+      current = null
+      emit()
+    },
+    dispose: () => {
+      current = null
+      listeners.clear()
+    },
+  }
+}
+
+export function createBookmarkSpineCalloutHost({ h, React, store }) {
+  const useSync = React && typeof React.useSyncExternalStore === 'function'
+  function BookmarkSpineCalloutHost(props) {
+    const hidden = Boolean(props && props.hidden)
+    let callout = store ? store.get() : null
+    if (store && useSync) {
+      callout = React.useSyncExternalStore(store.subscribe, store.get)
+    } else if (store && React && typeof React.useState === 'function' && typeof React.useEffect === 'function') {
+      const [val, setVal] = React.useState(() => store.get())
+      React.useEffect(() => {
+        setVal(store.get())
+        return store.subscribe(() => setVal(store.get()))
+      }, [store])
+      callout = val
+    }
+    if (hidden || !callout) return null
+    return renderBookmarkSpineCallout(h, callout)
+  }
+  return { BookmarkSpineCalloutHost }
+}
+
 export function createBookmarkSpine({ h }) {
+  let pointerPressActive = false
   function BookmarkSpine(props) {
     const phases = Array.isArray(props.phases) ? props.phases : []
     const turns = Array.isArray(props.turns) ? props.turns : []
@@ -384,7 +466,19 @@ export function createBookmarkSpine({ h }) {
         onPointerEnter: () => {
           if (onPrewarmDrawer) onPrewarmDrawer()
         },
-        onPointerLeave: closeCallout,
+        onPointerDown: () => {
+          pointerPressActive = true
+        },
+        onPointerUp: () => {
+          pointerPressActive = false
+        },
+        onPointerCancel: () => {
+          pointerPressActive = false
+        },
+        onPointerLeave: () => {
+          pointerPressActive = false
+          closeCallout()
+        },
       },
       h(
         'button',
@@ -396,6 +490,7 @@ export function createBookmarkSpine({ h }) {
           'aria-label': '展开时间线书签大纲',
           onPointerEnter: closeCallout,
           onClick: (ev) => {
+            pointerPressActive = false
             if (ev && typeof ev.stopPropagation === 'function') ev.stopPropagation()
             closeCallout()
             if (onOpenDrawer) onOpenDrawer()
@@ -429,9 +524,24 @@ export function createBookmarkSpine({ h }) {
                 style: tick.isOngoing ? undefined : { height: tick.heightPx + 'px' },
                 'aria-label': label,
                 onPointerEnter: (ev) => openCallout(tick, ev),
-                onFocus: (ev) => openCallout(tick, ev),
+                onPointerDown: () => {
+                  pointerPressActive = true
+                },
+                onFocus: (ev) => {
+                  if (pointerPressActive) return
+                  const target = ev && ev.currentTarget
+                  if (target && typeof target.matches === 'function') {
+                    try {
+                      if (!target.matches(':focus-visible')) return
+                    } catch {
+                      /* Minimal DOM stub without :focus-visible support */
+                    }
+                  }
+                  openCallout(tick, ev)
+                },
                 onBlur: closeCallout,
                 onClick: (ev) => {
+                  pointerPressActive = false
                   if (ev && typeof ev.stopPropagation === 'function') ev.stopPropagation()
                   closeCallout()
                   if (tick.isOngoing) {

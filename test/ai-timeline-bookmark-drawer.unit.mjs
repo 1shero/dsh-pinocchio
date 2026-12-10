@@ -14,9 +14,12 @@ import {
   computeSpineCalloutPlacement,
   computeSpineTicks,
   createBookmarkSpine,
+  createBookmarkSpineCalloutHost,
+  createSpineCalloutStore,
   renderBookmarkSpineCallout,
   resolveBookmarkDrawerLayout,
   resolveReadingAnchor,
+  sameSpineCallout,
 } from '../src/ai/bookmark-drawer.js'
 import { createTimelineView } from '../src/ai/timeline-view.js'
 import { createTurnSearchBar } from '../src/ai/turn-search.js'
@@ -42,7 +45,7 @@ import { deriveRows } from '../src/ai/rows.js'
 import { foldedTurnSet, groupTurnProcesses, isTurnProcessHidden } from '../src/ai/turn-fold.js'
 import { processActivity, processTitle } from '../src/ai/process-summary.js'
 import { contextInjectionModel } from '../src/ai/native-rows.js'
-import { createRowsView } from '../src/ai/rows-view.js'
+import { computeFloatingAnchorPlacement, createRowsView } from '../src/ai/rows-view.js'
 import { AI_CSS } from '../src/ui/styles/ai.js'
 import { OVERLAYS_CSS } from '../src/ui/styles-overlays.js'
 import { LIGHT_THEME_CSS as LIGHT_CSS } from '../src/ui/styles-light.js'
@@ -5163,6 +5166,438 @@ await run(
     assert.ok(
       unitViewSrc.includes('if (setFlowPinned) setFlowPinned(win.id, false, { holdMs: 1200 })'),
       'jump holds flow unpinned across layout passes',
+    )
+  },
+)
+
+await run(
+  'Spine callout isolation: dedicated store dedupes updates, skips pointer focus churn & avoids global Desktop store.patch',
+  () => {
+    // 1. Dedicated store dedupes structurally identical callouts and repeated clears
+    const calloutStore = createSpineCalloutStore()
+    let notifications = 0
+    const unsub = calloutStore.subscribe(() => {
+      notifications += 1
+    })
+    const makeSample = (overrides = {}) =>
+      Object.assign(
+        {
+          winId: 'w-iso',
+          left: 36,
+          top: 120,
+          tick: {
+            id: 'ph-1',
+            ordinal: 1,
+            title18: '调研阶段',
+            oneLine36: '梳理现有协议',
+            phaseType: 'research',
+            typeLabel: '调研',
+            turnCount: 3,
+            loaded: true,
+            isOngoing: false,
+          },
+        },
+        overrides,
+      )
+
+    calloutStore.set(makeSample())
+    assert.equal(notifications, 1, 'initial set notifies once')
+    assert.equal(sameSpineCallout(calloutStore.get(), makeSample()), true)
+
+    calloutStore.set(makeSample())
+    assert.equal(notifications, 1, 'identical callout with new object ref must not notify')
+
+    calloutStore.set(makeSample({ top: 148 }))
+    assert.equal(notifications, 2, 'changed position notifies subscribers')
+
+    calloutStore.set(null)
+    assert.equal(notifications, 3, 'clearing active callout notifies once')
+    calloutStore.clear()
+    assert.equal(notifications, 3, 'redundant clear must not notify')
+    unsub()
+
+    // 2. Isolated BookmarkSpineCalloutHost subscribes via useSyncExternalStore & respects hidden flag
+    let subscribedStoreFn = null
+    const hostReact = {
+      useSyncExternalStore(sub, get) {
+        subscribedStoreFn = sub
+        return get()
+      },
+    }
+    const { BookmarkSpineCalloutHost } = createBookmarkSpineCalloutHost({
+      h,
+      React: hostReact,
+      store: calloutStore,
+    })
+    assert.equal(BookmarkSpineCalloutHost({ hidden: false }), null, 'empty store renders null')
+    assert.equal(typeof subscribedStoreFn, 'function', 'host subscribes to isolated callout store')
+    calloutStore.set(makeSample())
+    const rendered = BookmarkSpineCalloutHost({ hidden: false })
+    assert.ok(rendered && rendered.props['data-bm-callout'] === 'ph-1', 'host renders active callout')
+    assert.equal(BookmarkSpineCalloutHost({ hidden: true }), null, 'host hides callout when managerOpen is true')
+    calloutStore.dispose()
+
+    // 3. BookmarkSpine suppresses redundant openCallout on pointerdown->focus, keeps keyboard :focus-visible
+    const react = makeReactStub()
+    const { BookmarkSpine } = createBookmarkSpine({ h, React: react.api })
+    const hoverEvents = []
+    const jumps = []
+    const ph1 = {
+      phaseId: 'ph-1',
+      ordinal: 1,
+      title18: '调研',
+      phaseType: 'research',
+      startTurn: 1,
+      endTurn: 2,
+      loaded: true,
+    }
+    const turns = [
+      { turn: 1, seq: 10 },
+      { turn: 2, seq: 20 },
+    ]
+    react.reset()
+    const tree = BookmarkSpine({
+      phases: [ph1],
+      turns,
+      activePhaseId: '',
+      phaseChaptersEnabled: true,
+      calloutHoisted: true,
+      onHoverChange: (v) => hoverEvents.push(v),
+      onJumpChapter: (ph) => jumps.push(ph.phaseId),
+    })
+    const tickBtn = findAll(tree, (n) => n.props && n.props['data-bm-tick'] === 'ph-1')[0]
+    assert.ok(tickBtn)
+    let rectReads = 0
+    const fakeTarget = {
+      getBoundingClientRect() {
+        rectReads += 1
+        return { left: 4, right: 20, top: 100, height: 18 }
+      },
+      closest() {
+        return {
+          getBoundingClientRect() {
+            return { left: 0, right: 24, top: 80, height: 120 }
+          },
+        }
+      },
+      matches(sel) {
+        return sel === ':focus-visible'
+      },
+    }
+
+    // Hover -> opens callout once
+    tickBtn.props.onPointerEnter({ currentTarget: fakeTarget })
+    assert.equal(hoverEvents.length, 1)
+    assert.equal(rectReads, 1)
+
+    // Pointer press -> focus must NOT re-trigger openCallout or extra layout reads
+    tickBtn.props.onPointerDown()
+    tickBtn.props.onFocus({ currentTarget: fakeTarget })
+    assert.equal(hoverEvents.length, 1, 'mousedown->focus must not re-fire openCallout')
+    assert.equal(rectReads, 1, 'mousedown->focus must not force getBoundingClientRect layout read')
+
+    // Click closes callout & jumps
+    tickBtn.props.onClick({ stopPropagation() {} })
+    assert.equal(hoverEvents.length, 2)
+    assert.equal(hoverEvents[1], null, 'click closes callout')
+    assert.deepEqual(jumps, ['ph-1'])
+
+    // Keyboard focus (without pointerdown, :focus-visible=true) still opens callout
+    tickBtn.props.onFocus({ currentTarget: fakeTarget })
+    assert.equal(hoverEvents.length, 3, 'keyboard focus-visible still opens callout')
+    assert.equal(hoverEvents[2].tick.id, 'ph-1')
+
+    // 4. Wiring guard: app.js never patches global store with spineCallout, desktop.js mounts isolated host
+    const appSrc = fs.readFileSync(fileURLToPath(new URL('../src/app.js', import.meta.url)), 'utf8')
+    const desktopSrc = fs.readFileSync(fileURLToPath(new URL('../src/desktop/desktop.js', import.meta.url)), 'utf8')
+    assert.ok(appSrc.includes('createSpineCalloutStore()'), 'app.js creates isolated spineCalloutStore')
+    assert.ok(
+      appSrc.includes('setSpineCallout: spineCalloutStore.set'),
+      'app.js routes setSpineCallout to isolated store',
+    )
+    assert.equal(
+      /patch\(\s*\{[^}]*spineCallout/.test(appSrc),
+      false,
+      'app.js must not patch global Desktop store for spineCallout',
+    )
+    assert.ok(
+      desktopSrc.includes('createBookmarkSpineCalloutHost'),
+      'desktop.js mounts isolated BookmarkSpineCalloutHost',
+    )
+  },
+)
+
+await run(
+  'TurnUsagePill & PresentedFileCard portal to .fm-root with viewport clamping, flip-below, and scroll/resize auto-close',
+  () => {
+    // 1. Pure placement math: above-left default, viewport right-edge clamp, right-align, and flip-below
+    const narrowUnitRight = computeFloatingAnchorPlacement({
+      anchorRect: { left: 210, right: 320, top: 420, bottom: 446 },
+      width: 300,
+      height: 196,
+      viewportWidth: 1280,
+      viewportHeight: 720,
+      align: 'left',
+      prefer: 'above',
+    })
+    assert.equal(narrowUnitRight.placement, 'above')
+    assert.equal(narrowUnitRight.left, 210, 'in wide viewport allows floating past narrow unit border unclipped')
+    assert.equal(narrowUnitRight.top, 420 - 6 - 196)
+
+    const rightEdgeClamped = computeFloatingAnchorPlacement({
+      anchorRect: { left: 1080, right: 1180, top: 420, bottom: 446 },
+      width: 300,
+      height: 196,
+      viewportWidth: 1280,
+      viewportHeight: 720,
+      align: 'left',
+      prefer: 'above',
+    })
+    assert.equal(rightEdgeClamped.left, 1280 - 10 - 300, 'clamps strictly inside viewport right margin')
+
+    const topTightFlip = computeFloatingAnchorPlacement({
+      anchorRect: { left: 120, right: 220, top: 64, bottom: 90 },
+      width: 280,
+      height: 196,
+      viewportWidth: 1280,
+      viewportHeight: 720,
+      align: 'left',
+      prefer: 'above',
+    })
+    assert.equal(topTightFlip.placement, 'below', 'flips below trigger when top space is insufficient')
+    assert.equal(topTightFlip.top, 96)
+
+    const rightAlignedMenu = computeFloatingAnchorPlacement({
+      anchorRect: { left: 60, right: 110, top: 380, bottom: 408 },
+      width: 164,
+      height: 176,
+      viewportWidth: 1280,
+      viewportHeight: 720,
+      align: 'right',
+      prefer: 'above',
+    })
+    assert.equal(rightAlignedMenu.left, 10, 'right-aligned menu clamps at viewport left margin when near left edge')
+
+    // 2. Live portal wiring + scroll/resize/outside-pointerdown dismissal for TurnUsagePill & PresentedFileCard
+    const prevDoc = globalThis.document
+    const prevWin = globalThis.window
+    const docListeners = new Map()
+    const winListeners = new Map()
+    const flowListeners = new Map()
+    const addMap = (m, type, fn) => {
+      if (!m.has(type)) m.set(type, new Set())
+      m.get(type).add(fn)
+    }
+    const delMap = (m, type, fn) => {
+      if (m.has(type)) m.get(type).delete(fn)
+    }
+    const fakeFlowEl = {
+      addEventListener: (type, fn) => addMap(flowListeners, type, fn),
+      removeEventListener: (type, fn) => delMap(flowListeners, type, fn),
+    }
+    const fakeRootEl = { className: 'fm-root' }
+    globalThis.document = {
+      querySelector: (sel) => (sel === '.fm-root' ? fakeRootEl : null),
+      addEventListener: (type, fn) => addMap(docListeners, type, fn),
+      removeEventListener: (type, fn) => delMap(docListeners, type, fn),
+    }
+    globalThis.window = {
+      innerWidth: 1280,
+      innerHeight: 720,
+      addEventListener: (type, fn) => addMap(winListeners, type, fn),
+      removeEventListener: (type, fn) => delMap(winListeners, type, fn),
+    }
+
+    try {
+      const portals = []
+      const fakeCreatePortal = (node, container) => {
+        const entry = { __portal: true, node, container }
+        portals.push(entry)
+        return entry
+      }
+
+      function makeMiniReact() {
+        const states = []
+        const refs = []
+        const effects = []
+        let s = 0
+        let r = 0
+        let e = 0
+        return {
+          reset() {
+            s = 0
+            r = 0
+            e = 0
+          },
+          flush() {
+            for (const slot of effects) {
+              if (slot && slot.dirty) {
+                slot.dirty = false
+                if (typeof slot.cleanup === 'function') slot.cleanup()
+                slot.cleanup = slot.fn()
+              }
+            }
+          },
+          cleanupAll() {
+            for (const slot of effects) {
+              if (slot && typeof slot.cleanup === 'function') {
+                slot.cleanup()
+                slot.cleanup = null
+              }
+            }
+            effects.length = 0
+          },
+          api: {
+            createElement: h,
+            Fragment: Symbol.for('react.fragment'),
+            useState(init) {
+              const i = s++
+              if (!(i in states)) states[i] = typeof init === 'function' ? init() : init
+              return [
+                states[i],
+                (next) => {
+                  states[i] = typeof next === 'function' ? next(states[i]) : next
+                },
+              ]
+            },
+            useRef(init) {
+              const i = r++
+              if (!(i in refs)) refs[i] = { current: init }
+              return refs[i]
+            },
+            useEffect(fn) {
+              const i = e++
+              if (!effects[i]) effects[i] = { fn, dirty: true, cleanup: null }
+            },
+            useLayoutEffect() {},
+            useMemo(fn) {
+              return fn()
+            },
+          },
+        }
+      }
+
+      const mountDeep = (node) => {
+        if (!node || typeof node !== 'object') return node
+        if (node.__portal) return Object.assign({}, node, { node: mountDeep(node.node) })
+        if (Array.isArray(node)) return node.map(mountDeep)
+        if (typeof node.type === 'function') {
+          return mountDeep(node.type(node.props || {}))
+        }
+        const props = node.props ? Object.assign({}, node.props) : {}
+        if (props.children !== undefined) props.children = mountDeep(props.children)
+        return Object.assign({}, node, { props })
+      }
+
+      const rt = makeMiniReact()
+      const rowsView = createRowsView({ h, React: rt.api, createPortal: fakeCreatePortal })
+      const sampleUsage = {
+        totalTokens: 18597,
+        uncachedInputTokens: 27,
+        cacheReadTokens: 18570,
+        cacheWriteTokens: 0,
+        outputTokens: 150,
+        routes: [{ provider: 'deepseek-official', model: 'deepseek-reasoner' }],
+      }
+
+      // 2a. TurnUsagePill portals into .fm-root and dismisses on scroll / outside pointerdown
+      rt.reset()
+      let tree = mountDeep(h(rowsView.TurnUsagePill, { usage: sampleUsage }))
+      const usageTrigger = findAll(tree, (n) => hasClass(n, 'fm-ai-usage-trigger'))[0]
+      assert.ok(usageTrigger, 'TurnUsagePill trigger renders')
+
+      usageTrigger.props.onClick()
+      portals.length = 0
+      rt.reset()
+      tree = mountDeep(h(rowsView.TurnUsagePill, { usage: sampleUsage }))
+      const usageWrap = findAll(tree, (n) => hasClass(n, 'fm-ai-usage-wrap'))[0]
+      const insidePopTarget = { kind: 'inside-pop' }
+      const outsideTarget = { kind: 'outside' }
+      usageWrap.props.ref.current = {
+        getBoundingClientRect: () => ({ left: 260, right: 340, top: 400, bottom: 426 }),
+        closest: (sel) => (sel === '.fm-ai-flow' ? fakeFlowEl : null),
+        contains: () => false,
+      }
+      assert.equal(portals.length, 1, 'usage popover renders through createPortal')
+      assert.equal(portals[0].container, fakeRootEl, 'usage popover portals into .fm-root')
+      assert.ok(hasClass(portals[0].node, 'fm-ai-usage-popover') && hasClass(portals[0].node, 'is-portaled'))
+      assert.ok(portals[0].node.props.style && portals[0].node.props.style.left && portals[0].node.props.style.top)
+      portals[0].node.props.ref.current = {
+        contains: (t) => t === insidePopTarget,
+      }
+      rt.flush()
+
+      // Clicking inside portaled popover must NOT close it
+      for (const fn of docListeners.get('pointerdown') || []) fn({ target: insidePopTarget })
+      portals.length = 0
+      rt.reset()
+      mountDeep(h(rowsView.TurnUsagePill, { usage: sampleUsage }))
+      assert.equal(portals.length, 1, 'pointerdown inside portaled popover keeps it open')
+
+      // Scrolling .fm-ai-flow auto-closes the portaled popover
+      assert.ok(
+        flowListeners.get('scroll') && flowListeners.get('scroll').size > 0,
+        'binds scroll listener on .fm-ai-flow',
+      )
+      for (const fn of flowListeners.get('scroll') || []) fn()
+      portals.length = 0
+      rt.reset()
+      mountDeep(h(rowsView.TurnUsagePill, { usage: sampleUsage }))
+      assert.equal(portals.length, 0, 'scrolling .fm-ai-flow closes usage popover')
+      rt.cleanupAll()
+
+      // 2b. PresentedFileCard menu portals into .fm-root and closes on outside pointerdown
+      const rtCard = makeMiniReact()
+      const cardRowsView = createRowsView({ h, React: rtCard.api, createPortal: fakeCreatePortal })
+      const sampleFile = { path: 'docs/report.md', description: '说明' }
+      rtCard.reset()
+      let cardTree = mountDeep(h(cardRowsView.PresentedFileCard, { file: sampleFile, cwd: 'D:\\repo' }))
+      const caretBtn = findAll(cardTree, (n) => hasClass(n, 'fm-delivered-split-caret'))[0]
+      assert.ok(caretBtn, 'PresentedFileCard caret button renders')
+      caretBtn.props.onClick({ stopPropagation() {} })
+      portals.length = 0
+      rtCard.reset()
+      cardTree = mountDeep(h(cardRowsView.PresentedFileCard, { file: sampleFile, cwd: 'D:\\repo' }))
+      assert.equal(portals.length, 1, 'delivered file menu renders through createPortal')
+      assert.equal(portals[0].container, fakeRootEl, 'delivered file menu portals into .fm-root')
+      assert.ok(hasClass(portals[0].node, 'fm-delivered-menu') && hasClass(portals[0].node, 'is-portaled'))
+      rtCard.flush()
+      for (const fn of docListeners.get('pointerdown') || []) fn({ target: outsideTarget })
+      portals.length = 0
+      rtCard.reset()
+      mountDeep(h(cardRowsView.PresentedFileCard, { file: sampleFile, cwd: 'D:\\repo' }))
+      assert.equal(portals.length, 0, 'outside pointerdown closes portaled delivered menu')
+      rtCard.cleanupAll()
+
+      // 2c. Without createPortal, TurnUsagePill falls back cleanly to inline rendering
+      const rtInline = makeMiniReact()
+      const inlineRowsView = createRowsView({ h, React: rtInline.api })
+      rtInline.reset()
+      const inlineClosed = mountDeep(h(inlineRowsView.TurnUsagePill, { usage: sampleUsage }))
+      findAll(inlineClosed, (n) => hasClass(n, 'fm-ai-usage-trigger'))[0].props.onClick()
+      rtInline.reset()
+      const inlineOpen = mountDeep(h(inlineRowsView.TurnUsagePill, { usage: sampleUsage }))
+      const inlinePop = findAll(inlineOpen, (n) => hasClass(n, 'fm-ai-usage-popover'))[0]
+      assert.ok(inlinePop && !hasClass(inlinePop, 'is-portaled'), 'inline fallback renders without is-portaled')
+    } finally {
+      if (prevDoc === undefined) delete globalThis.document
+      else globalThis.document = prevDoc
+      if (prevWin === undefined) delete globalThis.window
+      else globalThis.window = prevWin
+    }
+
+    // 3. CSS & wiring guards
+    assert.ok(
+      AI_CSS.includes('.fm-ai-usage-popover.is-portaled{position:fixed;') &&
+        AI_CSS.includes('.fm-delivered-menu.is-portaled{position:fixed;'),
+      'AI_CSS defines fixed portaled rules for usage popover and delivered menu',
+    )
+    const appSrc = fs.readFileSync(fileURLToPath(new URL('../src/app.js', import.meta.url)), 'utf8')
+    const desktopSrc = fs.readFileSync(fileURLToPath(new URL('../src/desktop/desktop.js', import.meta.url)), 'utf8')
+    assert.ok(/createRowsView\(\{[\s\S]*?createPortal/.test(appSrc), 'app.js injects createPortal into createRowsView')
+    assert.ok(
+      desktopSrc.includes('.fm-ai-usage-popover, .fm-delivered-menu'),
+      'desktop.js ignores portaled usage popover & delivered menu in desktop context menu handler',
     )
   },
 )

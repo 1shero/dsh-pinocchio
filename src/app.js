@@ -27,6 +27,7 @@ import { createAiInteractionHistory } from './ai/interaction-history.js'
 import { collectViewedSessionIds, createAiReplyNotifier } from './ai/reply-notifier.js'
 import { createTurnSummaryClient } from './ai/turn-summary-client.js'
 import { createPhaseClient } from './ai/phase-client.js'
+import { createSpineCalloutStore } from './ai/bookmark-drawer.js'
 import { createWorkspacePanel } from './desktop/workspace-panel.js'
 import {
   loadWorkspaceDockState,
@@ -375,6 +376,7 @@ export default function factory(require) {
     },
   })
   let state = store.getState()
+  const spineCalloutStore = createSpineCalloutStore()
   const unsubMathEngine = mathEngine.subscribe(() => {
     mathReadyRev += 1
     patch({ _mathReady: mathReadyRev })
@@ -2511,9 +2513,10 @@ export default function factory(require) {
   function toggleWorkspaceManager() {
     if (!workspaceManagerAvailable()) return false
     const nextOpen = !state.managerOpen
+    if (nextOpen) spineCalloutStore.clear()
     patch(
       nextOpen
-        ? { managerOpen: true, sidechatBubble: null, sidechatHistoryMenu: null, phaseOverlay: null, spineCallout: null }
+        ? { managerOpen: true, sidechatBubble: null, sidechatHistoryMenu: null, phaseOverlay: null }
         : { managerOpen: false },
     )
     return true
@@ -8007,6 +8010,7 @@ export default function factory(require) {
   const rowsView = createRowsView({
     h,
     React,
+    createPortal,
     rpc,
     uiPrimitives,
     markdownProvider,
@@ -9531,12 +9535,7 @@ export default function factory(require) {
     patchWindowAi,
     turnSummaryClient,
     phaseClient,
-    setSpineCallout: (next) => {
-      const cur = state.spineCallout || null
-      const resolved = typeof next === 'function' ? next(cur) : next
-      if (resolved === cur) return
-      patch({ spineCallout: resolved || null })
-    },
+    setSpineCallout: spineCalloutStore.set,
     setPhaseOverlay: (next) => {
       const cur = state.phaseOverlay || null
       const resolved = typeof next === 'function' ? next(cur) : next
@@ -10645,6 +10644,7 @@ export default function factory(require) {
     toggleWorkspaceManagerTheme,
     uiDialogs,
     phaseOverlayHost,
+    spineCalloutStore,
     toasterTopbar,
     onPinToasterToTopbar: (toasterId) => toasterClient.updatePlacement({ op: 'pinTopbar', toasterId }, focusedWindow()),
     toasterPopover,
@@ -12355,6 +12355,7 @@ export default function factory(require) {
           if (aiReplyNotifier) aiReplyNotifier.dispose()
           if (turnSummaryClient) turnSummaryClient.dispose()
           if (phaseClient) phaseClient.dispose()
+          spineCalloutStore.dispose()
           aiTurnJumpers.clear()
           disposeAllSidechatStreams()
           fileOpRunner.dispose()

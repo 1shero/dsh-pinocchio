@@ -28,7 +28,7 @@ import {
   resolveDesktopGrid,
 } from './desktop-layout-state.js'
 import { wallpaperRootPresentation } from './wallpaper-state.js'
-import { renderBookmarkSpineCallout } from '../ai/bookmark-drawer.js'
+import { createBookmarkSpineCalloutHost, renderBookmarkSpineCallout } from '../ai/bookmark-drawer.js'
 
 export function createDesktop(deps) {
   const h = deps.h
@@ -76,6 +76,10 @@ export function createDesktop(deps) {
   const toggleWorkspaceManagerTheme = deps.toggleWorkspaceManagerTheme
   const uiDialogs = deps.uiDialogs
   const phaseOverlayHost = deps.phaseOverlayHost || null
+  const spineCalloutStore = deps.spineCalloutStore || null
+  const spineCalloutHost = spineCalloutStore
+    ? createBookmarkSpineCalloutHost({ h, React, store: spineCalloutStore })
+    : null
   const toasterTopbar = deps.toasterTopbar || null
   const toasterPopover = deps.toasterPopover || null
   const onCloseToasterPopover = typeof deps.onCloseToasterPopover === 'function' ? deps.onCloseToasterPopover : null
@@ -244,7 +248,8 @@ export function createDesktop(deps) {
         if (onDesktopActivate) onDesktopActivate()
         // Leaving the desktop closes the manager overlay; ordinary windows are not
         // touched and their geometry survives in the store.
-        return () =>
+        return () => {
+          if (spineCalloutStore && typeof spineCalloutStore.clear === 'function') spineCalloutStore.clear()
           patch({
             active: false,
             managerOpen: false,
@@ -253,6 +258,7 @@ export function createDesktop(deps) {
             toasterManager: null,
             toasterWizard: null,
           })
+        }
       }, [])
 
       useEffectSafe(() => {
@@ -979,7 +985,7 @@ export function createDesktop(deps) {
         event.target &&
         typeof event.target.closest === 'function' &&
         event.target.closest(
-          '.fm-balance-wrap, .fm-balance-popover, .fm-balance-bubble, .fm-toaster-topbar, .fm-toaster-overflow-pop, .fm-folder-toaster-badges, .fm-folder-prism-badge, .fm-wallpaper-wrap, .fm-wallpaper-popover, .fm-ws-topbar-wrap, .fm-ws-popover, .fm-loc-pop, .fm-view-zoom-pop, .fm-menu, .fm-file-ops, .fm-sidechat-bubble, .fm-sidechat-menu, .fm-upstream-sel-bar, .fm-upstream-diag-backdrop, .fm-preview-upstream-pop, .fm-phase-ctx-menu, .fm-phase-rationale-pop, [data-fm-wm-col-menu]',
+          '.fm-balance-wrap, .fm-balance-popover, .fm-balance-bubble, .fm-toaster-topbar, .fm-toaster-overflow-pop, .fm-folder-toaster-badges, .fm-folder-prism-badge, .fm-wallpaper-wrap, .fm-wallpaper-popover, .fm-ws-topbar-wrap, .fm-ws-popover, .fm-loc-pop, .fm-view-zoom-pop, .fm-menu, .fm-file-ops, .fm-sidechat-bubble, .fm-sidechat-menu, .fm-upstream-sel-bar, .fm-upstream-diag-backdrop, .fm-preview-upstream-pop, .fm-phase-ctx-menu, .fm-phase-rationale-pop, .fm-ai-usage-popover, .fm-delivered-menu, [data-fm-wm-col-menu]',
         )
       ) {
         return
@@ -1726,7 +1732,11 @@ export function createDesktop(deps) {
             onClose: () => patch({ phaseOverlay: null }),
           })
         : null,
-      !managerOpen && snapshot.spineCallout ? renderBookmarkSpineCallout(h, snapshot.spineCallout) : null,
+      spineCalloutHost
+        ? h(spineCalloutHost.BookmarkSpineCalloutHost, { key: 'spine-callout-host', hidden: Boolean(managerOpen) })
+        : !managerOpen && snapshot.spineCallout
+          ? renderBookmarkSpineCallout(h, snapshot.spineCallout)
+          : null,
       snapshot.dialog ? h(uiDialogs.DialogHost, { dialog: snapshot.dialog }) : null,
       toasterPopItems.length > 0 && toasterPopover
         ? toasterPopItems.map((entry) => {

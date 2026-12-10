@@ -887,9 +887,78 @@ function resolveContainedImagePath(cwd, filePath) {
   return base.replace(/[\\/]+$/, '') + sep + normalized.join(sep)
 }
 
+/**
+ * Compute viewport-clamped `position: fixed` coordinates for a floating popover/menu
+ * anchored to `anchorRect`. Prefers placing above the anchor and flips below when top
+ * room is tight, clamping horizontally within viewport bounds so narrow split AI units
+ * and phase color bars never clip the popover.
+ */
+export function computeFloatingAnchorPlacement(input) {
+  const opts = input && typeof input === 'object' ? input : {}
+  const anchor = opts.anchorRect && typeof opts.anchorRect === 'object' ? opts.anchorRect : null
+  const vw = Math.max(160, Number(opts.viewportWidth) || 1280)
+  const vh = Math.max(120, Number(opts.viewportHeight) || 720)
+  const margin = Number.isFinite(Number(opts.margin)) ? Math.max(0, Number(opts.margin)) : 10
+  const gap = Number.isFinite(Number(opts.gap)) ? Math.max(0, Number(opts.gap)) : 6
+  const availW = Math.max(120, vw - margin * 2)
+  const availH = Math.max(80, vh - margin * 2)
+  const width = Math.min(Math.max(Number(opts.width) || 260, 120), availW)
+  const height = Math.min(Math.max(Number(opts.height) || 160, 48), availH)
+  const align = opts.align === 'right' ? 'right' : 'left'
+  const prefer = opts.prefer === 'below' ? 'below' : 'above'
+
+  const rawLeft = anchor ? (align === 'right' ? (Number(anchor.right) || 0) - width : Number(anchor.left) || 0) : margin
+  const maxLeft = Math.max(margin, vw - margin - width)
+  const left = Math.round(Math.max(margin, Math.min(maxLeft, rawLeft)))
+
+  const anchorTop = anchor && Number.isFinite(Number(anchor.top)) ? Number(anchor.top) : margin + height
+  const anchorBottom = anchor && Number.isFinite(Number(anchor.bottom)) ? Number(anchor.bottom) : anchorTop
+  const aboveSpace = Math.max(0, anchorTop - gap - margin)
+  const belowSpace = Math.max(0, vh - margin - (anchorBottom + gap))
+  const maxTop = Math.max(margin, vh - margin - height)
+
+  let placement = prefer
+  let top
+  if (prefer === 'above') {
+    if (height <= aboveSpace) {
+      placement = 'above'
+      top = anchorTop - gap - height
+    } else if (height <= belowSpace) {
+      placement = 'below'
+      top = anchorBottom + gap
+    } else if (belowSpace > aboveSpace) {
+      placement = 'below'
+      top = Math.min(maxTop, anchorBottom + gap)
+    } else {
+      placement = 'above'
+      top = Math.max(margin, anchorTop - gap - height)
+    }
+  } else if (height <= belowSpace) {
+    placement = 'below'
+    top = anchorBottom + gap
+  } else if (height <= aboveSpace) {
+    placement = 'above'
+    top = anchorTop - gap - height
+  } else if (aboveSpace > belowSpace) {
+    placement = 'above'
+    top = Math.max(margin, anchorTop - gap - height)
+  } else {
+    placement = 'below'
+    top = Math.min(maxTop, anchorBottom + gap)
+  }
+
+  return {
+    left,
+    top: Math.round(Math.max(margin, Math.min(maxTop, top))),
+    placement,
+    maxHeight: Math.max(80, Math.floor(availH)),
+  }
+}
+
 export function createRowsView(deps) {
   const h = deps.h
   const React = deps.React
+  const createPortal = typeof deps.createPortal === 'function' ? deps.createPortal : null
   const rpc = deps.rpc
   const markdownProvider = deps.markdownProvider || createMarkdownProvider({ h })
   const renderMarkdown = markdownProvider.renderMarkdown
@@ -1580,31 +1649,132 @@ export function createRowsView(deps) {
     )
   }
 
+  /**
+   * Portals a floating popover/menu to `.fm-root` (`position: fixed`) when `createPortal`
+   * and `.fm-root` are available so phase color bars, `.fm-ai-flow` clip-path/overflow,
+   * and narrow split AI unit borders never clip it. Falls back cleanly inline in tests.
+   */
+  function AnchoredFloatingPortal(props) {
+    const anchorRef = props.anchorRef
+    const onClose = props.onClose
+    const align = props.align === 'right' ? 'right' : 'left'
+    const prefer = props.prefer === 'below' ? 'below' : 'above'
+    const estWidth = Number(props.estWidth) || 260
+    const estHeight = Number(props.estHeight) || 180
+    const popRef = useRefSafe(null)
+    const portalHost =
+      createPortal && typeof document !== 'undefined' && typeof document.querySelector === 'function'
+        ? document.querySelector('.fm-root')
+        : null
+
+    const computeCoords = (measuredW, measuredH) => {
+      const anchorEl = anchorRef && anchorRef.current
+      const rect =
+        anchorEl && typeof anchorEl.getBoundingClientRect === 'function' ? anchorEl.getBoundingClientRect() : null
+      const vw = typeof window !== 'undefined' && Number(window.innerWidth) > 0 ? window.innerWidth : 1280
+      const vh = typeof window !== 'undefined' && Number(window.innerHeight) > 0 ? window.innerHeight : 720
+      return computeFloatingAnchorPlacement({
+        anchorRect: rect,
+        width: measuredW || estWidth,
+        height: measuredH || estHeight,
+        viewportWidth: vw,
+        viewportHeight: vh,
+        align,
+        prefer,
+        margin: 10,
+        gap: 6,
+      })
+    }
+
+    const [coords, setCoords] = React.useState(() => (portalHost ? computeCoords(estWidth, estHeight) : null))
+
+    if (useLayoutEffectSafe) {
+      useLayoutEffectSafe(() => {
+        if (!portalHost || !popRef.current) return
+        const el = popRef.current
+        const rect = typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect() : null
+        const w = Number(el.offsetWidth) > 0 ? Number(el.offsetWidth) : (rect && rect.width) || estWidth
+        const hgt = Number(el.offsetHeight) > 0 ? Number(el.offsetHeight) : (rect && rect.height) || estHeight
+        const next = computeCoords(w, hgt)
+        setCoords((prev) =>
+          prev &&
+          prev.left === next.left &&
+          prev.top === next.top &&
+          prev.placement === next.placement &&
+          prev.maxHeight === next.maxHeight
+            ? prev
+            : next,
+        )
+      }, [portalHost])
+    }
+
+    if (useEffectSafe) {
+      useEffectSafe(() => {
+        if (typeof document === 'undefined') return undefined
+        const dismiss = () => {
+          if (typeof onClose === 'function') onClose()
+        }
+        const onPointerDown = (event) => {
+          const target = event && event.target
+          if (anchorRef && anchorRef.current && anchorRef.current.contains && anchorRef.current.contains(target)) return
+          if (popRef.current && popRef.current.contains && popRef.current.contains(target)) return
+          dismiss()
+        }
+        const onKeyDown = (event) => {
+          if (event && event.key === 'Escape') dismiss()
+        }
+        const anchorEl = anchorRef && anchorRef.current
+        const flowEl = anchorEl && typeof anchorEl.closest === 'function' ? anchorEl.closest('.fm-ai-flow') : null
+        document.addEventListener('pointerdown', onPointerDown, true)
+        document.addEventListener('keydown', onKeyDown)
+        if (flowEl && typeof flowEl.addEventListener === 'function') {
+          flowEl.addEventListener('scroll', dismiss, { passive: true })
+        }
+        if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+          window.addEventListener('resize', dismiss, { passive: true })
+        }
+        return () => {
+          document.removeEventListener('pointerdown', onPointerDown, true)
+          document.removeEventListener('keydown', onKeyDown)
+          if (flowEl && typeof flowEl.removeEventListener === 'function') {
+            flowEl.removeEventListener('scroll', dismiss)
+          }
+          if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+            window.removeEventListener('resize', dismiss)
+          }
+        }
+      }, [])
+    }
+
+    const cls = String(props.className || '') + (portalHost ? ' is-portaled' : '')
+    const style =
+      portalHost && coords
+        ? { left: coords.left + 'px', top: coords.top + 'px', maxHeight: coords.maxHeight + 'px' }
+        : undefined
+    const node = h(
+      'div',
+      {
+        ref: popRef,
+        className: cls,
+        role: props.role,
+        'aria-label': props['aria-label'],
+        'data-placement': portalHost && coords ? coords.placement : undefined,
+        style,
+        onClick: (event) => {
+          if (event && typeof event.stopPropagation === 'function') event.stopPropagation()
+        },
+      },
+      props.children,
+    )
+    return portalHost ? createPortal(node, portalHost) : node
+  }
+
   /** Turn-usage pill + click-open breakdown dialog (native TurnUsagePanel). */
   function TurnUsagePill(props) {
     const usage = props.usage
     const compact = props.compact || ''
     const [open, setOpen] = React.useState(false)
     const rootRef = useRefSafe(null)
-
-    if (useEffectSafe) {
-      useEffectSafe(() => {
-        if (!open || typeof document === 'undefined') return undefined
-        const onPointerDown = (event) => {
-          if (rootRef.current && rootRef.current.contains && rootRef.current.contains(event.target)) return
-          setOpen(false)
-        }
-        const onKeyDown = (event) => {
-          if (event.key === 'Escape') setOpen(false)
-        }
-        document.addEventListener('pointerdown', onPointerDown, true)
-        document.addEventListener('keydown', onKeyDown)
-        return () => {
-          document.removeEventListener('pointerdown', onPointerDown, true)
-          document.removeEventListener('keydown', onKeyDown)
-        }
-      }, [open])
-    }
 
     if (!usage && !compact) return null
     const labelText = '用量 ' + (compact || formatExactTokens(usage.totalTokens) + ' tok')
@@ -1641,8 +1811,18 @@ export function createRowsView(deps) {
       ),
       open && usage
         ? h(
-            'div',
-            { className: 'fm-ai-usage-popover', role: 'dialog', 'aria-label': '本轮用量' },
+            AnchoredFloatingPortal,
+            {
+              anchorRef: rootRef,
+              onClose: () => setOpen(false),
+              align: 'left',
+              prefer: 'above',
+              estWidth: 280,
+              estHeight: 196,
+              className: 'fm-ai-usage-popover',
+              role: 'dialog',
+              'aria-label': '本轮用量',
+            },
             h(
               'div',
               { className: 'fm-ai-usage-title' },
@@ -1976,25 +2156,6 @@ export function createRowsView(deps) {
     const [menuOpen, setMenuOpen] = React.useState(false)
     const menuRef = useRefSafe(null)
 
-    if (useEffectSafe) {
-      useEffectSafe(() => {
-        if (!menuOpen || typeof document === 'undefined') return undefined
-        const onPointerDown = (event) => {
-          if (menuRef.current && menuRef.current.contains && menuRef.current.contains(event.target)) return
-          setMenuOpen(false)
-        }
-        const onKeyDown = (event) => {
-          if (event.key === 'Escape') setMenuOpen(false)
-        }
-        document.addEventListener('pointerdown', onPointerDown, true)
-        document.addEventListener('keydown', onKeyDown)
-        return () => {
-          document.removeEventListener('pointerdown', onPointerDown, true)
-          document.removeEventListener('keydown', onKeyDown)
-        }
-      }, [menuOpen])
-    }
-
     const name = basenameOf(file.path)
     const ext = fileExtOf(name, primitives.fileExtension).toUpperCase()
     const desc = cardDescription(file.description, ext || '文件')
@@ -2085,8 +2246,17 @@ export function createRowsView(deps) {
           ),
           menuOpen
             ? h(
-                'div',
-                { className: 'fm-delivered-menu', role: 'menu' },
+                AnchoredFloatingPortal,
+                {
+                  anchorRef: menuRef,
+                  onClose: () => setMenuOpen(false),
+                  align: 'right',
+                  prefer: 'above',
+                  estWidth: 164,
+                  estHeight: 176,
+                  className: 'fm-delivered-menu',
+                  role: 'menu',
+                },
                 h(
                   'button',
                   {

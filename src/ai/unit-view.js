@@ -22,6 +22,7 @@ import {
   createBookmarkSpine,
   resolveBookmarkDrawerLayout,
   resolveReadingAnchor,
+  sameSpineCallout,
 } from './bookmark-drawer.js'
 import { projectionBadges } from './projection-badges.js'
 import {
@@ -2874,7 +2875,7 @@ export function createAiUnitView(deps) {
             : scrollInfo.top
     const updateSpineCallout = (next) => {
       const normalized = next && next.tick ? Object.assign({ winId: win.id }, next) : null
-      if (!normalized && !spineHoverRef.current) return
+      if (sameSpineCallout(spineHoverRef.current, normalized)) return
       spineHoverRef.current = normalized
       if (setGlobalSpineCallout) {
         setGlobalSpineCallout((prev) => {

@@ -6,6 +6,9 @@
 
 ### 修复（Fixed）
 
+- **AI 面板书脊跳转卡顿消除与用量弹窗/交付菜单防裁切**：
+  - 消除点击书脊色条跳转瞬间的卡顿：新增 `createSpineCalloutStore`、`sameSpineCallout` 与独立 `<BookmarkSpineCalloutHost />` 挂载至 `.fm-root` 顶层，解除 `spineCallout` 对全局桌面 `store.patch` 的耦合，并在 `BookmarkSpine` 中抑制鼠标 `pointerdown → focus` 重复触发 `openCallout`（保留键盘 `:focus-visible` 导航），避免点击跳转第 0 帧伴随整棵 `<Desktop>` 树全量重渲染。
+  - 修复 AI 面板「本轮用量」弹窗（`.fm-ai-usage-popover`）及「交付文件更多操作菜单」（`.fm-delivered-menu`）在窄分屏单元中被章节色条与单元边框截断的问题：`rows-view.js` 新增 `computeFloatingAnchorPlacement` 与 `AnchoredFloatingPortal`，通过 `createPortal` 渲染到 `.fm-root` 顶层（`position: fixed; z-index: 9690`），支持上方优先/不足下翻、视口 `10px` 边距钳制、`useLayoutEffect` 实测校准及 `.fm-ai-flow` 滚动/`resize`/外部点击/`Esc` 自动收起。
 - **AI 面板初次划分章节外观刷新与书脊跨分页跳转修复**：
   - 修复初次划分章节完成后瀑布流未及时切换章节外观的问题：`phase-client` 轮询期间通过 `rememberAnchors` 保留更早全量锚点、补齐同步 `done` 分支的 `hydrate` 并在完成态绕过旧并发，引入 `hydrateGen` 世代守卫防止旧 `aiPhaseGet` 响应回退状态；`unit-view` 通过 `reconcilePhasesLoadedWithMinSeq` 按已加载最小 `seq` 实时同步章节 `loaded` 标记并触发高度重测。
   - 修复点击书脊色条无法跳转到更早章节（含未加载及部分加载章节）的问题：`jumpChapter` / `jumpToTurn` 分页改用 `preserveScroll: false`，`scrollToRowKey` 清理残留 `pagingAnchorKey` 并保持离底 `holdMs: 1200`，经最新 ref 调用跳转并在目标行尚未提交时以 `await-row` 等待 `decoratedFlowRows` / `phaseTick` 渲染后平滑定位。
