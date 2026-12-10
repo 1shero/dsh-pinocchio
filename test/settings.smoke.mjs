@@ -9,6 +9,7 @@ import {
   AI_SUMMARY_MAX_TOKENS,
   DEFAULT_SETTINGS,
   SETTINGS_FILE,
+  WALLPAPER_PRESET_COUNT,
   mergeSettingsPatch,
   readSettings,
   saveSettings,
@@ -50,7 +51,11 @@ function eq(name, actual, expected) {
 }
 
 {
-  eq('wallpaper preset clamps high', sanitizeSettings({ wallpaper: { preset: 9 } }).wallpaper.preset, 2)
+  eq(
+    'wallpaper preset clamps high',
+    sanitizeSettings({ wallpaper: { preset: 9 } }).wallpaper.preset,
+    WALLPAPER_PRESET_COUNT - 1,
+  )
   eq('wallpaper preset clamps low', sanitizeSettings({ wallpaper: { preset: -3 } }).wallpaper.preset, 0)
   eq('wallpaper dim clamps high', sanitizeSettings({ wallpaper: { dim: 90 } }).wallpaper.dim, 60)
   eq('wallpaper dim clamps low', sanitizeSettings({ wallpaper: { dim: -5 } }).wallpaper.dim, 0)

@@ -102,6 +102,13 @@ function createHookRuntime() {
       cursor = 0
       dirty = false
     },
+    reset() {
+      slots.length = 0
+      effects.length = 0
+      cleanups.length = 0
+      cursor = 0
+      dirty = false
+    },
     get dirty() {
       return dirty
     },
@@ -344,7 +351,7 @@ function renderDetailsElement(row) {
     const props = Object.assign({}, node.props)
     if (node.children && node.children.length === 1) props.children = node.children[0]
     else if (node.children && node.children.length > 1) props.children = node.children
-    structureRuntime.begin()
+    structureRuntime.reset()
     node = component(props)
   }
   return node
