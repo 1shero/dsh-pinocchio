@@ -1809,6 +1809,7 @@ await run(
       return Number(m[1])
     }
     const stickyZ = extractZ(AI_CSS, /\.fm-phase-sticky-slot\{[^}]*z-index:\s*(\d+)/, '.fm-phase-sticky-slot')
+    const vscrollZ = extractZ(AI_CSS, /\.fm-ai-vscroll\{[^}]*z-index:\s*(\d+)/, '.fm-ai-vscroll')
     const scrimZ = extractZ(AI_CSS, /\.fm-bm-scrim\{[^}]*z-index:\s*(\d+)/, '.fm-bm-scrim')
     const eagerOverlayZ = extractZ(
       AI_CSS,
@@ -1825,6 +1826,8 @@ await run(
       /\.fm-phase-modal-backdrop\{[^}]*z-index:\s*(\d+)/,
       '.fm-phase-modal-backdrop',
     )
+    assert.ok(vscrollZ > stickyZ, `vscroll z-index (${vscrollZ}) must exceed sticky bar (${stickyZ})`)
+    assert.ok(scrimZ > vscrollZ, `scrim z-index (${scrimZ}) must exceed vscroll (${vscrollZ})`)
     assert.ok(scrimZ > stickyZ, `scrim z-index (${scrimZ}) must exceed sticky bar (${stickyZ})`)
     assert.ok(eagerOverlayZ > scrimZ, `eager overlay z-index (${eagerOverlayZ}) must exceed scrim (${scrimZ})`)
     assert.equal(lazyOverlayZ, eagerOverlayZ, 'lazy and eager overlay z-index must match')

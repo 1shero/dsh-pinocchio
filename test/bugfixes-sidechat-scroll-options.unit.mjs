@@ -732,10 +732,10 @@ test('Bug 1C: AiUnitView inheritedPartition safety valve never hides 100% of row
   )
 })
 
-test('Bug 2: `.fm-ai-vscroll` cancels 4px flex gap & polling respects saved unpinned scroll unless user explicitly sent a message', async () => {
+test('Bug 2: `.fm-ai-vscroll` lives outside `.fm-ai-flow` (0px flex shift & never clipped by sticky clipPath) & polling respects saved unpinned scroll unless user explicitly sent a message', async () => {
   assert.ok(
-    AI_CSS.includes('.fm-ai-vscroll{position:sticky;top:0;height:0;margin-bottom:-4px;'),
-    '.fm-ai-vscroll sets margin-bottom:-4px to cancel .fm-ai-flow gap:4px (0px shift at 280ms mount)',
+    AI_CSS.includes('.fm-ai-vscroll{position:absolute;top:0;right:0;bottom:0;width:0;z-index:26;'),
+    '.fm-ai-vscroll is absolutely positioned in .fm-ai-flow-shell above .fm-phase-sticky-slot (0px shift in .fm-ai-flow)',
   )
 
   const reducer = createConversationReducer({ trace: () => {}, build: 'test' })

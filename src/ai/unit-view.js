@@ -1306,18 +1306,29 @@ export function createAiUnitView(deps) {
             armVscrollIdle()
           }
         }
+        const shellParent = node.parentElement
+        const hotHost =
+          shellParent &&
+          typeof shellParent.addEventListener === 'function' &&
+          shellParent.classList &&
+          typeof shellParent.classList.contains === 'function' &&
+          shellParent.classList.contains('fm-ai-flow-shell')
+            ? shellParent
+            : node
         node.addEventListener('scroll', onScroll, { passive: true })
         node.addEventListener('wheel', onUserScrollIntent, { passive: true })
         node.addEventListener('touchmove', onUserScrollIntent, { passive: true })
-        node.addEventListener('pointermove', onFlowPointerMove, { passive: true })
-        node.addEventListener('pointerleave', onFlowPointerLeave, { passive: true })
+        hotHost.addEventListener('pointermove', onFlowPointerMove, { passive: true })
+        hotHost.addEventListener('pointerleave', onFlowPointerLeave, { passive: true })
         node.__fmVscrollCleanup = () => {
           if (typeof node.removeEventListener === 'function') {
             node.removeEventListener('scroll', onScroll)
             node.removeEventListener('wheel', onUserScrollIntent)
             node.removeEventListener('touchmove', onUserScrollIntent)
-            node.removeEventListener('pointermove', onFlowPointerMove)
-            node.removeEventListener('pointerleave', onFlowPointerLeave)
+          }
+          if (typeof hotHost.removeEventListener === 'function') {
+            hotHost.removeEventListener('pointermove', onFlowPointerMove)
+            hotHost.removeEventListener('pointerleave', onFlowPointerLeave)
           }
         }
         if (typeof ResizeObserver !== 'undefined') {
@@ -5371,34 +5382,6 @@ export function createAiUnitView(deps) {
               'data-fm-custom-scroll': '1',
               ref: bindFlow,
             },
-            showScrollbar
-              ? h(
-                  'div',
-                  {
-                    className: 'fm-ai-vscroll',
-                    ref: (el) => {
-                      vscrollElRef.current = el
-                      if (el) syncVscrollClasses()
-                    },
-                  },
-                  h('div', {
-                    className: 'fm-ai-vthumb',
-                    style: { height: thumb.height, transform: 'translateY(' + thumb.top + 'px)' },
-                    onPointerEnter: () => {
-                      clearVscrollIdle()
-                      vscrollStateRef.current.thumbHover = true
-                      vscrollStateRef.current.visible = true
-                      syncVscrollClasses()
-                    },
-                    onPointerLeave: () => {
-                      vscrollStateRef.current.thumbHover = false
-                      syncVscrollClasses()
-                      armVscrollIdle()
-                    },
-                    onPointerDown: dragThumb,
-                  }),
-                )
-              : null,
             inheritedPartition.hasInherited
               ? h(
                   'button',
@@ -5506,7 +5489,10 @@ export function createAiUnitView(deps) {
                 rowProps.onToggleDoubleClickCompact = saveAiSettings ? rowHandlers.onToggleDoubleClickCompact : null
                 rowProps.onExpandAllCompact = canContextExpandAllCompact ? rowHandlers.onExpandAllCompact : null
                 rowProps.onCollapseAllCompact = canContextCollapseAllCompact ? rowHandlers.onCollapseAllCompact : null
-                rowProps.showMeta = !turnTails.members.has(row.key)
+                const isActiveAssistantRow = Boolean(
+                  (ai.busy || Boolean(live)) && (activeTurn <= 0 || Number(row.turn) >= activeTurn),
+                )
+                rowProps.showMeta = !turnTails.members.has(row.key) && !isActiveAssistantRow
                 if (rowCompactSummary) {
                   rowProps.compactSummary = rowCompactSummary
                   rowProps.onToggleCompact = rowHandlers.onToggleCompact
@@ -5610,6 +5596,18 @@ export function createAiUnitView(deps) {
               const frameType = (row.phase && row.phase.phaseType) || (row.phaseFrame && row.phaseFrame.phaseType) || ''
               const framePhaseId = (row.phase && row.phase.phaseId) || (row.phaseFrame && row.phaseFrame.phaseId) || ''
               const frameAlt = Boolean(row.isAlt || (row.phaseFrame && row.phaseFrame.isAlt))
+              const isRowRunning = Boolean(
+                row &&
+                (row.live === true ||
+                  row.status === 'running' ||
+                  row.status === 'preparing' ||
+                  (Array.isArray(row.rows) &&
+                    row.rows.some((m) => m && (m.status === 'running' || m.status === 'preparing')))),
+              )
+              const isTailRunning = Boolean(
+                tail &&
+                (((ai.busy || Boolean(live)) && (activeTurn <= 0 || Number(tail.turn) >= activeTurn)) || isRowRunning),
+              )
               return h(
                 'div',
                 {
@@ -5632,6 +5630,7 @@ export function createAiUnitView(deps) {
                   ? h(rowsView.TurnTailRow, {
                       key: tail.key,
                       row: tail,
+                      running: isTailRunning,
                       sessionId,
                       cwd: sessionCwd,
                       pureFloatMode,
@@ -5778,6 +5777,34 @@ export function createAiUnitView(deps) {
                 : null,
             ),
           ),
+          showScrollbar
+            ? h(
+                'div',
+                {
+                  className: 'fm-ai-vscroll',
+                  ref: (el) => {
+                    vscrollElRef.current = el
+                    if (el) syncVscrollClasses()
+                  },
+                },
+                h('div', {
+                  className: 'fm-ai-vthumb',
+                  style: { height: thumb.height, transform: 'translateY(' + thumb.top + 'px)' },
+                  onPointerEnter: () => {
+                    clearVscrollIdle()
+                    vscrollStateRef.current.thumbHover = true
+                    vscrollStateRef.current.visible = true
+                    syncVscrollClasses()
+                  },
+                  onPointerLeave: () => {
+                    vscrollStateRef.current.thumbHover = false
+                    syncVscrollClasses()
+                    armVscrollIdle()
+                  },
+                  onPointerDown: dragThumb,
+                }),
+              )
+            : null,
         )
 
         if (!bookmarkDrawerEnabled) return flowShellEl

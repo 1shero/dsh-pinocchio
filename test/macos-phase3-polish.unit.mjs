@@ -400,10 +400,11 @@ test('Unified zero-width macOS Overlay Scrollbar tokens, AI parity, geometry & e
   assert.ok(LIGHT_THEME_CSS.includes('--dsh-scrollbar-thumb:var(--fm-sb-thumb)'))
   assert.ok(LIGHT_THEME_CSS.includes('--fm-sb-ring:0 0 0 0.5px rgba(255,255,255,.48)'))
 
-  // 2. AI panel custom virtual scrollbar shares exact 5px->7px, 2px gap & idle auto-hide styling.
-  assert.ok(AI_CSS.includes('.fm-ai-vscroll{position:sticky;top:0;height:0;margin-bottom:-4px;'))
+  // 2. AI panel custom virtual scrollbar shares exact 5px->7px, 2px gap & idle auto-hide styling,
+  // and sits in .fm-ai-flow-shell above .fm-phase-sticky-slot so sticky clipPath never clips it.
+  assert.ok(AI_CSS.includes('.fm-ai-vscroll{position:absolute;top:0;right:0;bottom:0;width:0;z-index:26;'))
   assert.ok(AI_CSS.includes('.fm-ai-vscroll.is-visible{opacity:1;'))
-  assert.ok(AI_CSS.includes('.fm-ai-vthumb{position:absolute;right:-8px;top:0;width:var(--fm-sb-w,5px);'))
+  assert.ok(AI_CSS.includes('.fm-ai-vthumb{position:absolute;right:2px;top:0;width:var(--fm-sb-w,5px);'))
   assert.ok(AI_CSS.includes('width:var(--fm-sb-w-hover,7px);background:var(--fm-sb-thumb-hover,'))
 
   // 3. Pure thumb geometry & 18px edge hot-zone hit testing.

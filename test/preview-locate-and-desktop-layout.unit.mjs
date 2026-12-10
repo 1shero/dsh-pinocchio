@@ -910,6 +910,24 @@ test('Desktop zoom updates grid capacity, bottom-edge drop coordinates, reflows 
     '.fm-stack-item tracks zoomed cell dimensions',
   )
   assert.ok(
+    DESKTOP_CSS.includes(
+      '.fm-stack-pile{position:relative;width:var(--fm-ico-box,46px);height:var(--fm-ico-box,46px);',
+    ),
+    '.fm-stack-pile tracks zoomed --fm-ico-box dimensions',
+  )
+  assert.ok(
+    DESKTOP_CSS.includes(
+      '.fm-stack-card{position:absolute;width:calc(var(--fm-ico-box,46px) * .74);height:calc(var(--fm-ico-box,46px) * .83);',
+    ),
+    '.fm-stack-card scales proportionally with --fm-ico-box',
+  )
+  assert.ok(
+    DESKTOP_CSS.includes(
+      '.fm-stack-card.c-front .fm-thumb,.fm-stack-card.c-front img,.fm-stack-card.c-front svg{width:calc(var(--fm-ico-box,46px) * .61);height:calc(var(--fm-ico-box,46px) * .61);',
+    ),
+    '.fm-stack-card lead icon/thumbnail scales proportionally with --fm-ico-box',
+  )
+  assert.ok(
     SHARED_CSS.includes(
       '.fm-grid .fm-item:not(.fm-list-item){width:var(--fm-cell-w,80px);height:var(--fm-cell-h,104px)',
     ),

@@ -126,6 +126,53 @@ await run(
     assert.equal(compactIdx, -1, 'TurnTailRow must not render bottom CompactActionButton')
     assert.ok(copyIdx >= 0, 'TurnTailRow must render CopyActionButton')
 
+    // While a turn is running/thinking, TurnTailRow hides the usage/time/action meta row
+    // (returns null when there is no changed-files/presented-files card, and omits .fm-ai-meta even with one).
+    const runningEmptyTail = rowsView.TurnTailRow({
+      row: {
+        kind: 'turn-tail',
+        key: 'turn-tail:2',
+        turn: 2,
+        seq: 12,
+        usage: '881k tok',
+        time: Date.now(),
+        text: '',
+      },
+      sessionId: 's1',
+      running: true,
+      phaseChaptersEnabled: true,
+      onPhaseCut: () => {},
+    })
+    assert.equal(
+      runningEmptyTail,
+      null,
+      'TurnTailRow must return null during thinking when only meta/usage/time exists',
+    )
+
+    const runningWithChangesTail = rowsView.TurnTailRow({
+      row: {
+        kind: 'turn-tail',
+        key: 'turn-tail:2',
+        turn: 2,
+        seq: 12,
+        usage: '881k tok',
+        time: Date.now(),
+        changesSeq: 12,
+        text: '',
+      },
+      sessionId: 's1',
+      running: true,
+      phaseChaptersEnabled: true,
+      onPhaseCut: () => {},
+    })
+    assert.ok(runningWithChangesTail, 'TurnTailRow still renders ChangedFilesCard when running')
+    assert.equal(
+      findAll(runningWithChangesTail, (n) => n.props && String(n.props.className || '').includes('fm-ai-icon-actions'))
+        .length,
+      0,
+      'TurnTailRow must suppress usage/time/actions meta row while running',
+    )
+
     // Untagged standalone assistant ConversationRow renders compact bubble when compactSummary is active
     // and keeps CopyActionButton without bottom CompactActionButton.
     React.reset()

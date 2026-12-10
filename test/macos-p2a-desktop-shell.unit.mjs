@@ -5128,6 +5128,18 @@ test('QA20: AI scrollbar defers until session layout stabilizes & @ mention Tab 
     walk(tree).some((n) => n.props && n.props.className === 'fm-ai-vscroll'),
     'scrollbar appears cleanly once session layout stabilizes',
   )
+  const flowShellNode = walk(tree).find((n) => n.props && n.props.className === 'fm-ai-flow-shell')
+  const flowNode = walk(tree).find((n) => n.props && n.props.className === 'fm-ai-flow')
+  assert.ok(
+    flowShellNode &&
+      Array.isArray(flowShellNode.children) &&
+      flowShellNode.children.some((c) => c && c.props && c.props.className === 'fm-ai-vscroll'),
+    '.fm-ai-vscroll mounts directly under .fm-ai-flow-shell so sticky clipPath on .fm-ai-flow never clips it',
+  )
+  assert.ok(
+    flowNode && !walk(flowNode).some((n) => n.props && n.props.className === 'fm-ai-vscroll'),
+    '.fm-ai-vscroll is no longer nested inside .fm-ai-flow',
+  )
   // Switching to another session hides scrollbar again immediately
   currentSession = 's-b'
   tree = renderView()

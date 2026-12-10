@@ -3033,6 +3033,7 @@ export function createRowsView(deps) {
    */
   function TurnTailRow(props) {
     const tail = props.row || {}
+    const hideMetaRow = props.hideMetaRow === true || props.running === true
     const text = String(tail.text || '')
     const fork = props.onFork && tail.forkSeq ? tail.forkSeq : 0
     const reveal = props.alwaysReveal === true ? 'always' : 'hover'
@@ -3041,6 +3042,7 @@ export function createRowsView(deps) {
     const hasChangedCard = Boolean(
       tail.changesSeq || (tail.fallbackChanges && tail.fallbackChanges.total > 0) || commits.length > 0,
     )
+    if (hideMetaRow && !hasChangedCard && presented.length === 0) return null
     return h(
       'div',
       {
@@ -3075,66 +3077,68 @@ export function createRowsView(deps) {
             onShowInFiles: props.onShowInFiles,
           })
         : null,
-      h(
-        'div',
-        { className: 'fm-ai-meta fm-ai-icon-actions', 'data-clock': 'end' },
-        props.pureFloatMode
-          ? [
-              text && typeof props.onBringToMain === 'function'
-                ? h(BringToMainActionButton, { key: 'bring-main', text, onBringToMain: props.onBringToMain })
-                : null,
-              text ? h(CopyActionButton, { key: 'copy', text }) : null,
-            ]
-          : [
-              props.phaseChaptersEnabled === true &&
-              Number(tail.turn) > 0 &&
-              (props.isPhaseCut ? typeof props.onPhaseUncut === 'function' : typeof props.onPhaseCut === 'function')
-                ? h(PhaseCutActionButton, {
-                    key: 'phase-cut',
-                    isCut: props.isPhaseCut === true,
-                    onCut: () => props.onPhaseCut({ turn: Number(tail.turn) || 0, seq: Number(tail.seq) || 0 }),
-                    onUncut: () => props.onPhaseUncut({ turn: Number(tail.turn) || 0, seq: Number(tail.seq) || 0 }),
-                  })
-                : null,
-              text && typeof props.onSidechat === 'function'
-                ? h(SidechatActionButton, {
-                    key: 'sidechat',
-                    onSidechat: (anchorRect) =>
-                      props.onSidechat({
-                        seq: tail.forkSeq || tail.seq || 0,
-                        turn: tail.turn || 0,
-                        anchorRect,
-                      }),
-                  })
-                : null,
-              text ? h(CopyActionButton, { key: 'copy', text }) : null,
-              fork
-                ? h(
-                    'button',
-                    {
-                      key: 'fork',
-                      type: 'button',
-                      className: 'fm-ai-icon-action',
-                      'data-ai-action': 'fork',
-                      'aria-label': '在新对话中分支',
-                      title: '在新对话中分支',
-                      onClick: () => props.onFork(fork),
-                    },
-                    primitives.renderIcon('branch-outline', 15),
-                  )
-                : null,
-            ],
-        tail.usage || tail.tokenUsage || rowTime(tail)
-          ? h(
-              'span',
-              { className: 'fm-ai-end-info' },
-              tail.usage || tail.tokenUsage
-                ? h(TurnUsagePill, { usage: tail.tokenUsage || null, compact: tail.usage || '' })
-                : null,
-              rowTime(tail) ? h('span', { className: 'fm-ai-time-end' }, rowTime(tail)) : null,
-            )
-          : null,
-      ),
+      hideMetaRow
+        ? null
+        : h(
+            'div',
+            { className: 'fm-ai-meta fm-ai-icon-actions', 'data-clock': 'end' },
+            props.pureFloatMode
+              ? [
+                  text && typeof props.onBringToMain === 'function'
+                    ? h(BringToMainActionButton, { key: 'bring-main', text, onBringToMain: props.onBringToMain })
+                    : null,
+                  text ? h(CopyActionButton, { key: 'copy', text }) : null,
+                ]
+              : [
+                  props.phaseChaptersEnabled === true &&
+                  Number(tail.turn) > 0 &&
+                  (props.isPhaseCut ? typeof props.onPhaseUncut === 'function' : typeof props.onPhaseCut === 'function')
+                    ? h(PhaseCutActionButton, {
+                        key: 'phase-cut',
+                        isCut: props.isPhaseCut === true,
+                        onCut: () => props.onPhaseCut({ turn: Number(tail.turn) || 0, seq: Number(tail.seq) || 0 }),
+                        onUncut: () => props.onPhaseUncut({ turn: Number(tail.turn) || 0, seq: Number(tail.seq) || 0 }),
+                      })
+                    : null,
+                  text && typeof props.onSidechat === 'function'
+                    ? h(SidechatActionButton, {
+                        key: 'sidechat',
+                        onSidechat: (anchorRect) =>
+                          props.onSidechat({
+                            seq: tail.forkSeq || tail.seq || 0,
+                            turn: tail.turn || 0,
+                            anchorRect,
+                          }),
+                      })
+                    : null,
+                  text ? h(CopyActionButton, { key: 'copy', text }) : null,
+                  fork
+                    ? h(
+                        'button',
+                        {
+                          key: 'fork',
+                          type: 'button',
+                          className: 'fm-ai-icon-action',
+                          'data-ai-action': 'fork',
+                          'aria-label': '在新对话中分支',
+                          title: '在新对话中分支',
+                          onClick: () => props.onFork(fork),
+                        },
+                        primitives.renderIcon('branch-outline', 15),
+                      )
+                    : null,
+                ],
+            tail.usage || tail.tokenUsage || rowTime(tail)
+              ? h(
+                  'span',
+                  { className: 'fm-ai-end-info' },
+                  tail.usage || tail.tokenUsage
+                    ? h(TurnUsagePill, { usage: tail.tokenUsage || null, compact: tail.usage || '' })
+                    : null,
+                  rowTime(tail) ? h('span', { className: 'fm-ai-time-end' }, rowTime(tail)) : null,
+                )
+              : null,
+          ),
     )
   }
 
