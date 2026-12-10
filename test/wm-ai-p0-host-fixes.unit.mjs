@@ -167,7 +167,7 @@ async function run() {
       assert.equal(sawScope, '', 'working-tree diff never escalates to pathScope="repo"')
       console.log('  ok  prism-scanner & ai-turn-diff git/path hardening verified')
     } finally {
-      await fsp.rm(tmp, { recursive: true, force: true })
+      await fsp.rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }).catch(() => {})
     }
   }
 
@@ -348,7 +348,7 @@ async function run() {
       console.log('  ok  ai-phase-service sandbox, pendingInput, escape & dispose verified')
     } finally {
       await store.close().catch(() => {})
-      await fsp.rm(tmp, { recursive: true, force: true })
+      await fsp.rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }).catch(() => {})
     }
   }
 
@@ -404,7 +404,7 @@ async function run() {
       assert.ok(deletedSessions.includes('old-temp-1'), 'unprotected temp session is trimmed')
       console.log('  ok  internal-workspaces path, junction & protected session guards verified')
     } finally {
-      await fsp.rm(tmp, { recursive: true, force: true })
+      await fsp.rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }).catch(() => {})
     }
   }
 
@@ -473,7 +473,7 @@ async function run() {
       )
       console.log('  ok  orphan-session-patrol server-side trashSelected verification passed')
     } finally {
-      await fsp.rm(tmp, { recursive: true, force: true })
+      await fsp.rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }).catch(() => {})
     }
   }
 
@@ -538,7 +538,7 @@ async function run() {
       )
       console.log('  ok  supervisor-chat file-organize segment & symlink/junction guards verified')
     } finally {
-      await fsp.rm(tmp, { recursive: true, force: true })
+      await fsp.rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }).catch(() => {})
     }
   }
 

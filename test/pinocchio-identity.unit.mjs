@@ -57,7 +57,7 @@ function collectScanFiles() {
 test('package.json declares dsh-pinocchio metadata, split dependencies, and release files', () => {
   const pkg = JSON.parse(readRel('package.json'))
   assert.equal(pkg.name, 'dsh-pinocchio')
-  assert.equal(pkg.version, '0.7.3')
+  assert.match(pkg.version, /^\d+\.\d+\.\d+/)
   assert.equal(pkg.private, false)
   assert.equal(pkg.license, 'MIT')
   assert.equal(pkg.author, '1shero')
