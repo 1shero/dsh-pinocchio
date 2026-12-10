@@ -7,8 +7,67 @@
  *
  * Zero module-level mutable state.
  */
-import { computeLayeredLayout } from './layout.js'
 import { formatBytesShort } from './format.js'
+
+const UPSTREAM_PREFS_PREFIX = 'dsh.upstream.prefs.v1.'
+
+function resolvePrefsStore(storage) {
+  if (storage !== undefined) return storage
+  try {
+    return typeof window !== 'undefined' && window.localStorage ? window.localStorage : null
+  } catch {
+    return null
+  }
+}
+
+function readBoardPrefs(boardId, storage) {
+  const s = resolvePrefsStore(storage)
+  if (!s || !boardId) return null
+  try {
+    const raw = s.getItem(`${UPSTREAM_PREFS_PREFIX}${boardId}`)
+    if (!raw) return null
+    const parsed = JSON.parse(raw)
+    return parsed && typeof parsed === 'object' ? parsed : null
+  } catch {
+    return null
+  }
+}
+
+function writeBoardPrefs(boardId, patchObj, storage) {
+  const s = resolvePrefsStore(storage)
+  if (!s || !boardId) return
+  try {
+    const cur = readBoardPrefs(boardId, s) || {}
+    s.setItem(`${UPSTREAM_PREFS_PREFIX}${boardId}`, JSON.stringify(Object.assign({}, cur, patchObj || {})))
+  } catch {
+    /* ignore quota/private mode */
+  }
+}
+
+function clearBoardPrefsById(boardId, storage) {
+  const s = resolvePrefsStore(storage)
+  if (!s || !boardId) return
+  try {
+    s.removeItem(`${UPSTREAM_PREFS_PREFIX}${boardId}`)
+  } catch {
+    /* ignore */
+  }
+}
+
+function clearBoardPrefsAll(storage) {
+  const s = resolvePrefsStore(storage)
+  if (!s) return
+  try {
+    const rm = []
+    for (let i = 0; i < s.length; i += 1) {
+      const k = s.key(i)
+      if (typeof k === 'string' && k.startsWith(UPSTREAM_PREFS_PREFIX)) rm.push(k)
+    }
+    for (const k of rm) s.removeItem(k)
+  } catch {
+    /* ignore */
+  }
+}
 
 export const UPSTREAM_Z_BASE = 9650
 export const UPSTREAM_Z_MAX = 9659
@@ -52,10 +111,106 @@ export function createUpstreamClient(deps = {}) {
   const onJumpInWindow = typeof deps.onJumpInWindow === 'function' ? deps.onJumpInWindow : null
   const onOpenWindowForSource = typeof deps.onOpenWindowForSource === 'function' ? deps.onOpenWindowForSource : null
   const pollIntervalMs = Math.max(120, Math.round(Number(deps.pollIntervalMs) || DEFAULT_POLL_MS))
+  const storage = deps.storage !== undefined ? deps.storage : undefined
+  const loadLayout = typeof deps.loadLayout === 'function' ? deps.loadLayout : null
+  let cachedLayout = deps.layout && typeof deps.layout.computeBoardLayout === 'function' ? deps.layout : null
+
+  async function ensureLayout() {
+    if (cachedLayout) return cachedLayout
+    if (!loadLayout) return null
+    try {
+      const mod = await loadLayout()
+      if (mod && typeof mod.computeBoardLayout === 'function') {
+        cachedLayout = mod
+        return cachedLayout
+      }
+    } catch {
+      /* ignore chunk load failure; canvas falls back to on-render layout */
+    }
+    return null
+  }
 
   const pollTimers = new Map()
   let disposed = false
   let tempSeq = 0
+  let expandNonce = 0
+
+  function hasFiniteCoord(node) {
+    return (
+      node &&
+      node.posX != null &&
+      node.posY != null &&
+      Number.isFinite(Number(node.posX)) &&
+      Number.isFinite(Number(node.posY))
+    )
+  }
+
+  async function resolveInitialOrIncrementalLayout(nodes, edges, originNodeId, parentNodeId, mode = 'radial') {
+    const list = Array.isArray(nodes) ? nodes : []
+    const edgeList = Array.isArray(edges) ? edges : []
+    if (list.length === 0) return { nodes: list, updates: [] }
+
+    const missingIds = list.filter((n) => n && !hasFiniteCoord(n)).map((n) => n.nodeId)
+    if (missingIds.length === 0) return { nodes: list, updates: [] }
+
+    const lay = await ensureLayout()
+    if (!lay) return { nodes: list, updates: [] }
+
+    const existingNodes = list.filter((n) => hasFiniteCoord(n))
+    if (existingNodes.length === 0) {
+      const arranged = lay.computeBoardLayout(list, edgeList, {
+        originNodeId,
+        mode,
+        forceAuto: true,
+      })
+      const updates = []
+      const nextNodes = list.map((n) => {
+        const r = arranged.positions[n.nodeId]
+        if (!r) return n
+        updates.push({ nodeId: n.nodeId, posX: r.x, posY: r.y, posManual: false })
+        return Object.assign({}, n, { posX: r.x, posY: r.y, posManual: false })
+      })
+      return { nodes: nextNodes, updates }
+    }
+
+    const { depthOf, parentOf } = lay.buildUpstreamSpanningTree(list, edgeList, originNodeId)
+    const existingPositions = {}
+    for (const n of existingNodes) {
+      const d = depthOf.has(n.nodeId) ? depthOf.get(n.nodeId) : Number(n.depth) || 1
+      const sz = lay.estimateCardSize(n, d)
+      existingPositions[n.nodeId] = {
+        x: Number(n.posX),
+        y: Number(n.posY),
+        width: sz.width,
+        height: sz.height,
+        depth: d,
+        manual: Boolean(n.posManual),
+      }
+    }
+    const byParent = new Map()
+    for (const id of missingIds) {
+      const pId = parentOf.get(id)
+      const targetParent = pId && existingPositions[pId] ? pId : parentNodeId || originNodeId
+      if (!byParent.has(targetParent)) byParent.set(targetParent, [])
+      byParent.get(targetParent).push(id)
+    }
+    let merged = existingPositions
+    for (const [pId, ids] of byParent.entries()) {
+      merged = lay.placeNewNodesIncrementally(list, edgeList, merged, ids, pId, {
+        originNodeId,
+      })
+    }
+    const missingSet = new Set(missingIds)
+    const updates = []
+    const nextNodes = list.map((n) => {
+      if (!missingSet.has(n.nodeId)) return n
+      const r = merged[n.nodeId]
+      if (!r) return n
+      updates.push({ nodeId: n.nodeId, posX: r.x, posY: r.y, posManual: false })
+      return Object.assign({}, n, { posX: r.x, posY: r.y, posManual: false })
+    })
+    return { nodes: nextNodes, updates }
+  }
 
   function isEnabled() {
     const st = getState()
@@ -142,15 +297,68 @@ export function createUpstreamClient(deps = {}) {
       return null
     }
     const prev = currentFloats()
+    let loadedBoard = res.board
+    const originNodeId = loadedBoard.originNodeId || 'origin'
+    let loadedNodes = Array.isArray(res.nodes) ? res.nodes : []
+    const loadedEdges = Array.isArray(res.edges) ? res.edges : []
+    const existingPrefs = readBoardPrefs(loadedBoard.boardId, storage)
+    const hasAnyManual = loadedNodes.some((n) => n && n.posManual)
+
+    if (!existingPrefs && loadedNodes.length > 1 && !hasAnyManual) {
+      const lay = await ensureLayout()
+      if (lay) {
+        // One-time migration for legacy B1 all-auto boards into Origin-centered disjoint radial space.
+        const arranged = lay.computeBoardLayout(loadedNodes, loadedEdges, {
+          originNodeId,
+          mode: 'radial',
+          forceAuto: true,
+        })
+        const updates = []
+        loadedNodes = loadedNodes.map((n) => {
+          const r = arranged.positions[n.nodeId]
+          if (!r) return n
+          updates.push({ nodeId: n.nodeId, posX: r.x, posY: r.y, posManual: false })
+          return Object.assign({}, n, { posX: r.x, posY: r.y, posManual: false })
+        })
+        const resetVp = { x: 0, y: 0, zoom: 1 }
+        loadedBoard = Object.assign({}, loadedBoard, { viewport: resetVp })
+        writeBoardPrefs(loadedBoard.boardId, { layoutMode: 'radial', migratedRadial: true }, storage)
+        if (updates.length > 0) {
+          rpc('upstreamBoardUpdate', {
+            boardId: loadedBoard.boardId,
+            op: 'updatePositions',
+            positions: updates,
+          }).catch(() => {})
+        }
+        rpc('upstreamBoardUpdate', {
+          boardId: loadedBoard.boardId,
+          op: 'patch',
+          viewport: resetVp,
+        }).catch(() => {})
+      }
+    } else if (loadedNodes.some((n) => n && !hasFiniteCoord(n))) {
+      const mode = (existingPrefs && existingPrefs.layoutMode) || 'radial'
+      const placed = await resolveInitialOrIncrementalLayout(loadedNodes, loadedEdges, originNodeId, originNodeId, mode)
+      loadedNodes = placed.nodes
+      if (placed.updates.length > 0) {
+        rpc('upstreamBoardUpdate', {
+          boardId: loadedBoard.boardId,
+          op: 'updatePositions',
+          positions: placed.updates,
+        }).catch(() => {})
+      }
+    }
+
     const fl = {
-      boardId: res.board.boardId,
+      boardId: loadedBoard.boardId,
       originWindowId: String(options.originWindowId || ''),
-      board: res.board,
-      nodes: Array.isArray(res.nodes) ? res.nodes : [],
-      edges: Array.isArray(res.edges) ? res.edges : [],
-      selectedNodeId: res.board.originNodeId || 'origin',
-      focusNodeId: res.board.originNodeId || 'origin',
+      board: loadedBoard,
+      nodes: loadedNodes,
+      edges: loadedEdges,
+      selectedNodeId: originNodeId,
+      focusNodeId: originNodeId,
       drawerOpen: false,
+      lastExpandMeta: null,
       busy: false,
       stageText: '',
       error: '',
@@ -245,11 +453,25 @@ export function createUpstreamClient(deps = {}) {
         })
         return res
       }
+      const resolvedBoardId = (res.board && res.board.boardId) || boardId
+      const originNodeId = (res.board && res.board.originNodeId) || 'origin'
+      const rawNodes = Array.isArray(res.nodes) ? res.nodes : []
+      const rawEdges = Array.isArray(res.edges) ? res.edges : []
+      const placed = await resolveInitialOrIncrementalLayout(rawNodes, rawEdges, originNodeId, originNodeId, 'radial')
+      writeBoardPrefs(resolvedBoardId, { layoutMode: 'radial', migratedRadial: true }, storage)
+      if (placed.updates.length > 0) {
+        rpc('upstreamBoardUpdate', {
+          boardId: resolvedBoardId,
+          op: 'updatePositions',
+          positions: placed.updates,
+        }).catch(() => {})
+      }
       patchFloat(boardId, {
-        boardId: (res.board && res.board.boardId) || boardId,
+        boardId: resolvedBoardId,
         board: res.board,
-        nodes: Array.isArray(res.nodes) ? res.nodes : [],
-        edges: Array.isArray(res.edges) ? res.edges : [],
+        nodes: placed.nodes,
+        edges: rawEdges,
+        lastExpandMeta: null,
         busy: false,
         stageText: '',
         error: '',
@@ -270,6 +492,7 @@ export function createUpstreamClient(deps = {}) {
     if (!isEnabled() || !boardId || !targetNodeId) return null
     const fl = currentFloats().find((f) => f && f.boardId === boardId)
     if (!fl || fl.busy) return null
+    const prevNodeIds = new Set((fl.nodes || []).map((n) => n && n.nodeId).filter(Boolean))
     startPolling(boardId, '正在继续向上溯流…')
     try {
       const res = await rpc('upstreamBoardExpand', {
@@ -284,11 +507,34 @@ export function createUpstreamClient(deps = {}) {
         patchFloat(boardId, { busy: false, stageText: '', error: (res && res.error) || '继续溯流失败' })
         return res
       }
+      const resolvedBoardId = (res.board && res.board.boardId) || boardId
+      const originNodeId = (res.board && res.board.originNodeId) || 'origin'
+      const rawNodes = Array.isArray(res.nodes) ? res.nodes : []
+      const rawEdges = Array.isArray(res.edges) ? res.edges : []
+      const prefs = readBoardPrefs(resolvedBoardId, storage)
+      const placed = await resolveInitialOrIncrementalLayout(
+        rawNodes,
+        rawEdges,
+        originNodeId,
+        targetNodeId,
+        (prefs && prefs.layoutMode) || 'radial',
+      )
+      if (placed.updates.length > 0) {
+        rpc('upstreamBoardUpdate', {
+          boardId: resolvedBoardId,
+          op: 'updatePositions',
+          positions: placed.updates,
+        }).catch(() => {})
+      }
+      const addedNodeIds = placed.nodes.filter((n) => n && !prevNodeIds.has(n.nodeId)).map((n) => n.nodeId)
+      expandNonce += 1
       patchFloat(boardId, {
-        boardId: (res.board && res.board.boardId) || boardId,
+        boardId: resolvedBoardId,
         board: res.board,
-        nodes: Array.isArray(res.nodes) ? res.nodes : [],
-        edges: Array.isArray(res.edges) ? res.edges : [],
+        nodes: placed.nodes,
+        edges: rawEdges,
+        lastExpandMeta:
+          addedNodeIds.length > 0 ? { parentNodeId: targetNodeId, addedNodeIds, nonce: expandNonce } : null,
         busy: false,
         stageText: '',
         error: '',
@@ -331,6 +577,7 @@ export function createUpstreamClient(deps = {}) {
     if (!isEnabled() || !boardId) return null
     const fl = currentFloats().find((f) => f && f.boardId === boardId)
     if (!fl || fl.busy) return null
+    const prevNodeIds = new Set((fl.nodes || []).map((n) => n && n.nodeId).filter(Boolean))
     startPolling(boardId, '正在执行整墙严谨审计（红线）…')
     try {
       const res = await rpc('upstreamBoardAudit', { boardId })
@@ -339,11 +586,34 @@ export function createUpstreamClient(deps = {}) {
         patchFloat(boardId, { busy: false, stageText: '', error: (res && res.error) || '整墙审计失败' })
         return res
       }
+      const resolvedBoardId = (res.board && res.board.boardId) || boardId
+      const originNodeId = (res.board && res.board.originNodeId) || 'origin'
+      const rawNodes = Array.isArray(res.nodes) ? res.nodes : []
+      const rawEdges = Array.isArray(res.edges) ? res.edges : []
+      const prefs = readBoardPrefs(resolvedBoardId, storage)
+      const placed = await resolveInitialOrIncrementalLayout(
+        rawNodes,
+        rawEdges,
+        originNodeId,
+        originNodeId,
+        (prefs && prefs.layoutMode) || 'radial',
+      )
+      if (placed.updates.length > 0) {
+        rpc('upstreamBoardUpdate', {
+          boardId: resolvedBoardId,
+          op: 'updatePositions',
+          positions: placed.updates,
+        }).catch(() => {})
+      }
+      const addedNodeIds = placed.nodes.filter((n) => n && !prevNodeIds.has(n.nodeId)).map((n) => n.nodeId)
+      expandNonce += 1
       patchFloat(boardId, {
-        boardId: (res.board && res.board.boardId) || boardId,
+        boardId: resolvedBoardId,
         board: res.board,
-        nodes: Array.isArray(res.nodes) ? res.nodes : [],
-        edges: Array.isArray(res.edges) ? res.edges : [],
+        nodes: placed.nodes,
+        edges: rawEdges,
+        lastExpandMeta:
+          addedNodeIds.length > 0 ? { parentNodeId: originNodeId, addedNodeIds, nonce: expandNonce } : null,
         busy: false,
         stageText: '',
         error: '',
@@ -361,6 +631,28 @@ export function createUpstreamClient(deps = {}) {
     const op = String(payload.op || 'patch')
     // Optimistic local patch for snappy UI responsiveness.
     if (op === 'moveNode' || op === 'updateNode') {
+      if (payload.understood === false && payload.nodeId) {
+        const curPrefs = readBoardPrefs(boardId, storage)
+        if (curPrefs) {
+          const nextHidden = Array.isArray(curPrefs.hiddenNodeIds)
+            ? curPrefs.hiddenNodeIds.filter((id) => id !== payload.nodeId)
+            : undefined
+          const nextUnhidden = Array.isArray(curPrefs.unhiddenNodeIds)
+            ? curPrefs.unhiddenNodeIds.filter((id) => id !== payload.nodeId)
+            : undefined
+          if (nextHidden || nextUnhidden) {
+            writeBoardPrefs(
+              boardId,
+              Object.assign(
+                {},
+                nextHidden ? { hiddenNodeIds: nextHidden } : null,
+                nextUnhidden ? { unhiddenNodeIds: nextUnhidden } : null,
+              ),
+              storage,
+            )
+          }
+        }
+      }
       patchFloat(boardId, (cur) => ({
         nodes: (cur.nodes || []).map((n) =>
           n.nodeId === payload.nodeId
@@ -369,21 +661,46 @@ export function createUpstreamClient(deps = {}) {
                 ...(payload.posY !== undefined ? { posY: payload.posY } : {}),
                 ...(payload.posManual !== undefined ? { posManual: payload.posManual } : {}),
                 ...(payload.understood !== undefined ? { understood: payload.understood } : {}),
+                ...(payload.collapsedBranch !== undefined ? { collapsedBranch: Boolean(payload.collapsedBranch) } : {}),
               })
             : n,
         ),
       }))
+    } else if (op === 'updatePositions') {
+      const items = (Array.isArray(payload.positions) ? payload.positions : [])
+        .filter((item) => item && item.nodeId && Number.isFinite(Number(item.posX)) && Number.isFinite(Number(item.posY)))
+        .map((item) => ({
+          nodeId: String(item.nodeId),
+          posX: Math.round(Number(item.posX)),
+          posY: Math.round(Number(item.posY)),
+          posManual: item.posManual === false ? false : true,
+        }))
+      if (items.length === 0) return { ok: true }
+      const byId = new Map(items.map((it) => [it.nodeId, it]))
+      patchFloat(boardId, (cur) => ({
+        nodes: (cur.nodes || []).map((n) => {
+          const hit = byId.get(n.nodeId)
+          return hit ? Object.assign({}, n, { posX: hit.posX, posY: hit.posY, posManual: hit.posManual }) : n
+        }),
+      }))
+      return rpc('upstreamBoardUpdate', { boardId, op: 'updatePositions', positions: items }).catch(() => null)
     } else if (op === 'autoArrange') {
       const fl = currentFloats().find((f) => f && f.boardId === boardId)
-      if (fl) {
-        const arranged = computeLayeredLayout(fl.nodes, fl.edges, {
+      const lay = fl ? await ensureLayout() : null
+      if (fl && lay) {
+        const prefs = readBoardPrefs(boardId, storage)
+        const mode = payload.layoutMode || (prefs && prefs.layoutMode) || 'radial'
+        const arranged = lay.computeBoardLayout(fl.nodes, fl.edges, {
           originNodeId: (fl.board && fl.board.originNodeId) || 'origin',
+          mode,
           forceAuto: true,
+          nodeSizes: payload.nodeSizes || null,
         })
         const positions = (fl.nodes || []).map((n) => {
-          const r = arranged.positions[n.nodeId] || { x: 60, y: 60 }
+          const r = arranged.positions[n.nodeId] || { x: 0, y: 0 }
           return { nodeId: n.nodeId, posX: r.x, posY: r.y, posManual: false }
         })
+        writeBoardPrefs(boardId, { layoutMode: mode }, storage)
         patchFloat(boardId, (cur) => ({
           nodes: (cur.nodes || []).map((n) => {
             const r = arranged.positions[n.nodeId]
@@ -419,6 +736,18 @@ export function createUpstreamClient(deps = {}) {
       }))
     }
     return res
+  }
+
+  async function moveNodes(boardId, positions = []) {
+    return updateBoard(boardId, { op: 'updatePositions', positions })
+  }
+
+  async function toggleCollapseBranch(boardId, nodeId, collapsedBranch) {
+    return updateBoard(boardId, {
+      op: 'updateNode',
+      nodeId,
+      collapsedBranch: Boolean(collapsedBranch),
+    })
   }
 
   function selectNode(boardId, nodeId, options = {}) {
@@ -472,7 +801,10 @@ export function createUpstreamClient(deps = {}) {
     stopPolling(boardId)
     patch({ upstreamFloats: currentFloats().filter((f) => f && f.boardId !== boardId) })
     const res = await rpc('upstreamBoardDelete', { boardId }).catch(() => null)
-    if (res && res.ok) setTip('已删除该溯流证据墙')
+    if (res && res.ok) {
+      clearBoardPrefsById(boardId, storage)
+      setTip('已删除该溯流证据墙')
+    }
     return res
   }
 
@@ -577,6 +909,7 @@ export function createUpstreamClient(deps = {}) {
       setTip((res && res.error) || '一键清零失败')
       return res
     }
+    clearBoardPrefsAll(storage)
     const latestDiag = (getState() && getState().upstreamDiag) || {}
     patch({
       upstreamFloats: [],
@@ -610,6 +943,8 @@ export function createUpstreamClient(deps = {}) {
     synthesizeBoard,
     auditBoard,
     updateBoard,
+    moveNodes,
+    toggleCollapseBranch,
     selectNode,
     closeDrawer,
     addExtraFiles,

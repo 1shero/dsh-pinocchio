@@ -527,3 +527,129 @@ export function diagnosticsPulseSvg(h, opts = {}) {
     h('polyline', { points: '2.5 12 6.5 12 9.5 5.5 14 18.5 17 12 21.5 12' }),
   )
 }
+
+/** Monochrome star icon for Origin evidence wall cards. */
+export function originStarSvg(h, opts = {}) {
+  const size = (opts && opts.size) || 13
+  return h(
+    'svg',
+    svgBase(size, { className: 'fm-chrome-svg', strokeWidth: 1.85 }),
+    h('polygon', {
+      points: '12 2.6 14.9 8.5 21.4 9.4 16.7 14 17.8 20.5 12 17.4 6.2 20.5 7.3 14 2.6 9.4 9.1 8.5 12 2.6',
+      fill: 'currentColor',
+      stroke: 'none',
+    }),
+  )
+}
+
+/** Monochrome document icon for verified Local Evidence cards. */
+export function evidenceDocSvg(h, opts = {}) {
+  const size = (opts && opts.size) || 13
+  return h(
+    'svg',
+    svgBase(size, { className: 'fm-chrome-svg', strokeWidth: 1.85 }),
+    h('path', { d: 'M14 2.8H6.5A2 2 0 0 0 4.5 4.8v14.4a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2V8.3z' }),
+    h('polyline', { points: '14 2.8 14 8.3 19.5 8.3' }),
+    h('line', { x1: 8.5, y1: 12.6, x2: 15.5, y2: 12.6 }),
+    h('line', { x1: 8.5, y1: 16.4, x2: 13.2, y2: 16.4 }),
+  )
+}
+
+/** Monochrome stacked layers icon for Prerequisite Concept cards. */
+export function conceptLayersSvg(h, opts = {}) {
+  const size = (opts && opts.size) || 13
+  return h(
+    'svg',
+    svgBase(size, { className: 'fm-chrome-svg', strokeWidth: 1.85 }),
+    h('polygon', { points: '12 3.2 21 7.8 12 12.4 3 7.8 12 3.2' }),
+    h('polyline', { points: '3 12.4 12 17 21 12.4' }),
+    h('polyline', { points: '3 16.8 12 21.4 21 16.8' }),
+  )
+}
+
+/** Monochrome classical pillar / foundation icon for Assumption cards. */
+export function assumptionPillarSvg(h, opts = {}) {
+  const size = (opts && opts.size) || 13
+  return h(
+    'svg',
+    svgBase(size, { className: 'fm-chrome-svg', strokeWidth: 1.85 }),
+    h('polygon', { points: '12 3 3 7.5 21 7.5 12 3' }),
+    h('line', { x1: 6.2, y1: 10.5, x2: 6.2, y2: 17.5 }),
+    h('line', { x1: 12, y1: 10.5, x2: 12, y2: 17.5 }),
+    h('line', { x1: 17.8, y1: 10.5, x2: 17.8, y2: 17.5 }),
+    h('line', { x1: 3, y1: 20.5, x2: 21, y2: 20.5 }),
+  )
+}
+
+/** Monochrome globe icon for Context / Background cards. */
+export function contextGlobeSvg(h, opts = {}) {
+  const size = (opts && opts.size) || 13
+  return h(
+    'svg',
+    svgBase(size, { className: 'fm-chrome-svg', strokeWidth: 1.85 }),
+    h('circle', { cx: 12, cy: 12, r: 9 }),
+    h('line', { x1: 3, y1: 12, x2: 21, y2: 12 }),
+    h('path', { d: 'M12 3a13.5 13.5 0 0 1 3.6 9 13.5 13.5 0 0 1-3.6 9 13.5 13.5 0 0 1-3.6-9A13.5 13.5 0 0 1 12 3z' }),
+  )
+}
+
+/** Monochrome warning triangle icon for Audit Redline cards. */
+export function auditTriangleSvg(h, opts = {}) {
+  const size = (opts && opts.size) || 13
+  return h(
+    'svg',
+    svgBase(size, { className: 'fm-chrome-svg', strokeWidth: 1.85 }),
+    h('path', { d: 'M10.3 3.9L2.2 18a1.9 1.9 0 0 0 1.7 2.8h16.2a1.9 1.9 0 0 0 1.7-2.8L13.7 3.9a1.9 1.9 0 0 0-3.4 0z' }),
+    h('line', { x1: 12, y1: 9.5, x2: 12, y2: 13.8 }),
+    h('circle', { cx: 12, cy: 17, r: 0.9, fill: 'currentColor', stroke: 'none' }),
+  )
+}
+
+/** Monochrome fit-to-view corner brackets icon for canvas HUD. */
+export function fitViewSvg(h, opts = {}) {
+  const size = (opts && opts.size) || 12
+  return h(
+    'svg',
+    svgBase(size, { className: 'fm-chrome-svg', strokeWidth: 1.9 }),
+    h('path', { d: 'M3.5 9V5.2A1.7 1.7 0 0 1 5.2 3.5H9' }),
+    h('path', { d: 'M15 3.5h3.8a1.7 1.7 0 0 1 1.7 1.7V9' }),
+    h('path', { d: 'M20.5 15v3.8a1.7 1.7 0 0 1-1.7 1.7H15' }),
+    h('path', { d: 'M9 20.5H5.2a1.7 1.7 0 0 1-1.7-1.7V15' }),
+  )
+}
+
+/** Monochrome dashed marquee selection rectangle icon for canvas HUD. */
+export function marqueeSelectSvg(h, opts = {}) {
+  const size = (opts && opts.size) || 12
+  return h(
+    'svg',
+    svgBase(size, { className: 'fm-chrome-svg', strokeWidth: 1.9 }),
+    h('rect', { x: 4, y: 4, width: 16, height: 16, rx: 2, strokeDasharray: '3.2 2.8' }),
+  )
+}
+
+/** Monochrome grab / hand pan cursor icon for canvas HUD. */
+export function handPanSvg(h, opts = {}) {
+  const size = (opts && opts.size) || 12
+  return h(
+    'svg',
+    svgBase(size, { className: 'fm-chrome-svg', strokeWidth: 1.85 }),
+    h('path', { d: 'M18 11V6.5a1.5 1.5 0 0 0-3 0V10' }),
+    h('path', { d: 'M15 10V4.8a1.5 1.5 0 0 0-3 0V10' }),
+    h('path', { d: 'M12 10V5.8a1.5 1.5 0 0 0-3 0V13' }),
+    h('path', {
+      d: 'M9 12.2l-1.8-1.4a1.4 1.4 0 0 0-2 2l3.4 4.8A5 5 0 0 0 12.8 20H15a5 5 0 0 0 5-5v-4a1.5 1.5 0 0 0-3 0',
+    }),
+  )
+}
+
+/** Monochrome minimap window frame icon for canvas HUD / collapsed minimap toggle. */
+export function minimapSvg(h, opts = {}) {
+  const size = (opts && opts.size) || 12
+  return h(
+    'svg',
+    svgBase(size, { className: 'fm-chrome-svg', strokeWidth: 1.85 }),
+    h('rect', { x: 3, y: 4, width: 18, height: 16, rx: 2.2 }),
+    h('rect', { x: 11.5, y: 11, width: 6.5, height: 5.5, rx: 1 }),
+  )
+}

@@ -16,6 +16,7 @@ import { OVERLAYS_CSS } from '../src/ui/styles-overlays.js'
 import { PREVIEW_SUMMARY_CSS } from '../src/ui/styles/preview-trash.js'
 import { LIGHT_THEME_CSS } from '../src/ui/styles-light.js'
 import { WINDOWS_CHROME_CSS } from '../src/ui/styles/windows.js'
+import * as chromeIcons from '../src/ui/chrome-icons.js'
 import * as overlaysChunk from '../src/chunks/ui-overlays.js'
 
 function createFakeReact() {
@@ -513,6 +514,57 @@ function testBoardCanvasFocusFloatDiagAndCssRedlines() {
   }
   const shieldDecl = WINDOWS_CHROME_CSS.split('\n').find((line) => line.startsWith('.fm-drag-shield{'))
   assert.ok(shieldDecl && shieldDecl.includes('user-select:none'), '.fm-drag-shield disables selection')
+
+  // 10. Redesigned Evidence Wall icons & four-theme tiered CSS tokens
+  for (const fnName of [
+    'originStarSvg',
+    'evidenceDocSvg',
+    'conceptLayersSvg',
+    'assumptionPillarSvg',
+    'contextGlobeSvg',
+    'auditTriangleSvg',
+    'fitViewSvg',
+    'marqueeSelectSvg',
+    'handPanSvg',
+    'minimapSvg',
+  ]) {
+    assert.equal(typeof chromeIcons[fnName], 'function', `chrome-icons exports ${fnName}`)
+    const vnode = chromeIcons[fnName](h, { size: 13 })
+    assert.equal(vnode && vnode.type, 'svg', `${fnName} returns svg element`)
+  }
+  for (const sel of [
+    '.fm-upstream-card.is-depth-0',
+    '.fm-upstream-card.is-depth-1',
+    '.fm-upstream-card.is-depth-2',
+    '.fm-upstream-pin-dot',
+    '.fm-upstream-lod-kind',
+    '.fm-upstream-board.is-lod-overview',
+    '.fm-upstream-edge-line',
+    '.fm-upstream-edge-hit',
+    '.fm-upstream-edge-pill',
+    '.fm-upstream-rail-bead-core',
+    '.fm-upstream-hud',
+    '.fm-upstream-minimap',
+    '.fm-upstream-marquee',
+    '.fm-upstream-guides',
+    '.fm-upstream-card-hover-ops',
+    '.fm-upstream-undo-toast',
+    '.fm-upstream-drawer-hidden-list',
+  ]) {
+    assert.ok(OVERLAYS_CSS.includes(sel), `OVERLAYS_CSS defines ${sel}`)
+  }
+  for (const tok of [
+    '--up-pin-origin',
+    '--up-pin-local',
+    '--up-pin-concept',
+    '--up-pin-assumption',
+    '--up-pin-context',
+    '--up-pin-audit',
+    '--up-card-l1-bg',
+    '--up-card-l2-bg',
+  ]) {
+    assert.ok(LIGHT_THEME_CSS.includes(tok), `LIGHT_THEME_CSS overrides ${tok} cleanly across Light Solid & Glass`)
+  }
 }
 
 function testCanvasPanAndCardDragPreventTextSelection() {
@@ -681,11 +733,236 @@ function testCanvasPanAndCardDragPreventTextSelection() {
   }
 }
 
+function testEvidenceWallRedesignFeatures() {
+  // Stateful fake React so we can verify real click / HUD / peek-reveal transitions cleanly in Node
+  const createStatefulReact = () => {
+    const states = []
+    const refs = []
+    let stateIdx = 0
+    let refIdx = 0
+    const h = (type, props, ...children) => ({
+      type,
+      props: props || {},
+      children: children.flat(Infinity).filter((c) => c !== null && c !== undefined && c !== false),
+    })
+    const React = {
+      Fragment: Symbol.for('react.fragment'),
+      useState(init) {
+        const idx = stateIdx++
+        if (states.length <= idx) {
+          states[idx] = typeof init === 'function' ? init() : init
+        }
+        const set = (next) => {
+          states[idx] = typeof next === 'function' ? next(states[idx]) : next
+        }
+        return [states[idx], set]
+      },
+      useEffect: () => {},
+      useMemo: (fn) => fn(),
+      useCallback: (fn) => fn,
+      useRef(init) {
+        const idx = refIdx++
+        if (refs.length <= idx) refs[idx] = { current: init }
+        return refs[idx]
+      },
+    }
+    const render = (vnode) => {
+      stateIdx = 0
+      refIdx = 0
+      return renderTree(vnode)
+    }
+    return { h, React, render }
+  }
+
+  const bag = new Map()
+  const mockStorage = {
+    get length() {
+      return bag.size
+    },
+    key: (i) => Array.from(bag.keys())[i] || null,
+    getItem: (k) => (bag.has(k) ? bag.get(k) : null),
+    setItem: (k, v) => bag.set(k, String(v)),
+    removeItem: (k) => bag.delete(k),
+  }
+  // Seed prefs with knownMode='hide' for ub-wall so leaf known card starts tucked
+  mockStorage.setItem('dsh.upstream.prefs.v1.ub-wall', JSON.stringify({ layoutMode: 'radial', knownMode: 'hide' }))
+
+  const { h, React, render } = createStatefulReact()
+  const { UpstreamBoardCanvas } = createUpstreamBoardCanvas({ h, React, storage: mockStorage })
+
+  const nodes = [
+    { nodeId: 'origin', label: '原点主结论', kind: 'origin', brief35: '原点摘要', depth: 0 },
+    {
+      nodeId: 'p1',
+      label: '一级证据甲',
+      kind: 'local',
+      brief35: '一级摘要',
+      depth: 1,
+      sourcePath: 'a.txt',
+      sourceVerified: true,
+    },
+    { nodeId: 'p2', label: '一级折叠支流', kind: 'concept', brief35: '已折叠', depth: 1, collapsedBranch: true },
+    { nodeId: 'c_known', label: '二级已知线索', kind: 'assumption', brief35: '我已懂', depth: 2, understood: true },
+    {
+      nodeId: 'c_active',
+      label: '二级待研线索',
+      kind: 'local',
+      brief35: '未懂线索',
+      depth: 2,
+      sourcePath: 'b.txt',
+      sourceVerified: true,
+    },
+    { nodeId: 'c_col1', label: '折叠子卡一', kind: 'context', brief35: '折叠隐藏', depth: 2 },
+    { nodeId: 'c_col2', label: '折叠子卡二', kind: 'context', brief35: '折叠隐藏', depth: 2 },
+  ]
+  const edges = [
+    { edgeId: 'e1', fromNodeId: 'p1', toNodeId: 'origin', relation: 'prove', label: '直接支撑' },
+    { edgeId: 'e2', fromNodeId: 'p2', toNodeId: 'origin', relation: 'context', label: '旁证支流' },
+    { edgeId: 'e3', fromNodeId: 'c_known', toNodeId: 'p1', relation: 'define', label: '已知前提' },
+    { edgeId: 'e4', fromNodeId: 'c_active', toNodeId: 'p1', relation: 'prove', label: '关键佐证' },
+    { edgeId: 'e5', fromNodeId: 'c_col1', toNodeId: 'p2', relation: 'context', label: '支1' },
+    { edgeId: 'e6', fromNodeId: 'c_col2', toNodeId: 'p2', relation: 'context', label: '支2' },
+  ]
+
+  let selectedId = 'origin'
+  let drawerOpen = false
+  const renderWall = () =>
+    render(
+      h(UpstreamBoardCanvas, {
+        board: { boardId: 'ub-wall', originNodeId: 'origin', auditEnabled: false },
+        nodes,
+        edges,
+        selectedNodeId: selectedId,
+        drawerOpen,
+        onSelectNode: (nid) => {
+          selectedId = nid
+          drawerOpen = true
+        },
+        onCloseDrawer: () => {
+          drawerOpen = false
+        },
+      }),
+    )
+
+  const tree0 = renderWall()
+
+  // 1. Pure straight lines (`M ... L ...`, NO bezier `C`), top-center pin dots, depth tier classes & LOD kind badges
+  const linePaths = findNodes(
+    tree0,
+    (n) => n.type === 'path' && String(n.props.className || '').includes('fm-upstream-edge-line'),
+  )
+  assert.ok(linePaths.length >= 3, 'renders straight cord SVG line paths')
+  for (const p of linePaths) {
+    assert.ok(
+      String(p.props.d || '').startsWith('M ') && String(p.props.d || '').includes(' L '),
+      'cord uses pure straight line',
+    )
+    assert.equal(String(p.props.d || '').includes(' C '), false, 'cord must NOT use cubic bezier curve')
+  }
+  assert.ok(
+    findNodes(tree0, (n) => n.props && n.props['data-edge-hit']).length >= 3,
+    'renders wide clickable edge hit paths',
+  )
+  assert.ok(
+    findNodes(tree0, (n) => n.props && n.props['data-edge-pill']).length >= 3,
+    'renders clickable capsule edge labels',
+  )
+
+  const originCard = findNodes(tree0, (n) => n.props && n.props['data-upstream-node-id'] === 'origin')[0]
+  const p1Card = findNodes(tree0, (n) => n.props && n.props['data-upstream-node-id'] === 'p1')[0]
+  const cActiveCard = findNodes(tree0, (n) => n.props && n.props['data-upstream-node-id'] === 'c_active')[0]
+  assert.ok(originCard.props.className.includes('is-depth-0'), 'origin carries is-depth-0')
+  assert.ok(p1Card.props.className.includes('is-depth-1'), 'Depth-1 carries is-depth-1')
+  assert.ok(cActiveCard.props.className.includes('is-depth-2'), 'Depth-2 carries is-depth-2')
+  assert.equal(
+    findNodes(originCard, (n) => String((n.props && n.props.className) || '').includes('fm-upstream-pin-dot')).length,
+    1,
+    'every card has ONE top-center color dot',
+  )
+  assert.equal(
+    findNodes(p1Card, (n) => String((n.props && n.props.className) || '').includes('fm-upstream-lod-kind')).length,
+    1,
+    'every card includes LOD kind badge',
+  )
+
+  // 2. Collapsed branch hides c_col1 & c_col2 and renders `+2 线索` pill on p2
+  assert.equal(findNodes(tree0, (n) => n.props && n.props['data-upstream-node-id'] === 'c_col1').length, 0)
+  const colPill = findNodes(tree0, (n) => n.props && n.props['data-collapsed-branch-pill'] === 'p2')[0]
+  assert.ok(colPill && collectText(colPill).includes('+2'), 'collapsed branch displays +2 clues pill')
+
+  // 3. Hidden known leaf c_known is tucked initially; p1 shows `✓ 1 已知` badge
+  assert.equal(findNodes(tree0, (n) => n.props && n.props['data-upstream-node-id'] === 'c_known').length, 0)
+  const knownPill = findNodes(tree0, (n) => n.props && n.props['data-known-count-pill'] === 'p1')[0]
+  assert.ok(knownPill && collectText(knownPill).includes('1'), 'parent p1 displays tucked known count badge')
+
+  // Clicking known count pill on p1 peeks hidden known card in-place & lists it in right drawer!
+  knownPill.props.onClick({ stopPropagation() {} })
+  const treePeek = renderWall()
+  const peekedCard = findNodes(treePeek, (n) => n.props && n.props['data-upstream-node-id'] === 'c_known')[0]
+  assert.ok(
+    peekedCard && peekedCard.props.className.includes('is-peek'),
+    'clicking parent known pill reveals tucked clue with is-peek',
+  )
+  assert.ok(
+    findNodes(treePeek, (n) => String((n.props && n.props.className) || '').includes('fm-upstream-drawer-hidden-list'))
+      .length === 1,
+    'drawer lists tucked known clues under selected parent',
+  )
+
+  // 4. Bottom HUD & Minimap exist with arrange preset menu
+  const hud = findNodes(tree0, (n) => n.props && n.props['data-upstream-hud'] === '1')[0]
+  assert.ok(hud, 'renders bottom canvas HUD')
+  const hudText = collectText(hud)
+  assert.ok(
+    hudText.includes('抓手') && hudText.includes('框选') && hudText.includes('适配') && hudText.includes('整理'),
+  )
+  const minimap = findNodes(tree0, (n) => n.props && n.props['data-upstream-minimap'] === '1')[0]
+  assert.ok(minimap, 'renders bottom-right minimap')
+
+  // 5. Code review regression guards:
+  const zoomValCss = OVERLAYS_CSS.split('\n').find((l) => l.startsWith('.fm-upstream-zoom-val{'))
+  assert.ok(
+    zoomValCss && zoomValCss.includes('border:0') && zoomValCss.includes('background:transparent'),
+    'zoom button resets native button border & background',
+  )
+
+  const savedBefore = JSON.parse(mockStorage.getItem('dsh.upstream.prefs.v1.ub-wall') || '{}')
+  savedBefore.exactCamera = { x: 123, y: 456, zoom: 0.92, userAdjusted: true }
+  mockStorage.setItem('dsh.upstream.prefs.v1.ub-wall', JSON.stringify(savedBefore))
+  const mmClose = findNodes(treePeek, (n) =>
+    String((n.props && n.props.className) || '').includes('fm-upstream-minimap-close'),
+  )[0]
+  assert.ok(mmClose, 'minimap close button exists')
+  mmClose.props.onClick({ stopPropagation() {} })
+  const savedAfter = JSON.parse(mockStorage.getItem('dsh.upstream.prefs.v1.ub-wall') || '{}')
+  assert.equal(savedAfter.minimapCollapsed, true, 'minimap collapse persisted')
+  assert.equal(savedAfter.exactCamera && savedAfter.exactCamera.x, 123, 'updatePrefs preserves saved exactCamera')
+
+  const arrangeBtn = findNodes(treePeek, (n) => n.type === 'button' && collectText(n).includes('整理'))[0]
+  assert.ok(arrangeBtn)
+  arrangeBtn.props.onClick()
+  const treeMenu = renderWall()
+  const layeredItem = findNodes(treeMenu, (n) => n.type === 'button' && collectText(n).includes('左→右流'))[0]
+  assert.ok(layeredItem, 'arrange menu offers 左→右流 preset')
+  layeredItem.props.onClick()
+  const treeUndo = renderWall()
+  assert.equal(JSON.parse(mockStorage.getItem('dsh.upstream.prefs.v1.ub-wall')).layoutMode, 'layered')
+  const undoBtn = findNodes(treeUndo, (n) => n.type === 'button' && collectText(n).includes('撤销整理'))[0]
+  assert.ok(undoBtn, 'Undo Arrange toast appears')
+  undoBtn.props.onClick()
+  assert.equal(
+    JSON.parse(mockStorage.getItem('dsh.upstream.prefs.v1.ub-wall')).layoutMode,
+    'radial',
+    'Undo Arrange restores previous layoutMode in prefs',
+  )
+}
+
 function main() {
   testContextMenuAndSessionFiltering()
   testPreviewToolbarGateAndPlainTextLineHooks()
   testBoardCanvasFocusFloatDiagAndCssRedlines()
   testCanvasPanAndCardDragPreventTextSelection()
+  testEvidenceWallRedesignFeatures()
   console.log('[upstream-ui] ok')
 }
 

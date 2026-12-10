@@ -9665,6 +9665,7 @@ export default function factory(require) {
     getState: () => state,
     patch,
     setTip,
+    loadLayout: () => chunkLoader.loadChunk('ui-overlays'),
     onJumpInWindow: async (winId, target) => {
       await previewFileInWindow(winId, target.path, {
         targetLineStart: target.lineStart,

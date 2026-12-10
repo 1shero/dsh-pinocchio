@@ -16,3 +16,9 @@ export { createBatchRenameDialog } from '../files/batch-rename-modal.js'
 export { createPropertiesDialog } from '../files/properties-dialog.js'
 export { createUpstreamBoardFloatLayer } from '../upstream/board-float.js'
 export { createUpstreamDiagModal } from '../upstream/diag-modal.js'
+export {
+  buildUpstreamSpanningTree,
+  computeBoardLayout,
+  estimateCardSize,
+  placeNewNodesIncrementally,
+} from '../upstream/layout.js'

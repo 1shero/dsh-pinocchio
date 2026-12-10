@@ -641,12 +641,20 @@ export function createUpstreamBoardFloatLayer(deps = {}) {
               selectedNodeId: fl.selectedNodeId || '',
               drawerOpen: Boolean(fl.drawerOpen),
               busy: fl.busy,
-              onSelectNode: (nid) => client.selectNode(boardId, nid, { openDrawer: true }),
+              isTopFloat: props.isTopFloat !== false,
+              lastExpandMeta: fl.lastExpandMeta || null,
+              onSelectNode: (nid, opts) =>
+                client.selectNode(boardId, nid, {
+                  openDrawer: opts && opts.openDrawer !== undefined ? Boolean(opts.openDrawer) : true,
+                }),
               onEnterFocus: (nid) => client.selectNode(boardId, nid, { enterFocus: true }),
               onCloseDrawer: () => client.closeDrawer(boardId),
               onMoveNode: (nid, x, y) =>
                 client.updateBoard(boardId, { op: 'moveNode', nodeId: nid, posX: x, posY: y, posManual: true }),
-              onAutoArrange: () => client.updateBoard(boardId, { op: 'autoArrange' }),
+              onMoveNodes: (positions) => client.moveNodes(boardId, positions),
+              onToggleCollapseBranch: (nid, val) => client.toggleCollapseBranch(boardId, nid, val),
+              onAutoArrange: (layoutMode, nodeSizes) =>
+                client.updateBoard(boardId, { op: 'autoArrange', layoutMode, nodeSizes }),
               onExpandNode: (nid, q) => client.expandNode(boardId, nid, q),
               onToggleUnderstood: (nid, val) =>
                 client.updateBoard(boardId, { op: 'updateNode', nodeId: nid, understood: val }),
@@ -712,6 +720,7 @@ export function createUpstreamBoardFloatLayer(deps = {}) {
   function UpstreamBoardFloatLayer(props) {
     const floats = Array.isArray(props.floats) ? props.floats : []
     if (props.hidden || floats.length === 0) return null
+    const maxZ = floats.reduce((m, f) => Math.max(m, Number(f && f.zIndex) || 0), 0)
     return h(
       React.Fragment,
       null,
@@ -719,6 +728,7 @@ export function createUpstreamBoardFloatLayer(deps = {}) {
         h(UpstreamBoardFloat, {
           key: fl.boardId,
           float: fl,
+          isTopFloat: (Number(fl && fl.zIndex) || 0) >= maxZ,
           isGlass: Boolean(props.isGlass),
           isLight: Boolean(props.isLight),
         }),
