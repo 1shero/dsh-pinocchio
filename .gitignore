@@ -25,6 +25,7 @@ pdf-test/
 # 本地测试工具与 Playwright 调查脚本（仅本地保留）
 /tools/
 /.superpowers/
+/.agents/
 
 
 # Debug screenshots / artifacts (do not commit)
