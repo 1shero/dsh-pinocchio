@@ -26,7 +26,7 @@
 
 </div>
 
-> **DSH Pinocchio (`dsh-pinocchio`)** is a native desktop shell and cognitive AI workbench built inside [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness), designed around **bidirectional human–LLM impedance matching**: compressing high-volume AI state, long sessions, and directories into human reading bandwidth with traceable source links, while turning repeatable prompts into visual desktop primitives right where your files live. Currently developed and tested exclusively on **Windows 10/11** against **DeepSeek Harness 0.2.2 (`0.2.2-rc.5`)**; macOS, Linux, and earlier DSH versions have not been adapted or tested. Licensed under the MIT License.
+> **DSH Pinocchio (`dsh-pinocchio`)** is a native desktop shell and cognitive AI workbench built inside [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness), designed around **bidirectional human–LLM impedance alignment**: compressing high-volume AI state, long sessions, and directories into human reading bandwidth with traceable source links, while turning repeatable prompts into visual desktop primitives right where your files live. Currently developed and tested exclusively on **Windows 10/11** against **DeepSeek Harness 0.2.2 (`0.2.2-rc.5`)**; macOS, Linux, and earlier DSH versions have not been adapted or tested. Licensed under the MIT License.
 
 ---
 
@@ -39,10 +39,12 @@
 - **下行（LLM → 人脑）· 可追溯的降维压缩**：把多项目并发状态、几十轮长对话、整座目录与跨文件依赖，主动压缩并结构化进人脑的舒适带宽内；同时守住安全底线——**压缩越极致，越必须一键穿透回原文、精确行号与 Diff**，涉及变更与权限的决策绝不越权自动批准。
 - **上行（人脑 → LLM）· 降低使用摩擦**：让目录与文件原地即上下文（不必先建工作区、再描述路径），把重复性、确定性的 Prompt 从前台对话框请到后台，固化为图标、拖拽、语义布局等可见操作把手——把「从空白框想 Prompt」转化为「一眼识别并触发」。
 
+本项目处于极早期实验性开发阶段，个人能力有限，欢迎建议、讨论，共同建设。
+
 <details>
 <summary><b>为什么叫「匹诺曹（Pinocchio）」？</b></summary>
 
-在《木偶奇遇记》冒险的尾声，匹诺曹被吞入鱼腹中，与父亲重逢、并最终迎来新生。本插件正是生长在 **DeepSeek(蓝鲸)Harness** 内部的一套完整桌面与 AI 工作台——既暗合「身处鲸腹之中构建天地」的形态，也蕴含对AGI之路的美好祝愿。
+在《木偶奇遇记》冒险的尾声，匹诺曹被吞入鱼腹中，与父亲重逢、并最终迎来新生。本插件正是生长在 **DeepSeek Harness** 内部的一套完整桌面与 AI 工作台——既暗合「身处鲸腹之中构建天地」的形态，也蕴含对AGI之路的美好祝愿。
 
 </details>
 
@@ -92,7 +94,7 @@
 
 ### 3. 面包机 · 将重复性 LLM 调用抽象为「图标 + 拖拽」（原型）
 
-在双向匹配中，面包机是**上行通道**的核心。探索未知前沿问题、开发项目依然属于开放式对话，但普通人日常使用中大量高频、重复、确定性的文件加工，如果每次都进聊天框，不仅要反复粘贴固定 Prompt，还会让上下文越聊越长浪费 Token，产完还得手动归档。面包机的设计想法是**让成熟 Prompt 从前台退居后台，将一次复杂的 LLM 调用抽象成「一个图标 + 一次拖拽」**——借助人脑最擅长的视觉识别与空间手势，最终的目标是让普通人无需学写 Prompt 也能稳定地调用 AI 能力。
+在双向匹配中，面包机是**上行通道**的核心。探索未知前沿问题、开发项目依然属于开放式对话，但普通人日常使用中大量高频、重复、确定性的文件加工，如果每次都进聊天框，不仅要反复粘贴固定 Prompt，还会让上下文越聊越长浪费 Token，产完还得手动归档。面包机的设计想法是**让成熟 Prompt 从前台退居后台，将一次复杂的 LLM 调用抽象成「一个图标 + 一次拖拽」**——借助人脑最擅长的视觉识别与空间手势，最终目标是让普通人无需学写复杂而严谨的 Prompt 也能高效、稳定地调用 AI 能力。
 
 <p align="center">
   <img src="docs/assets/demo-toaster.png" alt="面包机：将高频确定性 Prompt 封装为可拖拽图标卡片、武器轮快速投料与实时产出悬浮窗" width="100%" />
@@ -122,7 +124,7 @@
 
 ---
 
-### 5. 溯流 · 证据墙 · 用LLM辅助理解文本细节（原型）
+### 5. 溯流 · 用LLM辅助理解文本细节（原型）
 
 阅读复杂代码、论文推导、架构文档或长篇文本时，之所以「10 步推导卡在第 6 步」，往往不是字面难懂，而是**缺少支撑这一步的前置依赖**（前文定义、跨文件调用链、基础假设或伏笔）。当前将选区扔进聊天框，AI 要么复述字面，要么盲猜读者基础、用黑话解释黑话，不得要领。**溯流把“追查前置背景”做成了标准化的流程**：借助智能体的跨文件检索能力，每次提供 **2–5 个紧邻前置节点**，让你只顺着**自己真正卡壳的那 1–2 条支流**逐层向上深挖，直到接通已知概念或原文铁证，最后一键「沿已探索路径重串原点」。
 
@@ -219,7 +221,7 @@ dsh plugin --profile web add github:1shero/dsh-pinocchio
 | `pinocchio-workspace-manager` | `dsh-pinocchio/workspace-manager` | 工作区总管三视图、态势监控预览栏与 AI 总管面板 | 隐藏工作区总管入口，文件/AI/预览功能不受影响 |
 | `pinocchio-toaster` | `dsh-pinocchio/toaster` | 面包机批量 AI 处理工作台与文件停放区（Dock） | 隐藏右侧停放区与文件右键面包机投递菜单 |
 | `pinocchio-prism` | `dsh-pinocchio/prism` | 文件夹棱镜（目录简报与专属报道）及 SQLite 账本 | 隐藏工具栏棱镜按钮，停用棱镜角标与相关 RPC |
-| `pinocchio-upstream` | `dsh-pinocchio/upstream` | 溯流 · 证据墙（只读智能体逻辑溯源图谱与原型诊断台） | 隐藏全表面溯源入口并停用 Upstream RPC 与图谱存储 |
+| `pinocchio-upstream` | `dsh-pinocchio/upstream` | 溯流（只读智能体逻辑溯源图谱与原型诊断台） | 隐藏全表面溯源入口并停用 Upstream RPC 与图谱存储 |
 | `pinocchio-balance` | `dsh-pinocchio/balance` | 顶栏 DeepSeek 余额胶囊、峰谷倒计时、预警气泡与消费记账（集成改编自 [DeepSeek-Balance-Whale-Widget](https://github.com/MeteorNOX/DeepSeek-Balance-Whale-Widget)，MIT） | 隐藏右上角余额入口并停用后台余额轮询与消费记录 |
 
 </details>

@@ -1,6 +1,6 @@
 {
   "name": "dsh-pinocchio",
-  "version": "0.7.3",
+  "version": "0.7.4",
   "private": false,
   "type": "module",
   "description": "Pinocchio Desktop (匹诺曹桌面) — A native desktop file manager & AI workbench inside DeepSeek Harness",
