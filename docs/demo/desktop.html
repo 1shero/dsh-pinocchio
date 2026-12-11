@@ -715,7 +715,7 @@ html.is-shot .fm-ws:not(.fm-ws-popover) { bottom: 12px; }
 .fm-grip-sw { left: 0; bottom: 0; cursor: nesw-resize; }
 .fm-grip-n { left: 10px; right: 10px; top: 0; width: auto; height: 5px; cursor: ns-resize; }
 .fm-grip-w { left: 0; top: 10px; bottom: 14px; width: 6px; height: auto; cursor: col-resize; }
-.fm-grip-s { left: 14px; right: 14px; bottom: 0; width: auto; height: 6px; cursor: ns-resize; }
+.fm-grip-s { left: 14px; right: 14px; bottom: 0; width: auto; height: 4px; cursor: ns-resize; }
 .fm-grip-e { right: 0; top: 10px; bottom: 14px; width: 6px; height: auto; cursor: col-resize; }
 .fm-note { grid-column: 1 / -1; padding: 14px 10px; font-size: 12px; color: #8e8e93; }
 
@@ -841,7 +841,7 @@ html.is-shot .fm-ws:not(.fm-ws-popover) { bottom: 12px; }
 .fm-crumb-count.is-has-selection { color: #f2f2f7; font-weight: 500; }
 
 /* File stage + Finder Sidebar */
-.fm-file-stage { position: relative; flex: 1 1 auto; min-height: 0; min-width: 0; display: flex; flex-direction: row; overflow: hidden; }
+.fm-file-stage { position: relative; flex: 1 1 auto; min-height: 0; min-width: 0; display: flex; flex-direction: row; overflow: hidden; padding-bottom: 5px; box-sizing: border-box; }
 .fm-file-stage > .fm-win-body, .fm-file-stage > .fm-cols { flex: 1 1 auto; min-width: 0; }
 .fm-sidebar { flex: 0 0 148px; width: 148px; min-height: 0; overflow-y: auto; padding: 7px 6px; box-sizing: border-box; display: flex; flex-direction: column; gap: 8px; background: #19191d; border-right: 1px solid rgba(255,255,255,.08); user-select: none; }
 .fm-root[data-fm-theme="glass"] .fm-sidebar { background: rgba(255,255,255,.04); border-right-color: rgba(255,255,255,.14); }
@@ -1072,6 +1072,12 @@ html.is-shot .fm-ws:not(.fm-ws-popover) { bottom: 12px; }
 /* Miller Columns */
 .fm-cols { flex: 1 1 auto; min-width: 0; min-height: 0; overflow-x: auto; overflow-y: hidden; display: flex; background: #1e1e22; }
 .fm-root[data-fm-theme="glass"] .fm-cols { background: rgba(14,18,28,.22); }
+.fm-cols::-webkit-scrollbar { width: 5px; height: 7px; }
+.fm-cols::-webkit-scrollbar-track, .fm-cols::-webkit-scrollbar-corner { background: transparent; }
+.fm-cols::-webkit-scrollbar-thumb { background: rgba(255,255,255,.24); border-radius: 999px; }
+.fm-cols::-webkit-scrollbar-thumb:hover { background: rgba(255,255,255,.42); }
+.fm-cols-clip { display: flex; flex-direction: row; align-items: stretch; min-height: 100%; min-width: 100%; width: max-content; flex: 0 0 auto; overflow: clip; box-sizing: border-box; }
+.fm-cols-inner { display: flex; flex-direction: row; align-items: stretch; min-height: 100%; flex: 1 0 auto; }
 .fm-col { position: relative; flex: 0 0 auto; display: flex; flex-direction: column; height: 100%; overflow: hidden; border-right: 1px solid rgba(255,255,255,.09); box-sizing: border-box; }
 .fm-col-scroll { flex: 1 1 auto; min-height: 0; overflow-x: hidden; overflow-y: auto; padding: 4px 6px 24px; box-sizing: border-box; display: flex; flex-direction: column; gap: 1px; }
 .fm-col-row { display: flex; align-items: center; gap: 6px; height: 26px; padding: 0 7px; border-radius: 6px; color: #e5e5ea; font-size: 12px; cursor: default; user-select: none; box-sizing: border-box; flex: 0 0 auto; }
@@ -3398,20 +3404,32 @@ html.is-shot .demo-wizard-backdrop { display: none !important; }
       '<div class="fm-preview-body">' + bodyHtml + '</div></div>';
   }
 
-  function renderMillerColumnsHtml(win, selSet) {
+  function buildMillerColumns(win) {
     const cols = [];
-    const rootEntries = sortEntries(listDir(win.path), win.sortKey, win.sortDir, win.dirsFirst);
-    cols.push({ idx: 0, dirPath: win.path, entries: rootEntries, activeChild: win.columnTrail[0] || '' });
-    for (let i = 0; i < win.columnTrail.length; i++) {
-      const p = win.columnTrail[i];
-      const item = state.vfs[p];
-      if (!item || !item.dir) break;
-      const target = item.targetPath || p;
-      cols.push({ idx: i + 1, dirPath: target, entries: sortEntries(listDir(target), win.sortKey, win.sortDir, win.dirsFirst), activeChild: win.columnTrail[i + 1] || '' });
+    const trail = Array.isArray(win.columnTrail) ? win.columnTrail : [];
+    let currentDir = win.path;
+    for (let colIdx = 0; colIdx <= trail.length; colIdx++) {
+      const entries = sortEntries(listDir(currentDir), win.sortKey, win.sortDir, win.dirsFirst);
+      const selectedPath = trail[colIdx] || '';
+      const selectedEntry = selectedPath ? entries.find((e) => samePath(e.path, selectedPath)) || null : null;
+      cols.push({
+        idx: colIdx,
+        dirPath: currentDir,
+        entries,
+        activeChild: selectedEntry ? selectedEntry.path : selectedPath,
+        selectedEntry,
+      });
+      if (!selectedEntry || !selectedEntry.dir) break;
+      currentDir = selectedEntry.targetPath || selectedEntry.path;
     }
-    return '<div class="fm-cols" data-fm-cols="' + win.id + '">' + cols.map((col) => {
+    return cols;
+  }
+
+  function renderMillerColumnsHtml(win, selSet) {
+    const cols = buildMillerColumns(win);
+    return '<div class="fm-cols" data-fm-cols="' + win.id + '"><div class="fm-cols-clip"><div class="fm-cols-inner">' + cols.map((col) => {
       const w = win.columnWidths[col.idx] || 200;
-      return '<div class="fm-col" data-col-idx="' + col.idx + '" style="width:' + w + 'px">' +
+      return '<div class="fm-col" data-col-idx="' + col.idx + '" data-fm-col-dir="' + escHtml(col.dirPath) + '" style="width:' + w + 'px">' +
         '<div class="fm-col-scroll" data-act="col-blank" data-win="' + win.id + '">' +
         (col.entries.length ? col.entries.map((e) => {
           const isSel = selSet.has(e.path);
@@ -3422,7 +3440,7 @@ html.is-shot .demo-wizard-backdrop { display: none !important; }
             (e.dir ? '<span class="fm-col-chev">›</span>' : '') + '</div>';
         }).join('') : '<div class="fm-col-note">此文件夹为空</div>') +
         '</div><div class="fm-col-resizer" data-act="col-resize" data-win="' + win.id + '" data-col-idx="' + col.idx + '" title="拖动调整列宽 · 双击自适应"></div></div>';
-    }).join('') + '</div>';
+    }).join('') + '</div></div></div>';
   }
 
   function renderListRowsHtml(win, entries, selSet, depth) {
@@ -4357,6 +4375,7 @@ html.is-shot .demo-wizard-backdrop { display: none !important; }
       '</div>';
 
     morphRootHtml(rootHost, nextHtml);
+    syncMillerAutoScroll();
 
     if (focusRestore) {
       const nextEl = rootHost.querySelector(focusRestore.sel);
@@ -4384,7 +4403,7 @@ html.is-shot .demo-wizard-backdrop { display: none !important; }
     'demo-dock', 'demo-helper-pop', 'demo-wizard-backdrop',
     'fm-drives', 'fm-grid', 'fm-snap-preview', 'fm-ws', 'fm-ws-topbar-wrap',
     'fm-topbar-sep', 'fm-min-tray', 'fm-min-more-wrap', 'fm-min-overflow-pop',
-    'fm-file-panel', 'fm-preview', 'fm-split', 'fm-sidebar', 'fm-win-body', 'fm-cols', 'fm-zoom-hud',
+    'fm-file-panel', 'fm-preview', 'fm-split', 'fm-sidebar', 'fm-win-body', 'fm-cols', 'fm-cols-clip', 'fm-cols-inner', 'fm-zoom-hud',
     'fm-file-tabs', 'fm-file-toolbar', 'fm-breadcrumb-bar', 'fm-search-strip', 'fm-file-stage',
   ];
 
@@ -4406,7 +4425,8 @@ html.is-shot .demo-wizard-backdrop { display: none !important; }
     if (toastId) return 'toast:' + toastId;
     if (node.classList.contains('fm-col')) {
       const cIdx = node.getAttribute('data-col-idx');
-      if (cIdx !== null) return 'col:' + cIdx;
+      const cDir = node.getAttribute('data-fm-col-dir') || '';
+      if (cIdx !== null) return 'col:' + cIdx + '|' + cDir;
     }
     const act = node.getAttribute('data-act');
     if (act === 'wall-custom') return 'wc:' + node.getAttribute('data-id');
@@ -4521,6 +4541,56 @@ html.is-shot .demo-wizard-backdrop { display: none !important; }
       const next = oldCursor.nextSibling;
       oldParent.removeChild(oldCursor);
       oldCursor = next;
+    }
+  }
+
+  const millerScrollState = new Map();
+  let pendingMillerRevealCol = null;
+
+  function syncMillerAutoScroll() {
+    const activeWinIds = new Set();
+    for (const win of state.windows) {
+      if (win.minimized || win.kind !== 'folder') continue;
+      const scroller = rootHost.querySelector('.fm-cols[data-fm-cols="' + win.id + '"]');
+      if (!scroller) continue;
+      activeWinIds.add(win.id);
+      const cols = scroller.querySelectorAll('.fm-col');
+      const colCount = cols.length;
+      const trail = Array.isArray(win.columnTrail) ? win.columnTrail : [];
+      const trailKey = win.path + '\0' + trail.join('\0');
+      const prev = millerScrollState.get(win.id);
+
+      if (pendingMillerRevealCol && pendingMillerRevealCol.winId === win.id) {
+        const targetCol = cols[pendingMillerRevealCol.colIdx];
+        if (targetCol) {
+          const left = targetCol.offsetLeft;
+          const right = left + targetCol.offsetWidth;
+          if (right > scroller.scrollLeft + scroller.clientWidth) {
+            scroller.scrollLeft = right - scroller.clientWidth;
+          } else if (left < scroller.scrollLeft) {
+            scroller.scrollLeft = left;
+          }
+        }
+        pendingMillerRevealCol = null;
+      } else if (!prev) {
+        if (colCount > 1 && scroller.scrollWidth > scroller.clientWidth) {
+          scroller.scrollLeft = scroller.scrollWidth - scroller.clientWidth;
+        }
+      } else if (colCount !== prev.colCount) {
+        if (scroller.scrollWidth > scroller.clientWidth) {
+          scroller.scrollLeft = scroller.scrollWidth - scroller.clientWidth;
+        }
+      } else if (trailKey !== prev.trailKey) {
+        const lastPath = trail[trail.length - 1];
+        const lastItem = lastPath && state.vfs[lastPath];
+        if (lastItem && lastItem.dir && scroller.scrollWidth > scroller.clientWidth) {
+          scroller.scrollLeft = scroller.scrollWidth - scroller.clientWidth;
+        }
+      }
+      millerScrollState.set(win.id, { colCount, trailKey });
+    }
+    for (const wid of Array.from(millerScrollState.keys())) {
+      if (!activeWinIds.has(wid)) millerScrollState.delete(wid);
     }
   }
 
@@ -5313,6 +5383,14 @@ html.is-shot .demo-wizard-backdrop { display: none !important; }
         return;
       }
 
+      if (act === 'col-blank' && (t === actEl || t.classList.contains('fm-col-note'))) {
+        const wid = actEl.dataset.win;
+        state.focusId = wid;
+        state.selectionBySurface[wid] = [];
+        render();
+        return;
+      }
+
       /* Welcome Wizard & Demo helper actions */
       if (act === 'wizard-backdrop') { if (t === actEl) closeWizard(); return; }
       if (act === 'close-wizard') { closeWizard(); return; }
@@ -5387,11 +5465,20 @@ html.is-shot .demo-wizard-backdrop { display: none !important; }
       const win = winById(wid);
       if (!win) return;
       state.focusId = wid;
-      state.selectionBySurface[wid] = [path];
-      if (colRow.dataset.dir === '1') {
-        win.columnTrail = win.columnTrail.slice(0, cidx).concat([path]);
+      const prev = state.selectionBySurface[wid] || [];
+      if (e.ctrlKey || e.metaKey) {
+        state.selectionBySurface[wid] = prev.includes(path) ? prev.filter((x) => x !== path) : prev.concat([path]);
+        state.anchorBySurface[wid] = path;
+      } else if (e.shiftKey && state.anchorBySurface[wid]) {
+        const colScroll = colRow.closest('.fm-col-scroll');
+        const all = colScroll ? Array.from(colScroll.querySelectorAll('.fm-col-row[data-entry-path]')).map((n) => n.dataset.entryPath) : [];
+        const i1 = all.indexOf(state.anchorBySurface[wid]), i2 = all.indexOf(path);
+        if (i1 >= 0 && i2 >= 0) state.selectionBySurface[wid] = all.slice(Math.min(i1, i2), Math.max(i1, i2) + 1);
+        else state.selectionBySurface[wid] = [path];
       } else {
-        win.columnTrail = win.columnTrail.slice(0, cidx);
+        state.selectionBySurface[wid] = [path];
+        state.anchorBySurface[wid] = path;
+        win.columnTrail = (win.columnTrail || []).slice(0, Math.max(0, cidx)).concat([path]);
       }
       render();
       return;
@@ -5438,9 +5525,16 @@ html.is-shot .demo-wizard-backdrop { display: none !important; }
       const win = winById(colRes.dataset.win), idx = Number(colRes.dataset.colIdx);
       if (win) {
         const colEl = colRes.closest('.fm-col');
-        let maxLen = 10;
-        if (colEl) colEl.querySelectorAll('.fm-col-name').forEach((n) => { maxLen = Math.max(maxLen, n.textContent.length); });
-        win.columnWidths[idx] = Math.max(150, Math.min(340, Math.round(maxLen * 9 + 64)));
+        let maxUnits = 10;
+        if (colEl) {
+          colEl.querySelectorAll('.fm-col-name').forEach((n) => {
+            const name = String(n.textContent || '');
+            let units = 0;
+            for (let i = 0; i < name.length; i++) units += name.charCodeAt(i) > 255 ? 1.7 : 1;
+            if (units > maxUnits) maxUnits = units;
+          });
+        }
+        win.columnWidths[idx] = Math.max(140, Math.min(380, Math.round(76 + maxUnits * 7.2)));
         render();
       }
       return;
@@ -5616,6 +5710,68 @@ html.is-shot .demo-wizard-backdrop { display: none !important; }
 
     const focusWin = winById(state.focusId);
     const sel = state.selectionBySurface[state.focusId] || [];
+
+    /* Miller Columns keyboard navigation (ArrowUp/Down/Left/Right, Home, End, Enter) */
+    if (focusWin && focusWin.kind === 'folder' && focusWin.viewMode === 'column' && !focusWin.searchQuery.trim() && focusWin.searchType === 'all' && !focusWin.searchRecursive) {
+      if (e.key === 'Enter' && sel.length === 1 && state.vfs[sel[0]]) {
+        const ent = state.vfs[sel[0]];
+        e.preventDefault();
+        if (ent.dir) navigateWindow(focusWin.id, ent.targetPath || sel[0]);
+        else { focusWin.previewVisible = true; render(); }
+        return;
+      }
+      if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) {
+        const colsChain = buildMillerColumns(focusWin);
+        if (colsChain.length > 0) {
+          e.preventDefault();
+          const curPath = sel[sel.length - 1] || '';
+          let activeCol = colsChain.length - 1;
+          for (let i = colsChain.length - 1; i >= 0; i--) {
+            if (colsChain[i].activeChild && samePath(colsChain[i].activeChild, curPath)) { activeCol = i; break; }
+          }
+          const col = colsChain[activeCol];
+          let nextColIdx = activeCol, nextEntry = null, nextTrail = null;
+          if (e.key === 'ArrowUp' || e.key === 'ArrowDown' || e.key === 'Home' || e.key === 'End') {
+            if (col && col.entries.length > 0) {
+              const curIdx = col.entries.findIndex((x) => samePath(x.path, col.activeChild));
+              let ni = curIdx;
+              if (e.key === 'Home') ni = 0;
+              else if (e.key === 'End') ni = col.entries.length - 1;
+              else if (e.key === 'ArrowDown') ni = curIdx < 0 ? 0 : Math.min(col.entries.length - 1, curIdx + 1);
+              else ni = curIdx < 0 ? col.entries.length - 1 : Math.max(0, curIdx - 1);
+              nextEntry = col.entries[ni];
+              if (nextEntry) nextTrail = colsChain.slice(0, activeCol).map((c) => c.activeChild).concat([nextEntry.path]);
+            }
+          } else if (e.key === 'ArrowRight') {
+            const nextCol = colsChain[activeCol + 1];
+            if (nextCol) {
+              nextColIdx = activeCol + 1;
+              if (nextCol.entries.length > 0) {
+                nextEntry = nextCol.entries[0];
+                nextTrail = colsChain.slice(0, nextColIdx).map((c) => c.activeChild).concat([nextEntry.path]);
+              } else {
+                nextTrail = colsChain.map((c) => c.activeChild).filter(Boolean);
+              }
+            }
+          } else if (e.key === 'ArrowLeft' && activeCol > 0) {
+            nextColIdx = activeCol - 1;
+            const prevCol = colsChain[nextColIdx];
+            nextEntry = prevCol.selectedEntry || null;
+            nextTrail = colsChain.slice(0, activeCol).map((c) => c.activeChild).filter(Boolean);
+            pendingMillerRevealCol = { winId: focusWin.id, colIdx: nextColIdx };
+          }
+          if (nextTrail) {
+            focusWin.columnTrail = nextTrail;
+            if (nextEntry) {
+              state.selectionBySurface[focusWin.id] = [nextEntry.path];
+              state.anchorBySurface[focusWin.id] = nextEntry.path;
+            }
+            render();
+            return;
+          }
+        }
+      }
+    }
 
     if (e.key === 'Escape') {
       if (state.demoHelperOpen) { state.demoHelperOpen = false; render(); return; }
