@@ -3230,7 +3230,8 @@ html.is-shot .demo-wizard-backdrop { display: none !important; }
     if (cfg.kind === 'custom' && cfg.customId) {
       const cw = state.customWallpapers.find((x) => x.id === cfg.customId);
       if (cw) {
-        const bgImg = scrim ? scrim + ', url("' + cw.url + '")' : 'url("' + cw.url + '")';
+        const safeUrl = String(cw.url || '').replace(/"/g, '%22');
+        const bgImg = scrim ? scrim + ', url("' + safeUrl + '")' : 'url("' + safeUrl + '")';
         return {
           wallClass: 'fm-wall-custom',
           style: 'background-color:#0b1220;background-image:' + bgImg + ';background-size:cover;background-position:center;background-repeat:no-repeat;',
@@ -3688,12 +3689,17 @@ html.is-shot .demo-wizard-backdrop { display: none !important; }
     const zoom = GRID_ZOOM_LEVELS[state.desktopZoomIdx] || GRID_ZOOM_LEVELS[1];
     const selSet = new Set(state.selectionBySurface.desktop || []);
     const entries = sortEntries(listDir(state.desktopPath), state.desktopLayout.sortKey, state.desktopLayout.sortDir, true);
+    const gridEl = document.querySelector('.fm-grid');
     const canvas = document.querySelector('.fm-canvas');
-    const wsReserve = (!state.wsDocked && state.wsOpen) ? 310 : 88;
-    const approxH = (canvas ? canvas.clientHeight : 820) - wsReserve;
-    const rows = Math.max(4, Math.floor(approxH / (zoom.cellH + 4)));
+    const gridH = (gridEl && gridEl.clientHeight > 0)
+      ? gridEl.clientHeight
+      : ((canvas && canvas.clientHeight > 0 ? canvas.clientHeight : (window.innerHeight - 32)) - 36);
+    const gridW = (gridEl && gridEl.clientWidth > 0)
+      ? gridEl.clientWidth
+      : (canvas && canvas.clientWidth > 0 ? canvas.clientWidth : window.innerWidth);
+    const rows = Math.max(1, Math.floor((gridH - 32 + 4) / (zoom.cellH + 4)));
     const flowH = state.desktopLayout.flow === 'horizontal';
-    const cols = 12;
+    const cols = Math.max(1, Math.floor((gridW - 32 + 4) / (zoom.cellW + 4)));
 
     const place = (idx) => {
       const c = flowH ? (idx % cols) + 1 : Math.floor(idx / rows) + 1;
@@ -3804,7 +3810,7 @@ html.is-shot .demo-wizard-backdrop { display: none !important; }
       state.customWallpapers.map((cw) => {
         const act = cfg.kind === 'custom' && cfg.customId === cw.id;
         return '<button type="button" class="fm-wallpaper-card' + (act ? ' is-active' : '') + '" data-act="wall-custom" data-id="' + cw.id + '">' +
-          '<span class="fm-wallpaper-swatch"><img class="fm-wallpaper-thumb" src="' + cw.url + '" alt="" />' + (act ? '<span class="fm-wallpaper-check">✓</span>' : '') + '</span>' +
+          '<span class="fm-wallpaper-swatch"><img class="fm-wallpaper-thumb" src="' + escHtml(cw.url) + '" alt="" />' + (act ? '<span class="fm-wallpaper-check">✓</span>' : '') + '</span>' +
           '<span class="fm-wallpaper-label">' + escHtml(cw.name) + '</span></button>';
       }).join('') + '</div></div>' +
       '<div class="fm-wallpaper-dim"><div class="fm-wallpaper-dim-head"><span>背景暗化</span><span class="fm-wallpaper-dim-val">' + cfg.dim + '%</span></div>' +
@@ -4264,7 +4270,7 @@ html.is-shot .demo-wizard-backdrop { display: none !important; }
     /* Live toasts */
     const toastsHtml = '<div class="fm-file-ops' + (state.notifCenterOpen ? ' is-shifted' : '') + '">' +
       state.toasts.map((t) =>
-        '<div class="fm-file-op-card"><div class="fm-file-op-head"><span class="fm-file-op-title">' + escHtml(t.title) + '</span>' +
+        '<div class="fm-file-op-card" data-toast-id="' + escHtml(t.id) + '"><div class="fm-file-op-head"><span class="fm-file-op-title">' + escHtml(t.title) + '</span>' +
         '<button type="button" class="fm-file-op-close" data-act="dismiss-toast" data-id="' + t.id + '">×</button></div>' +
         (t.detail ? '<div class="fm-file-op-detail">' + escHtml(t.detail) + '</div>' : '') +
         (t.actionHref ? '<a class="fm-file-op-action-link" href="' + escHtml(t.actionHref) + '">' + escHtml(t.actionLabel) + '</a>' : '') +
@@ -4343,29 +4349,189 @@ html.is-shot .demo-wizard-backdrop { display: none !important; }
       else if (activeEl.dataset.renameInput) focusRestore = { sel: '[data-rename-input="1"]', pos: activeEl.selectionStart };
     }
 
-    rootHost.innerHTML =
-      '<div class="fm-root ' + wallView.wallClass + '" data-fm-theme="' + state.wmTheme + '" data-fm-appearance="' + effApp + '" data-fm-reduced-motion="' + (state.reducedMotion ? '1' : '0') + '" data-fm-bright-wall="' + (wallView.bright ? '1' : '0') + '"' + (wallView.style ? ' style="' + wallView.style + '"' : '') + '>' +
+    const nextHtml =
+      '<div class="fm-root ' + wallView.wallClass + '" data-fm-theme="' + state.wmTheme + '" data-fm-appearance="' + effApp + '" data-fm-reduced-motion="' + (state.reducedMotion ? '1' : '0') + '" data-fm-bright-wall="' + (wallView.bright ? '1' : '0') + '"' + (wallView.style ? ' style="' + escHtml(wallView.style) + '"' : '') + '>' +
       topbarHtml +
       '<div class="fm-canvas">' + drivesHtml + renderDesktopGridHtml() + state.windows.map(renderWindowHtml).join('') + snapHtml + wsFloatHtml + '</div>' +
       toastsHtml + renderControlCenterHtml(wallView) + renderWallpaperPopoverHtml() + ncHtml + renderMenuHtml() + locPopHtml + vzPopHtml + renderDialogHtml() + demoHelperHtml + wizardHtml +
       '</div>';
 
+    morphRootHtml(rootHost, nextHtml);
+
     if (focusRestore) {
       const nextEl = rootHost.querySelector(focusRestore.sel);
-      if (nextEl) {
+      if (nextEl && document.activeElement !== nextEl) {
         nextEl.focus();
         try { nextEl.setSelectionRange(focusRestore.pos, focusRestore.pos); } catch {}
       }
     } else if (state.renaming) {
       const rEl = rootHost.querySelector('[data-rename-input="1"]');
-      if (rEl) { rEl.focus(); const dot = rEl.value.lastIndexOf('.'); rEl.setSelectionRange(0, dot > 0 ? dot : rEl.value.length); }
+      if (rEl && document.activeElement !== rEl) { rEl.focus(); const dot = rEl.value.lastIndexOf('.'); rEl.setSelectionRange(0, dot > 0 ? dot : rEl.value.length); }
     } else if (state.dialog && state.dialog.kind === 'input') {
       const inp = document.getElementById('fmDialogInput');
-      if (inp) { inp.focus(); inp.select(); }
+      if (inp && document.activeElement !== inp) { inp.focus(); inp.select(); }
     } else {
       const pe = rootHost.querySelector('[data-path-edit]');
-      if (pe) { pe.focus(); pe.select(); }
+      if (pe && document.activeElement !== pe) { pe.focus(); pe.select(); }
     }
+  }
+
+  /* Keyed in-place DOM morphing: preserves element identity across re-renders
+     so native dblclick fires reliably and mount animations never replay/flicker on clicks. */
+  const MORPH_LANDMARKS = [
+    'fm-root', 'fm-topbar', 'fm-canvas', 'fm-file-ops', 'fm-cc-pop', 'fm-wallpaper-popover',
+    'fm-nc-col', 'fm-menu', 'fm-loc-pop', 'fm-view-zoom-pop', 'fm-dialog',
+    'demo-dock', 'demo-helper-pop', 'demo-wizard-backdrop',
+    'fm-drives', 'fm-grid', 'fm-snap-preview', 'fm-ws', 'fm-ws-topbar-wrap',
+    'fm-topbar-sep', 'fm-min-tray', 'fm-min-more-wrap', 'fm-min-overflow-pop',
+    'fm-file-panel', 'fm-preview', 'fm-split', 'fm-sidebar', 'fm-win-body', 'fm-cols', 'fm-zoom-hud',
+    'fm-file-tabs', 'fm-file-toolbar', 'fm-breadcrumb-bar', 'fm-search-strip', 'fm-file-stage',
+  ];
+
+  function morphKeyOf(node) {
+    if (!node || node.nodeType !== 1) return null;
+    const id = node.getAttribute('id');
+    if (id) return 'id:' + id;
+    const winId = node.getAttribute('data-win-id');
+    if (winId) return 'win:' + winId;
+    const tabId = node.getAttribute('data-fm-file-tab');
+    if (tabId) return 'tab:' + tabId;
+    const minCtx = node.getAttribute('data-min-ctx');
+    if (minCtx) return 'min:' + minCtx;
+    const flipKey = node.getAttribute('data-flip-key');
+    if (flipKey) return 'flip:' + flipKey;
+    const entryPath = node.getAttribute('data-entry-path');
+    if (entryPath) return 'ent:' + entryPath;
+    const toastId = node.getAttribute('data-toast-id');
+    if (toastId) return 'toast:' + toastId;
+    if (node.classList.contains('fm-col')) {
+      const cIdx = node.getAttribute('data-col-idx');
+      if (cIdx !== null) return 'col:' + cIdx;
+    }
+    const act = node.getAttribute('data-act');
+    if (act === 'wall-custom') return 'wc:' + node.getAttribute('data-id');
+    if (act === 'wall-preset') return 'wp:' + node.getAttribute('data-idx');
+    if (act === 'trash-select') return 'tr:' + node.getAttribute('data-id');
+    if (node.hasAttribute('data-fm-control-center-toggle')) return 'lm:cc-toggle';
+    if (node.hasAttribute('data-fm-workspace-manager-entry')) return 'lm:wm-entry';
+    if (node.hasAttribute('data-fm-nc-toggle')) return 'lm:nc-toggle';
+    for (let i = 0; i < MORPH_LANDMARKS.length; i++) {
+      if (node.classList.contains(MORPH_LANDMARKS[i])) return 'lm:' + MORPH_LANDMARKS[i];
+    }
+    return null;
+  }
+
+  function morphNode(oldNode, newNode) {
+    if (oldNode.nodeType === 3 || oldNode.nodeType === 8) {
+      if (oldNode.nodeValue !== newNode.nodeValue) oldNode.nodeValue = newNode.nodeValue;
+      return;
+    }
+    if (oldNode.nodeType !== 1) return;
+    if (oldNode.namespaceURI === 'http://www.w3.org/2000/svg' && oldNode.isEqualNode(newNode)) return;
+
+    const oldAttrs = oldNode.attributes;
+    for (let i = oldAttrs.length - 1; i >= 0; i--) {
+      const name = oldAttrs[i].name;
+      if (!newNode.hasAttribute(name)) oldNode.removeAttribute(name);
+    }
+    const newAttrs = newNode.attributes;
+    for (let i = 0; i < newAttrs.length; i++) {
+      const name = newAttrs[i].name;
+      const val = newAttrs[i].value;
+      if (oldNode.getAttribute(name) !== val) oldNode.setAttribute(name, val);
+    }
+
+    if (oldNode.tagName === 'INPUT') {
+      if (oldNode.type === 'checkbox' || oldNode.type === 'radio') {
+        const nextChecked = newNode.hasAttribute('checked');
+        if (oldNode.checked !== nextChecked) oldNode.checked = nextChecked;
+      } else if (oldNode.type !== 'file') {
+        const nextVal = newNode.getAttribute('value') || '';
+        if (oldNode.value !== nextVal) oldNode.value = nextVal;
+      }
+    }
+
+    morphChildren(oldNode, newNode);
+  }
+
+  function morphChildren(oldParent, newParent) {
+    const newChildren = Array.from(newParent.childNodes);
+    const newKeys = newChildren.map(morphKeyOf);
+    const newKeySet = new Set();
+    for (let i = 0; i < newKeys.length; i++) {
+      if (newKeys[i] !== null) newKeySet.add(newKeys[i]);
+    }
+
+    const oldKeyMap = new Map();
+    let cur = oldParent.firstChild;
+    while (cur) {
+      const next = cur.nextSibling;
+      const k = morphKeyOf(cur);
+      if (k !== null) {
+        if (!newKeySet.has(k)) {
+          oldParent.removeChild(cur);
+        } else if (!oldKeyMap.has(k)) {
+          oldKeyMap.set(k, cur);
+        }
+      }
+      cur = next;
+    }
+
+    let oldCursor = oldParent.firstChild;
+    for (let i = 0; i < newChildren.length; i++) {
+      const newChild = newChildren[i];
+      const k = newKeys[i];
+      if (k !== null) {
+        const matched = oldKeyMap.get(k);
+        if (matched) {
+          oldKeyMap.delete(k);
+          if (matched.nodeType === newChild.nodeType && matched.tagName === newChild.tagName && matched.namespaceURI === newChild.namespaceURI) {
+            if (matched !== oldCursor) {
+              oldParent.insertBefore(matched, oldCursor);
+            }
+            oldCursor = matched.nextSibling;
+            morphNode(matched, newChild);
+          } else {
+            const ref = matched === oldCursor ? matched.nextSibling : oldCursor;
+            oldParent.insertBefore(newChild, matched);
+            oldParent.removeChild(matched);
+            if (matched === oldCursor) oldCursor = ref;
+          }
+        } else {
+          oldParent.insertBefore(newChild, oldCursor);
+        }
+      } else {
+        if (oldCursor && morphKeyOf(oldCursor) === null) {
+          if (oldCursor.nodeType === newChild.nodeType && (oldCursor.nodeType !== 1 || (oldCursor.tagName === newChild.tagName && oldCursor.namespaceURI === newChild.namespaceURI))) {
+            const nextSib = oldCursor.nextSibling;
+            morphNode(oldCursor, newChild);
+            oldCursor = nextSib;
+          } else {
+            const nextSib = oldCursor.nextSibling;
+            oldParent.replaceChild(newChild, oldCursor);
+            oldCursor = nextSib;
+          }
+        } else {
+          oldParent.insertBefore(newChild, oldCursor);
+        }
+      }
+    }
+
+    while (oldCursor) {
+      const next = oldCursor.nextSibling;
+      oldParent.removeChild(oldCursor);
+      oldCursor = next;
+    }
+  }
+
+  function morphRootHtml(host, html) {
+    const tpl = document.createElement('template');
+    tpl.innerHTML = html;
+    if (!host.firstChild) {
+      host.appendChild(tpl.content);
+      return;
+    }
+    morphChildren(host, tpl.content);
   }
 
   /* ═══ Context Menus ═══ */
@@ -5232,6 +5398,7 @@ html.is-shot .demo-wizard-backdrop { display: none !important; }
     }
 
     /* Grid / List / Desktop entry click */
+    if (t.closest('.fm-tree-twist, input, button')) return;
     const entryEl = t.closest('[data-entry-path]');
     if (entryEl) {
       const surfaceId = entryEl.dataset.surface, path = entryEl.dataset.entryPath;
@@ -5278,6 +5445,7 @@ html.is-shot .demo-wizard-backdrop { display: none !important; }
       }
       return;
     }
+    if (t.closest('.fm-tree-twist, input, button')) return;
     const entryEl = t.closest('[data-entry-path]');
     if (entryEl) {
       const surfaceId = entryEl.dataset.surface, path = entryEl.dataset.entryPath;
@@ -5324,6 +5492,7 @@ html.is-shot .demo-wizard-backdrop { display: none !important; }
       state.locPop = { winId: sbBtn.dataset.win, left: Math.max(8, r.left), top: r.bottom + 5 };
       render(); return;
     }
+    if (t.closest('.fm-tree-twist, input, button')) return;
     const entryEl = t.closest('[data-entry-path]');
     if (entryEl) { openEntryContextMenu(e.clientX, e.clientY, entryEl.dataset.surface, entryEl.dataset.entryPath); return; }
     const winEl = t.closest('.fm-win[data-win-kind="folder"]');
@@ -5360,9 +5529,16 @@ html.is-shot .demo-wizard-backdrop { display: none !important; }
     }
     if (e.target && e.target.id === 'wallFileInput' && e.target.files && e.target.files[0]) {
       const file = e.target.files[0];
+      e.target.value = '';
       const reader = new FileReader();
       reader.onload = () => {
         const url = String(reader.result || '');
+        const applyImported = (rgb) => {
+          const id = nextId('cw');
+          state.customWallpapers.unshift({ id, name: file.name, url, rgb });
+          state.wallpaper.kind = 'custom'; state.wallpaper.customId = id;
+          pushToast('已应用自定义壁纸', file.name);
+        };
         const img = new Image();
         img.onload = () => {
           let rgb = [60, 72, 92];
@@ -5374,12 +5550,9 @@ html.is-shot .demo-wizard-backdrop { display: none !important; }
             for (let i = 0; i < data.length; i += 4) { r += data[i]; g += data[i + 1]; b += data[i + 2]; }
             rgb = [r / n, g / n, b / n];
           } catch {}
-          const id = nextId('cw');
-          state.customWallpapers.unshift({ id, name: file.name, url, rgb });
-          state.wallpaper.kind = 'custom'; state.wallpaper.customId = id;
-          pushToast('已应用自定义壁纸', file.name);
-          render();
+          applyImported(rgb);
         };
+        img.onerror = () => applyImported([60, 72, 92]);
         img.src = url;
       };
       reader.readAsDataURL(file);
