@@ -1,31 +1,34 @@
 /**
- * Spatial Evidence Wall layout, straight pin-to-pin cord router & graph visibility engine.
+ * Spatial Evidence Wall layout, anti-overlap Bezier curve router & cascading visibility engine.
  *
- * - Disjoint planar-sector radial layout (`mode: 'radial'`): Origin anchored at `(0, 0)`,
- *   Depth-1 hubs distributed across `[-62°, +242°]` (skipping dead-north `[-118°, -62°]`),
- *   each Depth-1 branch owns a strictly disjoint angular wedge so sibling branches never cross.
- * - Balanced two-wing layout (`mode: 'wings'`) & classic left->right layered DAG (`mode: 'layered'`).
+ * - Default Left -> Right layered column layout (`mode: 'layered'`): Origin anchored at `x = 0`,
+ *   outer columns stacked bottom-up in strict DFS order and inner columns anchored to children
+ *   barycenters with compact Depth-1 convergence toward Origin's midline (zero curve overlap).
+ * - Balanced two-wing layout (`mode: 'wings'`) & disjoint planar-sector radial layout (`mode: 'radial'`).
  * - Incremental outward placement (`placeNewNodesIncrementally`) keeps existing cards rock-steady.
- * - Pure straight taut cords (`M x1 y1 L x2 y2`) connecting single top-center color dots with
- *   stepped-back directional arrowheads and overlap-free capsule label placement.
- * - Visibility engine supporting collapsed branches, individual/global known-clue dimming & hiding,
- *   parent-click Peek Reveal, and synthetic dashed bridge cords for hidden intermediate known nodes.
+ * - Smooth cubic Bezier curves (`computeBezierEdges`): depart from upstream card facing-side midpoint,
+ *   arrive distributed along target card facing edge (sorted by source coordinate, never jammed to 1 point),
+ *   using concentric lane-staggered handles so parallel curves never merge or overlap.
+ * - Cascading upstream hide (`resolveEvidenceWallVisibility`): hiding any card (single-card or global
+ *   `knownMode === 'hide'`) cascades via Origin reachability to hide its exclusive upstream subtree
+ *   with zero orphaned cards, plus click-host Peek Reveal restoring the entire hidden branch.
  *
  * Zero module-level mutable state.
  */
 import { filterVisibleBoardGraph } from './format.js'
 
-export const UPSTREAM_CARD_WIDTH = 224
-export const UPSTREAM_CARD_HEIGHT = 86
-export const UPSTREAM_COL_GAP = 86
-export const UPSTREAM_ROW_GAP = 26
+export const UPSTREAM_ORIGIN_WIDTH = 364
+export const UPSTREAM_CARD_WIDTH = 290
+export const UPSTREAM_CARD_HEIGHT = 108
+export const UPSTREAM_COL_GAP = 166
+export const UPSTREAM_ROW_GAP = 24
 export const UPSTREAM_CANVAS_PAD_X = 56
 export const UPSTREAM_CANVAS_PAD_Y = 48
 
 export const UPSTREAM_TIER_WIDTHS = Object.freeze({
-  0: 268,
-  1: 240,
-  2: 212,
+  0: UPSTREAM_ORIGIN_WIDTH,
+  1: UPSTREAM_CARD_WIDTH,
+  2: UPSTREAM_CARD_WIDTH,
 })
 
 const DEG = Math.PI / 180
@@ -73,27 +76,171 @@ export function tierOfDepth(depth) {
   return 2
 }
 
-export function estimateCardSize(node, depth) {
+export function estimateCardSize(node, depth, options = {}) {
   const d = depth !== undefined ? depth : node && node.kind === 'origin' ? 0 : (node && node.depth) || 1
   const tier = tierOfDepth(d)
-  const width = UPSTREAM_TIER_WIDTHS[tier] || UPSTREAM_TIER_WIDTHS[2]
+  const width = UPSTREAM_TIER_WIDTHS[tier] || UPSTREAM_CARD_WIDTH
+  if (tier === 0) {
+    const hasQuote = Boolean(options && options.hasOriginSelection)
+    return { width, height: hasQuote ? 296 : 186 }
+  }
   const briefLen = String((node && (node.brief35 || node.summary150)) || '').length
-  const charsPerLine = tier === 0 ? 17 : tier === 1 ? 15 : 13
-  const briefLines = briefLen > charsPerLine ? 2 : 1
-  let height = (tier === 0 ? 56 : tier === 1 ? 52 : 48) + briefLines * 20
-  if (node && node.sourceVerified && node.sourcePath) height += 29
-  return { width, height: Math.max(92, height) }
+  const briefLines = briefLen > 18 ? 2 : 1
+  return { width, height: Math.max(96, 64 + briefLines * 20 + 20) }
 }
 
-function resolveNodeSize(node, depth, nodeSizes) {
-  const est = estimateCardSize(node, depth)
+function resolveNodeSize(node, depth, nodeSizes, sizeOptions) {
+  const est = estimateCardSize(node, depth, sizeOptions)
   const measured = nodeSizes && node ? nodeSizes[node.nodeId] : null
   const rawH =
     typeof measured === 'number' ? measured : measured && typeof measured === 'object' ? measured.height : NaN
-  if (Number.isFinite(Number(rawH)) && Number(rawH) > 20) {
-    return { width: est.width, height: Math.max(est.height, Math.round(Number(rawH))) }
+  if (Number.isFinite(Number(rawH)) && Number(rawH) > 40) {
+    return { width: est.width, height: Math.round(Number(rawH)) }
   }
   return est
+}
+
+function clampVal(v, lo, hi) {
+  return Math.max(lo, Math.min(hi, v))
+}
+
+function solveVerticalStack(items, minGap) {
+  if (!items.length) return
+  for (let i = 1; i < items.length; i += 1) {
+    const prev = items[i - 1]
+    const cur = items[i]
+    const req = prev.cy + prev.h / 2 + (cur.gapBefore ?? minGap) + cur.h / 2
+    if (cur.cy < req) cur.cy = req
+  }
+  for (let i = items.length - 2; i >= 0; i -= 1) {
+    const cur = items[i]
+    const next = items[i + 1]
+    const maxCy = next.cy - next.h / 2 - (next.gapBefore ?? minGap) - cur.h / 2
+    if (cur.cy > maxCy) cur.cy = maxCy
+  }
+  for (let i = 1; i < items.length; i += 1) {
+    const prev = items[i - 1]
+    const cur = items[i]
+    const req = prev.cy + prev.h / 2 + (cur.gapBefore ?? minGap) + cur.h / 2
+    if (cur.cy < req) cur.cy = req
+  }
+}
+
+function layoutColumnWing(rootIds, dir, visSet, childrenOf, parentOf, sizeOf, oSz, positions) {
+  const colGap0 = dir < 0 ? 226 : 206
+  const colGapOuter = 166
+  const rowGap = 24
+  const outerRowGap = 20
+  const groupGap = 36
+
+  const cols = new Map()
+  let maxD = 0
+  const walk = (id, d) => {
+    if (!visSet.has(id)) return
+    maxD = Math.max(maxD, d)
+    if (!cols.has(d)) cols.set(d, [])
+    cols.get(d).push(id)
+    const kids = (childrenOf.get(id) || []).filter((k) => visSet.has(k))
+    for (const k of kids) walk(k, d + 1)
+  }
+  for (const rid of rootIds) walk(rid, 1)
+  if (maxD === 0) return
+
+  const colX = (d) => {
+    if (dir < 0) {
+      return d === 1
+        ? -(UPSTREAM_CARD_WIDTH + colGap0)
+        : -(UPSTREAM_CARD_WIDTH + colGap0) - (d - 1) * (UPSTREAM_CARD_WIDTH + colGapOuter)
+    }
+    return d === 1 ? oSz.width + colGap0 : oSz.width + colGap0 + (d - 1) * (UPSTREAM_CARD_WIDTH + colGapOuter)
+  }
+
+  const centerY = new Map()
+  for (let d = maxD; d >= 1; d -= 1) {
+    const ids = cols.get(d) || []
+    if (!ids.length) continue
+    const gapBase = d === 1 ? rowGap : outerRowGap
+
+    if (d === maxD) {
+      let cur = 0
+      const items = ids.map((id, idx) => {
+        const h = (sizeOf.get(id) || { height: UPSTREAM_CARD_HEIGHT }).height
+        const prevParent = idx > 0 ? parentOf.get(ids[idx - 1]) : null
+        const curParent = parentOf.get(id)
+        const gap = idx === 0 ? 0 : prevParent !== curParent ? groupGap : gapBase
+        cur += gap
+        const cy = cur + h / 2
+        cur += h
+        return { id, h, cy }
+      })
+      const mid = cur / 2
+      for (const it of items) centerY.set(it.id, it.cy - mid)
+    } else {
+      const items = ids.map((id, idx) => {
+        const h = (sizeOf.get(id) || { height: UPSTREAM_CARD_HEIGHT }).height
+        const kids = (childrenOf.get(id) || []).filter((k) => visSet.has(k) && centerY.has(k))
+        let target = null
+        if (kids.length) {
+          const firstCy = centerY.get(kids[0])
+          const lastCy = centerY.get(kids[kids.length - 1])
+          const avg = (firstCy + lastCy) / 2
+          target = d === 1 ? avg * 0.74 : avg
+        }
+        const prevParent = idx > 0 ? parentOf.get(ids[idx - 1]) : null
+        const curParent = parentOf.get(id)
+        const gapBefore = idx === 0 ? 0 : prevParent !== curParent ? groupGap : gapBase
+        return { id, h, target, cy: 0, gapBefore }
+      })
+
+      const anchored = items.map((it, idx) => (it.target !== null ? idx : -1)).filter((i) => i >= 0)
+      if (!anchored.length) {
+        let cur = 0
+        for (const it of items) {
+          cur += it.gapBefore
+          it.cy = cur + it.h / 2
+          cur += it.h
+        }
+        const mid = cur / 2
+        for (const it of items) it.cy -= mid
+      } else {
+        for (const i of anchored) items[i].cy = items[i].target
+        for (let i = anchored[0] - 1; i >= 0; i -= 1) {
+          const nxt = items[i + 1]
+          items[i].cy = nxt.cy - nxt.h / 2 - (nxt.gapBefore || gapBase) - items[i].h / 2
+        }
+        for (let i = anchored[anchored.length - 1] + 1; i < items.length; i += 1) {
+          const prv = items[i - 1]
+          items[i].cy = prv.cy + prv.h / 2 + (items[i].gapBefore || gapBase) + items[i].h / 2
+        }
+        for (let a = 0; a < anchored.length - 1; a += 1) {
+          const lo = anchored[a]
+          const hi = anchored[a + 1]
+          const span = hi - lo
+          for (let i = lo + 1; i < hi; i += 1) {
+            const frac = (i - lo) / span
+            items[i].cy = items[lo].cy + (items[hi].cy - items[lo].cy) * frac
+          }
+        }
+        solveVerticalStack(items, gapBase)
+        if (d === 1) {
+          const top = items[0].cy - items[0].h / 2
+          const bot = items[items.length - 1].cy + items[items.length - 1].h / 2
+          const mid = (top + bot) / 2
+          for (const it of items) it.cy -= mid
+        }
+      }
+      for (const it of items) centerY.set(it.id, it.cy)
+    }
+  }
+
+  for (let d = 1; d <= maxD; d += 1) {
+    const x = colX(d)
+    for (const id of cols.get(d) || []) {
+      const sz = sizeOf.get(id) || { width: UPSTREAM_CARD_WIDTH, height: UPSTREAM_CARD_HEIGHT }
+      const cy = centerY.get(id) || 0
+      positions[id] = { x: Math.round(x), y: Math.round(cy - sz.height / 2), width: sz.width, height: sz.height }
+    }
+  }
 }
 
 export function pinCenterOfRect(rect) {
@@ -281,17 +428,19 @@ function resolveCollisions(positions, fixedSet, originId, gapX = 48, gapY = 44, 
 }
 
 /**
- * Compute spatial Evidence Wall coordinates (`mode: 'radial' | 'wings' | 'layered'`).
+ * Compute spatial Evidence Wall coordinates (`mode: 'layered' | 'wings' | 'radial'`).
+ * Default is `'layered'` (single-side Left -> Right anti-overlap column flow).
  * When `forceAuto` is false, preserves nodes that already have finite persisted coordinates
- * (or `posManual === true`) and only places unpositioned nodes incrementally.
+ * and only places unpositioned nodes incrementally.
  */
 export function computeBoardLayout(nodes = [], edges = [], options = {}) {
   const list = Array.isArray(nodes) ? nodes.filter(Boolean) : []
   const edgeList = Array.isArray(edges) ? edges.filter(Boolean) : []
   const originNodeId = String(options.originNodeId || 'origin')
-  const mode = options.mode === 'wings' || options.mode === 'layered' ? options.mode : 'radial'
+  const mode = options.mode === 'wings' || options.mode === 'radial' ? options.mode : 'layered'
   const forceAuto = Boolean(options.forceAuto)
   const nodeSizes = options.nodeSizes && typeof options.nodeSizes === 'object' ? options.nodeSizes : null
+  const sizeOptions = { hasOriginSelection: Boolean(options.hasOriginSelection) }
 
   if (list.length === 0) {
     return {
@@ -310,13 +459,13 @@ export function computeBoardLayout(nodes = [], edges = [], options = {}) {
   const maxDepth = Math.max(0, ...Array.from(depthOf.values()))
 
   // If NOT forceAuto and at least one node already has finite persisted coordinates,
-  // honor existing coordinates across ALL modes (including `layered`) and only place missing nodes!
+  // honor existing coordinates across ALL modes and only place missing nodes incrementally!
   if (!forceAuto) {
     const existing = {}
     const missing = []
     for (const n of list) {
       const d = depthOf.get(n.nodeId) || 0
-      const sz = resolveNodeSize(n, d, nodeSizes)
+      const sz = resolveNodeSize(n, d, nodeSizes, sizeOptions)
       if (isFiniteCoord(n.posX) && isFiniteCoord(n.posY)) {
         existing[n.nodeId] = { x: Number(n.posX), y: Number(n.posY), width: sz.width, height: sz.height }
       } else {
@@ -335,7 +484,9 @@ export function computeBoardLayout(nodes = [], edges = [], options = {}) {
         for (const [pId, childIds] of byParent.entries()) {
           positions = placeNewNodesIncrementally(list, edgeList, positions, childIds, pId, {
             originNodeId: rootId,
+            mode,
             nodeSizes,
+            hasOriginSelection: sizeOptions.hasOriginSelection,
           })
         }
       }
@@ -343,20 +494,21 @@ export function computeBoardLayout(nodes = [], edges = [], options = {}) {
     }
   }
 
+  const sizeOf = new Map(
+    list.map((n) => [n.nodeId, resolveNodeSize(n, depthOf.get(n.nodeId) || 0, nodeSizes, sizeOptions)]),
+  )
+  const visSet = new Set(list.map((n) => n.nodeId))
+  const oSz = sizeOf.get(rootId) || resolveNodeSize(byId.get(rootId), 0, nodeSizes, sizeOptions)
+  const d1 = childrenOf.get(rootId) || []
+
   if (mode === 'layered') {
-    const legacy = computeLayeredLayout(list, edgeList, options)
     const positions = {}
-    for (const n of list) {
-      const r = legacy.positions[n.nodeId]
-      if (!r) continue
-      const sz = resolveNodeSize(n, depthOf.get(n.nodeId) || n.depth, nodeSizes)
-      positions[n.nodeId] = { x: r.x, y: r.y, width: sz.width, height: sz.height }
-    }
-    resolveCollisions(positions, new Set([rootId]), rootId, 34, 30, 50)
+    positions[rootId] = { x: 0, y: Math.round(-oSz.height / 2), width: oSz.width, height: oSz.height }
+    layoutColumnWing(d1, -1, visSet, childrenOf, parentOf, sizeOf, oSz, positions)
     return finalizeBoardBounds(positions, depthOf, parentOf, childrenOf, maxDepth)
   }
 
-  // Full weighted layout (`radial` or `wings`)
+  // Full weighted layout (`wings` or `radial`)
   const weightOf = new Map()
   const calcWeight = (id) => {
     const kids = childrenOf.get(id) || []
@@ -373,18 +525,8 @@ export function computeBoardLayout(nodes = [], edges = [], options = {}) {
   calcWeight(rootId)
 
   const positions = {}
-  const oNode = byId.get(rootId)
-  const oSz = resolveNodeSize(oNode, 0, nodeSizes)
-  positions[rootId] = {
-    x: Math.round(-oSz.width / 2),
-    y: Math.round(-oSz.height / 2),
-    width: oSz.width,
-    height: oSz.height,
-  }
-
-  const d1 = childrenOf.get(rootId) || []
-
   if (mode === 'wings') {
+    positions[rootId] = { x: 0, y: Math.round(-oSz.height / 2), width: oSz.width, height: oSz.height }
     const sorted = d1.slice().sort((a, b) => (weightOf.get(b) || 1) - (weightOf.get(a) || 1))
     const leftWing = []
     const rightWing = []
@@ -400,51 +542,16 @@ export function computeBoardLayout(nodes = [], edges = [], options = {}) {
         rw += w
       }
     }
-    const ROW_GAP = 36
-    const BRANCH_GAP = 56
-    const TRUNK_GAP = 148
-    const TWIG_GAP = 104
-    const subtreeHeight = (id, d) => {
-      const sz = resolveNodeSize(byId.get(id), d, nodeSizes)
-      const kids = childrenOf.get(id) || []
-      if (kids.length === 0) return sz.height
-      let sum = 0
-      kids.forEach((k, idx) => {
-        sum += subtreeHeight(k, d + 1) + (idx > 0 ? ROW_GAP : 0)
-      })
-      return Math.max(sz.height, sum)
-    }
-    const placeWing = (wingIds, dir) => {
-      if (wingIds.length === 0) return
-      const heights = wingIds.map((id) => subtreeHeight(id, 1))
-      const totalH = heights.reduce((a, b) => a + b, 0) + Math.max(0, wingIds.length - 1) * BRANCH_GAP
-      let curY = -totalH / 2
-      const placeBranch = (id, depth, topY, availH, parentEdgeX) => {
-        const sz = resolveNodeSize(byId.get(id), depth, nodeSizes)
-        const gap = depth === 1 ? TRUNK_GAP : TWIG_GAP
-        const x = dir < 0 ? parentEdgeX - gap - sz.width : parentEdgeX + gap
-        const y = Math.round(topY + (availH - sz.height) / 2)
-        positions[id] = { x: Math.round(x), y, width: sz.width, height: sz.height }
-        const kids = childrenOf.get(id) || []
-        if (kids.length === 0) return
-        const kHeights = kids.map((k) => subtreeHeight(k, depth + 1))
-        const kTotal = kHeights.reduce((a, b) => a + b, 0) + Math.max(0, kids.length - 1) * ROW_GAP
-        let ky = topY + (availH - kTotal) / 2
-        const nextAnchorX = dir < 0 ? x : x + sz.width
-        kids.forEach((kid, idx) => {
-          placeBranch(kid, depth + 1, ky, kHeights[idx], nextAnchorX)
-          ky += kHeights[idx] + ROW_GAP
-        })
-      }
-      wingIds.forEach((id, idx) => {
-        placeBranch(id, 1, curY, heights[idx], dir < 0 ? -oSz.width / 2 : oSz.width / 2)
-        curY += heights[idx] + BRANCH_GAP
-      })
-    }
-    placeWing(leftWing, -1)
-    placeWing(rightWing, 1)
-    resolveCollisions(positions, new Set([rootId]), rootId, 38, 34, 45)
+    layoutColumnWing(leftWing, -1, visSet, childrenOf, parentOf, sizeOf, oSz, positions)
+    layoutColumnWing(rightWing, 1, visSet, childrenOf, parentOf, sizeOf, oSz, positions)
     return finalizeBoardBounds(positions, depthOf, parentOf, childrenOf, maxDepth)
+  }
+
+  positions[rootId] = {
+    x: Math.round(-oSz.width / 2),
+    y: Math.round(-oSz.height / 2),
+    width: oSz.width,
+    height: oSz.height,
   }
 
   // Mode: 'radial' — Disjoint Planar-Sector Partitioning around [-62° .. +242°] (skips dead-north [-118°, -62°])
@@ -631,8 +738,10 @@ function finalizeBoardBounds(positions, depthOf, parentOf, childrenOf, maxDepth)
 }
 
 /**
- * Incrementally place newly added nodes outward from `parentNodeId` inside a safe angular wedge
- * while keeping every already-positioned card strictly fixed.
+ * Incrementally place newly added nodes outward from `parentNodeId` while keeping every
+ * already-positioned card strictly fixed.
+ * In default `layered` (or `wings`) mode, stacks new nodes cleanly in the next column outward;
+ * in `radial` mode, places them inside a safe disjoint angular wedge.
  */
 export function placeNewNodesIncrementally(
   allNodes = [],
@@ -645,7 +754,9 @@ export function placeNewNodesIncrementally(
   const list = Array.isArray(allNodes) ? allNodes.filter(Boolean) : []
   const edgeList = Array.isArray(allEdges) ? allEdges.filter(Boolean) : []
   const originNodeId = String(options.originNodeId || 'origin')
+  const mode = options.mode === 'radial' || options.mode === 'wings' ? options.mode : 'layered'
   const nodeSizes = options.nodeSizes && typeof options.nodeSizes === 'object' ? options.nodeSizes : null
+  const sizeOptions = { hasOriginSelection: Boolean(options.hasOriginSelection) }
   const { depthOf, childrenOf } = buildUpstreamSpanningTree(list, edgeList, originNodeId)
 
   const nextPos = {}
@@ -653,23 +764,44 @@ export function placeNewNodesIncrementally(
   for (const n of list) {
     const prev = existingPositions && existingPositions[n.nodeId]
     if (prev && isFiniteCoord(prev.x) && isFiniteCoord(prev.y)) {
-      const sz = resolveNodeSize(n, depthOf.get(n.nodeId) || n.depth, nodeSizes)
+      const sz = resolveNodeSize(n, depthOf.get(n.nodeId) || n.depth, nodeSizes, sizeOptions)
       nextPos[n.nodeId] = { x: Number(prev.x), y: Number(prev.y), width: sz.width, height: sz.height }
       fixedSet.add(n.nodeId)
     }
   }
 
   const oRect = nextPos[originNodeId] || {
-    x: -UPSTREAM_TIER_WIDTHS[0] / 2,
-    y: -56,
-    width: UPSTREAM_TIER_WIDTHS[0],
-    height: 112,
+    x: 0,
+    y: -140,
+    width: UPSTREAM_ORIGIN_WIDTH,
+    height: 280,
   }
   const pRect = nextPos[parentNodeId] || oRect
   const ocx = oRect.x + oRect.width / 2
   const ocy = oRect.y + oRect.height / 2
   const pcx = pRect.x + pRect.width / 2
   const pcy = pRect.y + pRect.height / 2
+
+  const newSet = new Set(Array.isArray(newNodeIds) ? newNodeIds : [])
+  const newList = list.filter((n) => newSet.has(n.nodeId) && !fixedSet.has(n.nodeId))
+  if (newList.length === 0) return nextPos
+
+  if (mode === 'layered' || mode === 'wings') {
+    const dir = mode === 'wings' && pcx > ocx + 12 ? 1 : -1
+    const colGap = parentNodeId === originNodeId ? 226 : 166
+    const rowGap = 22
+    const sizes = newList.map((n) => resolveNodeSize(n, depthOf.get(n.nodeId) || n.depth, nodeSizes, sizeOptions))
+    const totalH = sizes.reduce((sum, sz, idx) => sum + sz.height + (idx > 0 ? rowGap : 0), 0)
+    let curY = pcy - totalH / 2
+    newList.forEach((n, idx) => {
+      const sz = sizes[idx]
+      const x = dir < 0 ? pRect.x - colGap - sz.width : pRect.x + pRect.width + colGap
+      nextPos[n.nodeId] = { x: Math.round(x), y: Math.round(curY), width: sz.width, height: sz.height }
+      curY += sz.height + rowGap
+    })
+    resolveCollisions(nextPos, fixedSet, originNodeId, 34, 22, 60)
+    return nextPos
+  }
 
   let baseAngle = Math.atan2(pcy - ocy, pcx - ocx)
   if (Math.hypot(pcx - ocx, pcy - ocy) < 12) baseAngle = -152 * DEG
@@ -685,17 +817,13 @@ export function placeNewNodesIncrementally(
     if (diff < 0 && diff * 0.45 > leftLimit) leftLimit = Math.min(-18 * DEG, diff * 0.45)
   }
 
-  const newSet = new Set(Array.isArray(newNodeIds) ? newNodeIds : [])
-  const newList = list.filter((n) => newSet.has(n.nodeId) && !fixedSet.has(n.nodeId))
-  if (newList.length === 0) return nextPos
-
   const lo = baseAngle + leftLimit
   const hi = baseAngle + rightLimit
   const wedgeByNode = new Map()
   const parentWedge = { branchId: parentNodeId, start: lo - 4 * DEG, end: hi + 4 * DEG, mid: baseAngle }
 
   newList.forEach((n, idx) => {
-    const sz = resolveNodeSize(n, depthOf.get(n.nodeId) || n.depth, nodeSizes)
+    const sz = resolveNodeSize(n, depthOf.get(n.nodeId) || n.depth, nodeSizes, sizeOptions)
     const rawA = newList.length === 1 ? (lo + hi) / 2 : lo + (hi - lo) * (idx / (newList.length - 1))
     const a = avoidDeadNorth(rawA)
     const stagger = newList.length >= 4 ? (idx % 2 === 0 ? -12 : 42) : 0
@@ -712,6 +840,195 @@ export function placeNewNodesIncrementally(
 
   resolveCollisions(nextPos, fixedSet, originNodeId, 48, 44, 75, wedgeByNode)
   return nextPos
+}
+
+export function cubicPoint(p0, c1, c2, p3, t) {
+  const u = 1 - t
+  return {
+    x: u * u * u * p0.x + 3 * u * u * t * c1.x + 3 * u * t * t * c2.x + t * t * t * p3.x,
+    y: u * u * u * p0.y + 3 * u * u * t * c1.y + 3 * u * t * t * c2.y + t * t * t * p3.y,
+  }
+}
+
+export function cubicTangent(p0, c1, c2, p3, t) {
+  const u = 1 - t
+  return {
+    x: 3 * u * u * (c1.x - p0.x) + 6 * u * t * (c2.x - c1.x) + 3 * t * t * (p3.x - c2.x),
+    y: 3 * u * u * (c1.y - p0.y) + 6 * u * t * (c2.y - c1.y) + 3 * t * t * (p3.y - c2.y),
+  }
+}
+
+function pickFacingSides(fromRect, toRect) {
+  const fcx = fromRect.x + fromRect.width / 2
+  const fcy = fromRect.y + fromRect.height / 2
+  const tcx = toRect.x + toRect.width / 2
+  const tcy = toRect.y + toRect.height / 2
+  const dx = tcx - fcx
+  const dy = tcy - fcy
+  if (Math.abs(dx) * 1.25 >= Math.abs(dy)) {
+    return dx >= 0 ? { fromSide: 'right', toSide: 'left' } : { fromSide: 'left', toSide: 'right' }
+  }
+  return dy >= 0 ? { fromSide: 'bottom', toSide: 'top' } : { fromSide: 'top', toSide: 'bottom' }
+}
+
+function pointOnSide(rect, side, frac = 0.5) {
+  if (side === 'left') return { x: rect.x, y: rect.y + rect.height * frac, nx: -1, ny: 0 }
+  if (side === 'right') return { x: rect.x + rect.width, y: rect.y + rect.height * frac, nx: 1, ny: 0 }
+  if (side === 'top') return { x: rect.x + rect.width * frac, y: rect.y, nx: 0, ny: -1 }
+  return { x: rect.x + rect.width * frac, y: rect.y + rect.height, nx: 0, ny: 1 }
+}
+
+/**
+ * Smooth non-overlapping cubic Bezier router:
+ * - Exits from upstream card facing-side midpoint (`frac = 0.5`)
+ * - Arrives distributed along target card facing edge (`[0.16 .. 0.84]`, sorted by source coordinate)
+ * - Concentric staggered Bezier inflection lanes prevent parallel curves from merging or overlapping
+ * - Directional arrowheads aligned to final Bezier tangent + overlap-free capsule label positions
+ */
+export function computeBezierEdges(edges = [], positions = {}, depthOf = new Map()) {
+  const edgeList = Array.isArray(edges) ? edges.filter(Boolean) : []
+  const cardRects = Object.values(positions || {}).filter(Boolean)
+  const sideChoice = new Map()
+  const incomingBuckets = new Map()
+
+  for (const e of edgeList) {
+    const fr = positions[e.fromNodeId]
+    const tr = positions[e.toNodeId]
+    if (!fr || !tr) continue
+    const sides = pickFacingSides(fr, tr)
+    sideChoice.set(e.edgeId, sides)
+    const key = `${e.toNodeId}:${sides.toSide}`
+    if (!incomingBuckets.has(key)) incomingBuckets.set(key, [])
+    incomingBuckets.get(key).push({
+      edge: e,
+      sortVal: sides.toSide === 'left' || sides.toSide === 'right' ? fr.y + fr.height / 2 : fr.x + fr.width / 2,
+    })
+  }
+
+  const arrivalFrac = new Map()
+  const laneSpec = new Map()
+  for (const bucket of incomingBuckets.values()) {
+    bucket.sort((a, b) => a.sortVal - b.sortVal)
+    const n = bucket.length
+    const pad = n >= 4 ? 0.16 : 0.22
+    const upper = []
+    const lower = []
+    bucket.forEach((item, idx) => {
+      const frac = n === 1 ? 0.5 : pad + ((1 - pad * 2) * idx) / (n - 1)
+      arrivalFrac.set(item.edge.edgeId, frac)
+      const fr = positions[item.edge.fromNodeId]
+      const tr = positions[item.edge.toNodeId]
+      const sides = sideChoice.get(item.edge.edgeId)
+      const isHoriz = sides.toSide === 'left' || sides.toSide === 'right'
+      const p1Main = isHoriz ? fr.y + fr.height / 2 : fr.x + fr.width / 2
+      const p2Main = isHoriz ? tr.y + tr.height * frac : tr.x + tr.width * frac
+      const delta = p1Main - p2Main
+      if (Math.abs(delta) < 18) {
+        laneSpec.set(item.edge.edgeId, { alpha: 0.45, beta: 0.45 })
+      } else if (delta < 0) {
+        upper.push({ id: item.edge.edgeId, dist: Math.abs(delta) })
+      } else {
+        lower.push({ id: item.edge.edgeId, dist: Math.abs(delta) })
+      }
+    })
+    const assignHalfLanes = (half) => {
+      half.sort((a, b) => a.dist - b.dist)
+      const k = half.length
+      half.forEach((item, rank) => {
+        if (k === 1) {
+          laneSpec.set(item.id, { alpha: 0.46, beta: 0.46 })
+        } else {
+          const u = rank / (k - 1)
+          laneSpec.set(item.id, {
+            alpha: 0.3 + u * 0.4,
+            beta: 0.6 - u * 0.36,
+          })
+        }
+      })
+    }
+    assignHalfLanes(upper)
+    assignHalfLanes(lower)
+  }
+
+  const routed = []
+  const placedLabels = []
+
+  for (const edge of edgeList) {
+    const fr = positions[edge.fromNodeId]
+    const tr = positions[edge.toNodeId]
+    const sides = sideChoice.get(edge.edgeId)
+    if (!fr || !tr || !sides) continue
+
+    const p1 = pointOnSide(fr, sides.fromSide, 0.5)
+    const p2Raw = pointOnSide(tr, sides.toSide, arrivalFrac.get(edge.edgeId) ?? 0.5)
+    const p2 = { x: p2Raw.x + p2Raw.nx * 3, y: p2Raw.y + p2Raw.ny * 3, nx: p2Raw.nx, ny: p2Raw.ny }
+
+    const isHoriz = sides.fromSide === 'left' || sides.fromSide === 'right'
+    const primaryGap = isHoriz ? Math.abs(p2.x - p1.x) : Math.abs(p2.y - p1.y)
+    const spec = laneSpec.get(edge.edgeId) || { alpha: 0.45, beta: 0.45 }
+    const effGap =
+      primaryGap >= 36 ? Math.min(primaryGap, 340) : Math.max(44, Math.hypot(p2.x - p1.x, p2.y - p1.y) * 0.36)
+    const h1 = clampVal(effGap * spec.alpha, 28, Math.max(36, primaryGap * 0.78))
+    const h2 = clampVal(effGap * spec.beta, 24, Math.max(36, primaryGap * 0.78))
+    const c1 = { x: p1.x + p1.nx * h1, y: p1.y + p1.ny * h1 }
+    const c2 = { x: p2.x + p2.nx * h2, y: p2.y + p2.ny * h2 }
+
+    const tan = cubicTangent(p1, c1, c2, p2, 0.99)
+    const tLen = Math.hypot(tan.x, tan.y) || 1
+    const ux = tan.x / tLen
+    const uy = tan.y / tLen
+    const px = -uy
+    const py = ux
+    const aLen = 10
+    const aHalf = 4.6
+    const tipX = p2Raw.x + p2Raw.nx * 1
+    const tipY = p2Raw.y + p2Raw.ny * 1
+    const baseX = tipX - ux * aLen
+    const baseY = tipY - uy * aLen
+    const arrowPoints =
+      `${tipX.toFixed(1)},${tipY.toFixed(1)} ` +
+      `${(baseX + px * aHalf).toFixed(1)},${(baseY + py * aHalf).toFixed(1)} ` +
+      `${(baseX - px * aHalf).toFixed(1)},${(baseY - py * aHalf).toFixed(1)}`
+
+    const endStrokeX = tipX - ux * 6
+    const endStrokeY = tipY - uy * 6
+    const d = `M ${p1.x.toFixed(1)} ${p1.y.toFixed(1)} C ${c1.x.toFixed(1)} ${c1.y.toFixed(1)}, ${c2.x.toFixed(1)} ${c2.y.toFixed(1)}, ${endStrokeX.toFixed(1)} ${endStrokeY.toFixed(1)}`
+
+    const toDepth = depthOf instanceof Map ? (depthOf.get(edge.toNodeId) ?? 1) : 1
+    const isTrunk = toDepth === 0
+
+    let labelPos = null
+    if (edge.label) {
+      const lw = Math.max(56, String(edge.label).length * 12 + 24)
+      const lh = 26
+      const candidates = [0.48, 0.56, 0.4, 0.64, 0.32, 0.7, 0.26]
+      let best = null
+      let bestPenalty = Infinity
+      for (const t of candidates) {
+        const pt = cubicPoint(p1, c1, c2, p2, t)
+        const box = { x: pt.x - lw / 2, y: pt.y - lh / 2, width: lw, height: lh }
+        let penalty = Math.abs(t - 0.48) * 18
+        for (const cr of cardRects) {
+          if (rectsOverlap(box, cr, 5)) penalty += 400
+        }
+        for (const lr of placedLabels) {
+          if (rectsOverlap(box, lr, 7)) penalty += 180
+        }
+        if (penalty < bestPenalty) {
+          bestPenalty = penalty
+          best = { x: Math.round(pt.x), y: Math.round(pt.y), box }
+        }
+        if (penalty < 1) break
+      }
+      if (best) {
+        placedLabels.push(best.box)
+        labelPos = { x: best.x, y: best.y }
+      }
+    }
+
+    routed.push({ edge, p1, c1, c2, p2, d, isTrunk, arrowPoints, labelPos })
+  }
+  return routed
 }
 
 /**
@@ -920,64 +1237,71 @@ export function resolveEvidenceWallVisibility(allNodes = [], allEdges = [], opti
     }
   }
 
-  // 2. Known-clue hiding (conservative global hide + explicit per-card hide)
-  const hasUnknownUpstream = (id) => {
-    const sub = collectUpstreamSubtree(id, baseEdges, originNodeId)
-    for (const sid of sub) {
-      const sn = byId.get(sid)
-      if (sn && !sn.understood && !collapsedHidden.has(sid)) return true
-    }
-    return false
-  }
-
-  const tuckedKnownSet = new Set()
+  // 2. Cascading card hiding: hiding any card (explicit single-card OR global knownMode='hide')
+  //    cascades via Origin reachability to hide its exclusive upstream subtree — ZERO orphan cards!
+  const tuckedRootSet = new Set()
   if (knownMode !== 'show') {
     for (const n of baseNodes) {
-      if (n.nodeId === originNodeId || collapsedHidden.has(n.nodeId) || !n.understood) continue
-      if (knownMode === 'hide') {
-        if (!unhiddenNodeIds.has(n.nodeId) && !hasUnknownUpstream(n.nodeId)) {
-          tuckedKnownSet.add(n.nodeId)
-        } else if (hiddenNodeIds.has(n.nodeId)) {
-          tuckedKnownSet.add(n.nodeId)
-        }
-      } else if (knownMode === 'dim') {
-        if (hiddenNodeIds.has(n.nodeId)) {
-          tuckedKnownSet.add(n.nodeId)
-        }
+      if (n.nodeId === originNodeId || collapsedHidden.has(n.nodeId)) continue
+      if (hiddenNodeIds.has(n.nodeId)) {
+        tuckedRootSet.add(n.nodeId)
+      } else if (knownMode === 'hide' && n.understood && !unhiddenNodeIds.has(n.nodeId)) {
+        tuckedRootSet.add(n.nodeId)
       }
     }
   }
 
-  // Group tucked known clues under their nearest visible downstream host(s)
-  // (propagates multi-level hidden known chains like K2 -> K1 -> P cleanly onto P!)
+  const reachableFromOrigin = new Set()
+  if (byId.has(tree.rootId)) {
+    reachableFromOrigin.add(tree.rootId)
+    const rq = [tree.rootId]
+    while (rq.length > 0) {
+      const cur = rq.shift()
+      for (const e of baseEdges) {
+        if (e.toNodeId !== cur) continue
+        const up = e.fromNodeId
+        if (!byId.has(up) || reachableFromOrigin.has(up) || collapsedHidden.has(up) || tuckedRootSet.has(up)) continue
+        reachableFromOrigin.add(up)
+        rq.push(up)
+      }
+    }
+  }
+
+  const tuckedKnownSet = new Set(tuckedRootSet)
+  for (const n of baseNodes) {
+    if (n.nodeId === originNodeId || collapsedHidden.has(n.nodeId)) continue
+    if (!reachableFromOrigin.has(n.nodeId)) tuckedKnownSet.add(n.nodeId)
+  }
+
+  // Group directly-tucked root children under their visible downstream host(s) & count full hidden subtrees
   const tuckedByParent = new Map()
-  const outgoingEdges = new Map()
+  const tuckedTotalByParent = new Map()
   for (const e of baseEdges) {
-    if (!outgoingEdges.has(e.fromNodeId)) outgoingEdges.set(e.fromNodeId, [])
-    outgoingEdges.get(e.fromNodeId).push(e.toNodeId)
-  }
-  for (const tuckedId of tuckedKnownSet) {
-    const seen = new Set([tuckedId])
-    const q = [tuckedId]
-    while (q.length > 0) {
-      const cur = q.shift()
-      for (const downId of outgoingEdges.get(cur) || []) {
-        if (seen.has(downId) || collapsedHidden.has(downId)) continue
-        seen.add(downId)
-        if (!tuckedKnownSet.has(downId)) {
-          if (!tuckedByParent.has(downId)) tuckedByParent.set(downId, new Set())
-          tuckedByParent.get(downId).add(tuckedId)
-        } else {
-          q.push(downId)
-        }
-      }
+    if (tuckedRootSet.has(e.fromNodeId) && reachableFromOrigin.has(e.toNodeId)) {
+      if (!tuckedByParent.has(e.toNodeId)) tuckedByParent.set(e.toNodeId, new Set())
+      tuckedByParent.get(e.toNodeId).add(e.fromNodeId)
     }
   }
+  for (const [hostId, roots] of tuckedByParent.entries()) {
+    const cluster = new Set()
+    for (const rId of roots) {
+      cluster.add(rId)
+      for (const sid of collectUpstreamSubtree(rId, baseEdges, originNodeId)) {
+        if (!collapsedHidden.has(sid) && !reachableFromOrigin.has(sid)) cluster.add(sid)
+      }
+    }
+    tuckedTotalByParent.set(hostId, cluster.size)
+  }
 
-  // 3. Peek Reveal: clicking a parent host temporarily reveals its tucked known clues in-place
+  // 3. Peek Reveal: clicking a parent host temporarily reveals its tucked roots AND their cascaded upstream subtrees
   const peekedSet = new Set()
   if (peekHostNodeId && tuckedByParent.has(peekHostNodeId)) {
-    for (const nid of tuckedByParent.get(peekHostNodeId)) peekedSet.add(nid)
+    for (const rId of tuckedByParent.get(peekHostNodeId)) {
+      peekedSet.add(rId)
+      for (const sid of collectUpstreamSubtree(rId, baseEdges, originNodeId)) {
+        if (!collapsedHidden.has(sid) && !reachableFromOrigin.has(sid)) peekedSet.add(sid)
+      }
+    }
   }
 
   const effectiveHidden = new Set(collapsedHidden)
@@ -987,56 +1311,17 @@ export function resolveEvidenceWallVisibility(allNodes = [], allEdges = [], opti
 
   const visibleNodes = baseNodes.filter((n) => !effectiveHidden.has(n.nodeId))
   const visIds = new Set(visibleNodes.map((n) => n.nodeId))
-  const visibleRealEdges = baseEdges.filter((e) => visIds.has(e.fromNodeId) && visIds.has(e.toNodeId))
-
-  // 4. Synthetic dashed bridge edges across 1+ consecutive explicitly hidden intermediate known cards
-  const hiddenKnownOnly = new Set()
-  for (const nid of tuckedKnownSet) {
-    if (!peekedSet.has(nid) && !collapsedHidden.has(nid)) hiddenKnownOnly.add(nid)
-  }
-  const bridgeEdges = []
-  const seenBridgePairs = new Set()
-  for (const vNode of visibleNodes) {
-    const startId = vNode.nodeId
-    const directHidden = (outgoingEdges.get(startId) || []).filter((id) => hiddenKnownOnly.has(id))
-    if (directHidden.length === 0) continue
-    // Traverse through connected hidden-known component(s) to reach visible downstream target(s)
-    const visited = new Set([startId])
-    const queue = directHidden.map((hid) => ({ id: hid, firstHidden: hid, hops: 1 }))
-    for (const hid of directHidden) visited.add(hid)
-    while (queue.length > 0) {
-      const { id, firstHidden, hops } = queue.shift()
-      for (const downId of outgoingEdges.get(id) || []) {
-        if (downId === startId || collapsedHidden.has(downId)) continue
-        if (visIds.has(downId)) {
-          const pairKey = `${startId}->${downId}`
-          if (!seenBridgePairs.has(pairKey)) {
-            seenBridgePairs.add(pairKey)
-            const firstNode = byId.get(firstHidden)
-            bridgeEdges.push({
-              edgeId: `bridge_${startId}_${firstHidden}_${downId}`,
-              fromNodeId: startId,
-              toNodeId: downId,
-              relation: 'bridge',
-              label: hops > 1 ? `经 ${hops} 个已知` : `经已知: ${firstNode ? firstNode.label : ''}`,
-              isBridge: true,
-            })
-          }
-        } else if (hiddenKnownOnly.has(downId) && !visited.has(downId)) {
-          visited.add(downId)
-          queue.push({ id: downId, firstHidden, hops: hops + 1 })
-        }
-      }
-    }
-  }
+  const visibleEdges = baseEdges.filter((e) => visIds.has(e.fromNodeId) && visIds.has(e.toNodeId))
 
   return {
     baseNodes,
     baseEdges,
     visibleNodes,
-    visibleEdges: visibleRealEdges.concat(bridgeEdges),
+    visibleEdges,
     collapsedCounts,
     tuckedByParent,
+    tuckedTotalByParent,
+    tuckedRootSet,
     tuckedKnownSet,
     peekedSet,
     effectiveHidden,

@@ -4,20 +4,19 @@
  *
  * - World-space center interpolation helpers (straight world-line glide, zero curved drift)
  * - World-locked rigid wall dot-grid math with smooth octave doubling
- * - 2-stage LOD hysteresis (`<= 0.68` overview <-> `>= 0.74` detail) + inverse-compensated title scale
+ * - 2-stage LOD hysteresis (`< 0.60` overview <-> `>= 0.66` detail) + synchronized Title/Emoji/Badge scale
  * - Click-card choreography: non-leaf frames cluster, leaf reuses parent cluster, viewport deadband,
  *   `[0.76, 1.02]` comfort zoom floor, progressive nearest-first outlier drop
- * - Click-edge rail-guided hop endpoint resolver (constant-zoom straight rail)
+ * - Click-curve rail-guided hop endpoint resolver (constant-zoom Bezier rail)
  * - Safe per-board `localStorage` prefs (`dsh.upstream.prefs.v1.<boardId>`)
  *
  * Zero module-level mutable state.
  */
-import { pinCenterOfRect } from './layout.js'
 
 export const CAMERA_MIN_ZOOM = 0.28
 export const CAMERA_MAX_ZOOM = 2.0
-export const LOD_ENTER_ZOOM = 0.68
-export const LOD_EXIT_ZOOM = 0.74
+export const LOD_ENTER_ZOOM = 0.6
+export const LOD_EXIT_ZOOM = 0.66
 export const MIN_COMFORT_ZOOM = 0.76
 export const MAX_COMFORT_ZOOM = 1.02
 export const UPSTREAM_PREFS_PREFIX = 'dsh.upstream.prefs.v1.'
@@ -123,24 +122,28 @@ export function computeWorldGridMetrics(cam, baseWorldGrid = 24) {
   return { worldGrid, screenStep, bgX, bgY }
 }
 
-/** 2-stage LOD hysteresis: enter overview at <= 0.68, exit back to detail at >= 0.74. */
+/** 2-stage LOD hysteresis: enter overview at < 0.60, exit back to detail at >= 0.66. */
 export function resolveLodMode(prevMode, zoom) {
   const z = Number(zoom) || 1
   const prev = prevMode === 'overview' ? 'overview' : 'detail'
-  if (prev === 'detail' && z <= LOD_ENTER_ZOOM) return 'overview'
+  if (prev === 'detail' && z < LOD_ENTER_ZOOM) return 'overview'
   if (prev === 'overview' && z >= LOD_EXIT_ZOOM) return 'detail'
   return prev
 }
 
-/** Inverse-compensated world font/marker sizes so LOD overview titles stay crisp at any zoom. */
+/** Inverse-compensated world font/badge sizes so LOD overview titles, emojis & badges stay crisp at < 60% zoom. */
 export function computeLodMetrics(zoom) {
   const safeZ = Math.max(0.32, Number(zoom) || 1)
+  const fsOrigin = Math.round(Math.min(30, Math.max(22, 16.0 / safeZ)) * 10) / 10
+  const fsCard = Math.round(Math.min(24, Math.max(19, 12.8 / safeZ)) * 10) / 10
+  const pillScale = Math.round(Math.min(1.62, Math.max(1.28, 0.8 / safeZ)) * 100) / 100
   return {
-    fsOrigin: Math.round(Math.min(22.5, Math.max(15, 14.0 / safeZ)) * 10) / 10,
-    fsL1: Math.round(Math.min(20.5, Math.max(14, 12.8 / safeZ)) * 10) / 10,
-    fsL2: Math.round(Math.min(18.5, Math.max(12.5, 11.5 / safeZ)) * 10) / 10,
-    dotScale: Math.round(Math.min(1.4, Math.max(1.0, 0.78 / safeZ)) * 100) / 100,
-    pillScale: Math.round(Math.min(1.22, Math.max(1.0, 0.65 / safeZ)) * 100) / 100,
+    fsOrigin,
+    fsCard,
+    fsL1: fsCard,
+    fsL2: fsCard,
+    dotScale: pillScale,
+    pillScale,
   }
 }
 
@@ -290,7 +293,7 @@ export function computeCardFocusPlan(clickedId, ctx = {}) {
   }
 }
 
-/** Resolve source & destination endpoints when user clicks a straight cord or capsule label. */
+/** Resolve source & destination endpoints when user clicks a Bezier curve or capsule label. */
 export function resolveEdgeHopEndpoints(edge, ctx = {}) {
   if (!edge || !edge.fromNodeId || !edge.toNodeId) return null
   const positions = ctx.positions || {}
@@ -298,12 +301,13 @@ export function resolveEdgeHopEndpoints(edge, ctx = {}) {
   const rTo = positions[edge.toNodeId]
   if (!rFrom || !rTo) return null
 
+  const centerOf = (r) => ({ x: r.x + r.width / 2, y: r.y + r.height / 2 })
   const camera = ctx.camera || { x: 0, y: 0, zoom: 1 }
   const vpW = Math.max(200, Number(ctx.viewportWidth) || 800)
   const vpH = Math.max(160, Number(ctx.viewportHeight) || 500)
   const selectedNodeId = String(ctx.selectedNodeId || '')
-  const pFrom = pinCenterOfRect(rFrom)
-  const pTo = pinCenterOfRect(rTo)
+  const pFrom = centerOf(rFrom)
+  const pTo = centerOf(rTo)
 
   const isOnScreen = (p) => {
     const sx = camera.x + p.x * camera.zoom
@@ -343,8 +347,8 @@ export function resolveEdgeHopEndpoints(edge, ctx = {}) {
     }
   }
 
-  const srcPin = pinCenterOfRect(positions[srcId])
-  const destPin = pinCenterOfRect(positions[destId])
+  const srcPin = centerOf(positions[srcId])
+  const destPin = centerOf(positions[destId])
   return {
     srcId,
     destId,
@@ -374,7 +378,7 @@ export function loadBoardPrefs(boardId, storageOverride) {
     const parsed = JSON.parse(raw)
     if (!parsed || typeof parsed !== 'object') return null
     return {
-      layoutMode: parsed.layoutMode === 'wings' || parsed.layoutMode === 'layered' ? parsed.layoutMode : 'radial',
+      layoutMode: parsed.layoutMode === 'wings' || parsed.layoutMode === 'radial' ? parsed.layoutMode : 'layered',
       knownMode: parsed.knownMode === 'hide' || parsed.knownMode === 'show' ? parsed.knownMode : 'dim',
       hiddenNodeIds: Array.isArray(parsed.hiddenNodeIds) ? parsed.hiddenNodeIds.filter(Boolean).map(String) : [],
       unhiddenNodeIds: Array.isArray(parsed.unhiddenNodeIds) ? parsed.unhiddenNodeIds.filter(Boolean).map(String) : [],
@@ -400,7 +404,7 @@ export function saveBoardPrefs(boardId, patch, storageOverride) {
   const store = getStorage(storageOverride)
   if (!cleanId || !store) return null
   const prev = loadBoardPrefs(cleanId, store) || {
-    layoutMode: 'radial',
+    layoutMode: 'layered',
     knownMode: 'dim',
     hiddenNodeIds: [],
     unhiddenNodeIds: [],

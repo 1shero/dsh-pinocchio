@@ -533,11 +533,11 @@ function testBoardCanvasFocusFloatDiagAndCssRedlines() {
     assert.equal(vnode && vnode.type, 'svg', `${fnName} returns svg element`)
   }
   for (const sel of [
-    '.fm-upstream-card.is-depth-0',
-    '.fm-upstream-card.is-depth-1',
-    '.fm-upstream-card.is-depth-2',
-    '.fm-upstream-pin-dot',
-    '.fm-upstream-lod-kind',
+    '.fm-upstream-card.is-origin',
+    '.fm-upstream-card-emoji',
+    '.fm-upstream-head-right',
+    '.fm-upstream-origin-quote',
+    '.fm-upstream-card-foot-line',
     '.fm-upstream-board.is-lod-overview',
     '.fm-upstream-edge-line',
     '.fm-upstream-edge-hit',
@@ -553,15 +553,19 @@ function testBoardCanvasFocusFloatDiagAndCssRedlines() {
   ]) {
     assert.ok(OVERLAYS_CSS.includes(sel), `OVERLAYS_CSS defines ${sel}`)
   }
+  assert.ok(
+    boardDecl && boardDecl.includes('overflow:clip'),
+    '.fm-upstream-board uses overflow:clip so clicking buttons never shifts HUD/Minimap',
+  )
   for (const tok of [
-    '--up-pin-origin',
-    '--up-pin-local',
-    '--up-pin-concept',
-    '--up-pin-assumption',
-    '--up-pin-context',
-    '--up-pin-audit',
-    '--up-card-l1-bg',
-    '--up-card-l2-bg',
+    '--up-stripe-origin',
+    '--up-stripe-local',
+    '--up-stripe-concept',
+    '--up-stripe-assumption',
+    '--up-stripe-context',
+    '--up-stripe-audit',
+    '--up-origin-quote-bg',
+    '--up-coord-local',
   ]) {
     assert.ok(LIGHT_THEME_CSS.includes(tok), `LIGHT_THEME_CSS overrides ${tok} cleanly across Light Solid & Glass`)
   }
@@ -784,8 +788,8 @@ function testEvidenceWallRedesignFeatures() {
     setItem: (k, v) => bag.set(k, String(v)),
     removeItem: (k) => bag.delete(k),
   }
-  // Seed prefs with knownMode='hide' for ub-wall so leaf known card starts tucked
-  mockStorage.setItem('dsh.upstream.prefs.v1.ub-wall', JSON.stringify({ layoutMode: 'radial', knownMode: 'hide' }))
+  // Seed prefs with knownMode='hide' & default layered layout for ub-wall so leaf known card starts tucked
+  mockStorage.setItem('dsh.upstream.prefs.v1.ub-wall', JSON.stringify({ layoutMode: 'layered', knownMode: 'hide' }))
 
   const { h, React, render } = createStatefulReact()
   const { UpstreamBoardCanvas } = createUpstreamBoardCanvas({ h, React, storage: mockStorage })
@@ -829,7 +833,12 @@ function testEvidenceWallRedesignFeatures() {
   const renderWall = () =>
     render(
       h(UpstreamBoardCanvas, {
-        board: { boardId: 'ub-wall', originNodeId: 'origin', auditEnabled: false },
+        board: {
+          boardId: 'ub-wall',
+          originNodeId: 'origin',
+          originSelection: '这是一段原点划选的原文摘录。',
+          auditEnabled: false,
+        },
         nodes,
         edges,
         selectedNodeId: selectedId,
@@ -846,18 +855,17 @@ function testEvidenceWallRedesignFeatures() {
 
   const tree0 = renderWall()
 
-  // 1. Pure straight lines (`M ... L ...`, NO bezier `C`), top-center pin dots, depth tier classes & LOD kind badges
+  // 1. Smooth Bezier curves (`M ... C ...`), NO pin dots, classic cards (Origin 364px w/ quote box, uniform 290px upstream)
   const linePaths = findNodes(
     tree0,
     (n) => n.type === 'path' && String(n.props.className || '').includes('fm-upstream-edge-line'),
   )
-  assert.ok(linePaths.length >= 3, 'renders straight cord SVG line paths')
+  assert.ok(linePaths.length >= 3, 'renders smooth Bezier SVG edge paths')
   for (const p of linePaths) {
     assert.ok(
-      String(p.props.d || '').startsWith('M ') && String(p.props.d || '').includes(' L '),
-      'cord uses pure straight line',
+      String(p.props.d || '').startsWith('M ') && String(p.props.d || '').includes(' C '),
+      'edge uses smooth cubic Bezier curve',
     )
-    assert.equal(String(p.props.d || '').includes(' C '), false, 'cord must NOT use cubic bezier curve')
   }
   assert.ok(
     findNodes(tree0, (n) => n.props && n.props['data-edge-hit']).length >= 3,
@@ -871,18 +879,33 @@ function testEvidenceWallRedesignFeatures() {
   const originCard = findNodes(tree0, (n) => n.props && n.props['data-upstream-node-id'] === 'origin')[0]
   const p1Card = findNodes(tree0, (n) => n.props && n.props['data-upstream-node-id'] === 'p1')[0]
   const cActiveCard = findNodes(tree0, (n) => n.props && n.props['data-upstream-node-id'] === 'c_active')[0]
-  assert.ok(originCard.props.className.includes('is-depth-0'), 'origin carries is-depth-0')
-  assert.ok(p1Card.props.className.includes('is-depth-1'), 'Depth-1 carries is-depth-1')
-  assert.ok(cActiveCard.props.className.includes('is-depth-2'), 'Depth-2 carries is-depth-2')
+  assert.ok(originCard.props.className.includes('is-origin'), 'origin carries is-origin')
+  assert.equal(originCard.props.style.width, '364px', 'origin uses detailed 364px width')
+  assert.equal(p1Card.props.style.width, '290px', 'Depth-1 upstream card uses uniform 290px width')
+  assert.equal(cActiveCard.props.style.width, '290px', 'Depth-2 upstream card uses uniform 290px width')
   assert.equal(
     findNodes(originCard, (n) => String((n.props && n.props.className) || '').includes('fm-upstream-pin-dot')).length,
-    1,
-    'every card has ONE top-center color dot',
+    0,
+    'classic card aesthetic removes top-center pin dots',
   )
   assert.equal(
-    findNodes(p1Card, (n) => String((n.props && n.props.className) || '').includes('fm-upstream-lod-kind')).length,
+    findNodes(originCard, (n) =>
+      String((n.props && n.props.className) || '')
+        .split(/\s+/)
+        .includes('fm-upstream-origin-quote'),
+    ).length,
     1,
-    'every card includes LOD kind badge',
+    'origin card renders dark-inset selection quote box when originSelection is present',
+  )
+  assert.equal(
+    findNodes(p1Card, (n) => String((n.props && n.props.className) || '').includes('fm-upstream-card-emoji')).length,
+    1,
+    'classic card renders native Emoji icon in header',
+  )
+  assert.equal(
+    findNodes(p1Card, (n) => String((n.props && n.props.className) || '').includes('fm-upstream-kind-pill')).length,
+    1,
+    'classic card renders top-right semantic type pill badge',
   )
 
   // 2. Collapsed branch hides c_col1 & c_col2 and renders `+2 线索` pill on p2
@@ -942,17 +965,17 @@ function testEvidenceWallRedesignFeatures() {
   assert.ok(arrangeBtn)
   arrangeBtn.props.onClick()
   const treeMenu = renderWall()
-  const layeredItem = findNodes(treeMenu, (n) => n.type === 'button' && collectText(n).includes('左→右流'))[0]
-  assert.ok(layeredItem, 'arrange menu offers 左→右流 preset')
-  layeredItem.props.onClick()
+  const radialItem = findNodes(treeMenu, (n) => n.type === 'button' && collectText(n).includes('中心放射'))[0]
+  assert.ok(radialItem, 'arrange menu offers 中心放射 preset')
+  radialItem.props.onClick()
   const treeUndo = renderWall()
-  assert.equal(JSON.parse(mockStorage.getItem('dsh.upstream.prefs.v1.ub-wall')).layoutMode, 'layered')
+  assert.equal(JSON.parse(mockStorage.getItem('dsh.upstream.prefs.v1.ub-wall')).layoutMode, 'radial')
   const undoBtn = findNodes(treeUndo, (n) => n.type === 'button' && collectText(n).includes('撤销整理'))[0]
   assert.ok(undoBtn, 'Undo Arrange toast appears')
   undoBtn.props.onClick()
   assert.equal(
     JSON.parse(mockStorage.getItem('dsh.upstream.prefs.v1.ub-wall')).layoutMode,
-    'radial',
+    'layered',
     'Undo Arrange restores previous layoutMode in prefs',
   )
 }

@@ -145,7 +145,14 @@ export function createUpstreamClient(deps = {}) {
     )
   }
 
-  async function resolveInitialOrIncrementalLayout(nodes, edges, originNodeId, parentNodeId, mode = 'radial') {
+  async function resolveInitialOrIncrementalLayout(
+    nodes,
+    edges,
+    originNodeId,
+    parentNodeId,
+    mode = 'layered',
+    hasOriginSelection = false,
+  ) {
     const list = Array.isArray(nodes) ? nodes : []
     const edgeList = Array.isArray(edges) ? edges : []
     if (list.length === 0) return { nodes: list, updates: [] }
@@ -162,6 +169,7 @@ export function createUpstreamClient(deps = {}) {
         originNodeId,
         mode,
         forceAuto: true,
+        hasOriginSelection,
       })
       const updates = []
       const nextNodes = list.map((n) => {
@@ -177,7 +185,7 @@ export function createUpstreamClient(deps = {}) {
     const existingPositions = {}
     for (const n of existingNodes) {
       const d = depthOf.has(n.nodeId) ? depthOf.get(n.nodeId) : Number(n.depth) || 1
-      const sz = lay.estimateCardSize(n, d)
+      const sz = lay.estimateCardSize(n, d, { hasOriginSelection })
       existingPositions[n.nodeId] = {
         x: Number(n.posX),
         y: Number(n.posY),
@@ -198,6 +206,8 @@ export function createUpstreamClient(deps = {}) {
     for (const [pId, ids] of byParent.entries()) {
       merged = lay.placeNewNodesIncrementally(list, edgeList, merged, ids, pId, {
         originNodeId,
+        mode,
+        hasOriginSelection,
       })
     }
     const missingSet = new Set(missingIds)
@@ -307,11 +317,13 @@ export function createUpstreamClient(deps = {}) {
     if (!existingPrefs && loadedNodes.length > 1 && !hasAnyManual) {
       const lay = await ensureLayout()
       if (lay) {
-        // One-time migration for legacy B1 all-auto boards into Origin-centered disjoint radial space.
+        // One-time migration for legacy B1 all-auto boards into clean anti-overlap Left -> Right layered space.
+        const hasOriginSelection = Boolean(loadedBoard.originSelection && String(loadedBoard.originSelection).trim())
         const arranged = lay.computeBoardLayout(loadedNodes, loadedEdges, {
           originNodeId,
-          mode: 'radial',
+          mode: 'layered',
           forceAuto: true,
+          hasOriginSelection,
         })
         const updates = []
         loadedNodes = loadedNodes.map((n) => {
@@ -322,7 +334,7 @@ export function createUpstreamClient(deps = {}) {
         })
         const resetVp = { x: 0, y: 0, zoom: 1 }
         loadedBoard = Object.assign({}, loadedBoard, { viewport: resetVp })
-        writeBoardPrefs(loadedBoard.boardId, { layoutMode: 'radial', migratedRadial: true }, storage)
+        writeBoardPrefs(loadedBoard.boardId, { layoutMode: 'layered', migratedRadial: true }, storage)
         if (updates.length > 0) {
           rpc('upstreamBoardUpdate', {
             boardId: loadedBoard.boardId,
@@ -337,8 +349,16 @@ export function createUpstreamClient(deps = {}) {
         }).catch(() => {})
       }
     } else if (loadedNodes.some((n) => n && !hasFiniteCoord(n))) {
-      const mode = (existingPrefs && existingPrefs.layoutMode) || 'radial'
-      const placed = await resolveInitialOrIncrementalLayout(loadedNodes, loadedEdges, originNodeId, originNodeId, mode)
+      const mode = (existingPrefs && existingPrefs.layoutMode) || 'layered'
+      const hasOriginSelection = Boolean(loadedBoard.originSelection && String(loadedBoard.originSelection).trim())
+      const placed = await resolveInitialOrIncrementalLayout(
+        loadedNodes,
+        loadedEdges,
+        originNodeId,
+        originNodeId,
+        mode,
+        hasOriginSelection,
+      )
       loadedNodes = placed.nodes
       if (placed.updates.length > 0) {
         rpc('upstreamBoardUpdate', {
@@ -457,8 +477,16 @@ export function createUpstreamClient(deps = {}) {
       const originNodeId = (res.board && res.board.originNodeId) || 'origin'
       const rawNodes = Array.isArray(res.nodes) ? res.nodes : []
       const rawEdges = Array.isArray(res.edges) ? res.edges : []
-      const placed = await resolveInitialOrIncrementalLayout(rawNodes, rawEdges, originNodeId, originNodeId, 'radial')
-      writeBoardPrefs(resolvedBoardId, { layoutMode: 'radial', migratedRadial: true }, storage)
+      const hasOriginSelection = Boolean(res.board && res.board.originSelection && String(res.board.originSelection).trim())
+      const placed = await resolveInitialOrIncrementalLayout(
+        rawNodes,
+        rawEdges,
+        originNodeId,
+        originNodeId,
+        'layered',
+        hasOriginSelection,
+      )
+      writeBoardPrefs(resolvedBoardId, { layoutMode: 'layered', migratedRadial: true }, storage)
       if (placed.updates.length > 0) {
         rpc('upstreamBoardUpdate', {
           boardId: resolvedBoardId,
@@ -512,12 +540,14 @@ export function createUpstreamClient(deps = {}) {
       const rawNodes = Array.isArray(res.nodes) ? res.nodes : []
       const rawEdges = Array.isArray(res.edges) ? res.edges : []
       const prefs = readBoardPrefs(resolvedBoardId, storage)
+      const hasOriginSelection = Boolean(res.board && res.board.originSelection && String(res.board.originSelection).trim())
       const placed = await resolveInitialOrIncrementalLayout(
         rawNodes,
         rawEdges,
         originNodeId,
         targetNodeId,
-        (prefs && prefs.layoutMode) || 'radial',
+        (prefs && prefs.layoutMode) || 'layered',
+        hasOriginSelection,
       )
       if (placed.updates.length > 0) {
         rpc('upstreamBoardUpdate', {
@@ -591,12 +621,14 @@ export function createUpstreamClient(deps = {}) {
       const rawNodes = Array.isArray(res.nodes) ? res.nodes : []
       const rawEdges = Array.isArray(res.edges) ? res.edges : []
       const prefs = readBoardPrefs(resolvedBoardId, storage)
+      const hasOriginSelection = Boolean(res.board && res.board.originSelection && String(res.board.originSelection).trim())
       const placed = await resolveInitialOrIncrementalLayout(
         rawNodes,
         rawEdges,
         originNodeId,
         originNodeId,
-        (prefs && prefs.layoutMode) || 'radial',
+        (prefs && prefs.layoutMode) || 'layered',
+        hasOriginSelection,
       )
       if (placed.updates.length > 0) {
         rpc('upstreamBoardUpdate', {
@@ -689,12 +721,14 @@ export function createUpstreamClient(deps = {}) {
       const lay = fl ? await ensureLayout() : null
       if (fl && lay) {
         const prefs = readBoardPrefs(boardId, storage)
-        const mode = payload.layoutMode || (prefs && prefs.layoutMode) || 'radial'
+        const mode = payload.layoutMode || (prefs && prefs.layoutMode) || 'layered'
+        const hasOriginSelection = Boolean(fl.board && fl.board.originSelection && String(fl.board.originSelection).trim())
         const arranged = lay.computeBoardLayout(fl.nodes, fl.edges, {
           originNodeId: (fl.board && fl.board.originNodeId) || 'origin',
           mode,
           forceAuto: true,
           nodeSizes: payload.nodeSizes || null,
+          hasOriginSelection,
         })
         const positions = (fl.nodes || []).map((n) => {
           const r = arranged.positions[n.nodeId] || { x: 0, y: 0 }

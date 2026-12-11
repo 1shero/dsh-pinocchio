@@ -10,6 +10,7 @@ import {
   clampSelectionBarPosition,
 } from '../src/upstream/context-capture.js'
 import {
+  UPSTREAM_ORIGIN_WIDTH,
   UPSTREAM_CARD_WIDTH,
   UPSTREAM_CARD_HEIGHT,
   UPSTREAM_TIER_WIDTHS,
@@ -20,7 +21,9 @@ import {
   computeBoardLayout,
   placeNewNodesIncrementally,
   computeEdgeBezier,
+  computeBezierEdges,
   computeStraightEdges,
+  cubicPoint,
   collectUpstreamSubtree,
   collectConnectedChain,
   resolveEvidenceWallVisibility,
@@ -448,23 +451,51 @@ function testRadialDisjointLayoutStraightCordsAndVisibility() {
     })),
   ]
 
-  // 1. Tiered widths: Origin (268) > Depth 1 (240) > Depth 2+ (212)
-  assert.equal(UPSTREAM_TIER_WIDTHS[0], 268)
-  assert.equal(UPSTREAM_TIER_WIDTHS[1], 240)
-  assert.equal(UPSTREAM_TIER_WIDTHS[2], 212)
+  // 1. Classic Card Widths: Detailed Origin (364px) + Uniform Upstream Cards (290px regardless of depth)
+  assert.equal(UPSTREAM_ORIGIN_WIDTH, 364)
+  assert.equal(UPSTREAM_CARD_WIDTH, 290)
+  assert.equal(UPSTREAM_TIER_WIDTHS[0], 364)
+  assert.equal(UPSTREAM_TIER_WIDTHS[1], 290)
+  assert.equal(UPSTREAM_TIER_WIDTHS[2], 290)
   assert.equal(tierOfDepth(0), 0)
   assert.equal(tierOfDepth(1), 1)
   assert.equal(tierOfDepth(3), 2)
-  assert.equal(estimateCardSize(nodes[0], 0).width, 268)
+  assert.equal(estimateCardSize(nodes[0], 0, { hasOriginSelection: true }).width, 364)
+  assert.ok(
+    estimateCardSize(nodes[0], 0, { hasOriginSelection: true }).height >
+      estimateCardSize(nodes[0], 0, { hasOriginSelection: false }).height,
+    'origin with originSelection quote reserves extra height',
+  )
+  assert.equal(estimateCardSize(nodes[1], 1).width, 290)
+  assert.equal(estimateCardSize(nodes[6], 2).width, 290)
 
-  // 2. Radial disjoint-wedge layout: origin centered at (0,0), zero overlap, zero dead-north, zero tree-edge crossings
+  // 2. Default anti-overlap Left -> Right layered column layout: origin at x=0, zero overlap, strict depth columns
+  const layeredDef = computeBoardLayout(nodes, edges, {
+    originNodeId: 'origin',
+    forceAuto: true,
+    hasOriginSelection: true,
+  })
+  assert.equal(layeredDef.positions.origin.x, 0, 'default layered mode anchors origin at x=0')
+  assert.ok(layeredDef.positions.d1_a.x < layeredDef.positions.origin.x, 'Depth-1 sits left of origin')
+  assert.ok(layeredDef.positions.a1.x < layeredDef.positions.d1_a.x, 'Depth-2 sits left of Depth-1')
+  const ids = nodes.map((n) => n.nodeId)
+  for (let i = 0; i < ids.length; i += 1) {
+    for (let j = i + 1; j < ids.length; j += 1) {
+      const a = layeredDef.positions[ids[i]]
+      const b = layeredDef.positions[ids[j]]
+      const ovX = a.x < b.x + b.width && a.x + a.width > b.x
+      const ovY = a.y < b.y + b.height && a.y + a.height > b.y
+      assert.equal(ovX && ovY, false, `layered cards ${ids[i]} & ${ids[j]} must never overlap`)
+    }
+  }
+
+  // 2b. Radial disjoint-wedge layout: origin centered at (0,0), zero overlap, zero dead-north, zero tree-edge crossings
   const radial = computeBoardLayout(nodes, edges, { originNodeId: 'origin', mode: 'radial', forceAuto: true })
   const pos = radial.positions
   const oRect = pos.origin
   assert.ok(Math.abs(oRect.x + oRect.width / 2) <= 2, 'origin horizontally centered around world x=0')
   assert.ok(Math.abs(oRect.y + oRect.height / 2) <= 2, 'origin vertically centered around world y=0')
 
-  const ids = nodes.map((n) => n.nodeId)
   for (let i = 0; i < ids.length; i += 1) {
     for (let j = i + 1; j < ids.length; j += 1) {
       const a = pos[ids[i]]
@@ -540,26 +571,37 @@ function testRadialDisjointLayoutStraightCordsAndVisibility() {
   assert.equal(incPos.a1.y, pos.a1.y, 'incremental expand never moves existing a1')
   assert.ok(incPos.e_new1 && incPos.e_new2, 'incremental expand places both new nodes')
 
-  // 5. Pure straight taut cords from single top-center color dot -> top-center color dot
+  // 5. Smooth non-overlapping cubic Bezier router: facing-side midpoint exit, distributed target-edge arrivals & staggered lanes
+  const bezRouted = computeBezierEdges(edges, layeredDef.positions, layeredDef.depthOf)
+  assert.equal(bezRouted.length, edges.length)
+  const originIncoming = bezRouted.filter((r) => r.edge.toNodeId === 'origin')
+  assert.equal(originIncoming.length, 5)
+  const arrivalYs = originIncoming.map((r) => Math.round(r.p2.y))
+  assert.equal(new Set(arrivalYs).size, 5, 'all 5 curves into origin land at 5 distinct distributed Y slots')
+  for (const r of originIncoming) {
+    assert.ok(r.d.startsWith('M ') && r.d.includes(' C '), 'uses smooth cubic Bezier curve')
+    assert.ok(r.arrowPoints && r.arrowPoints.split(' ').length === 3, 'every curve has tangent-aligned arrowhead')
+    assert.ok(r.labelPos && Number.isFinite(r.labelPos.x), 'edge capsule pill placed cleanly')
+    const midPt = cubicPoint(r.p1, r.c1, r.c2, r.p2, 0.5)
+    assert.ok(Number.isFinite(midPt.x) && Number.isFinite(midPt.y), 'cubicPoint evaluates rail bead coordinate')
+  }
+  // Verify upper-half concentric lane staggering separates outer curve (d1_a) from inner curve (d1_b) horizontally
+  const rOuter = originIncoming.find((r) => r.edge.fromNodeId === 'd1_a')
+  const rInner = originIncoming.find((r) => r.edge.fromNodeId === 'd1_b')
+  if (rOuter && rInner && rOuter.p1.y < rOuter.p2.y && rInner.p1.y < rInner.p2.y) {
+    const midOuter = cubicPoint(rOuter.p1, rOuter.c1, rOuter.c2, rOuter.p2, 0.5)
+    const midInner = cubicPoint(rInner.p1, rInner.c1, rInner.c2, rInner.p2, 0.5)
+    assert.ok(
+      Math.abs(midOuter.x - midInner.x) >= 16,
+      'concentric staggered handles separate parallel upper curves horizontally to prevent overlap',
+    )
+  }
+
+  // Legacy straight-line helper still works if called directly
   const routed = computeStraightEdges(edges, pos, radial.depthOf)
   assert.equal(routed.length, edges.length)
   const proveEdge = routed.find((r) => r.edge.edgeId === 'e_a')
-  assert.ok(
-    proveEdge.d.startsWith('M ') && proveEdge.d.includes(' L ') && !proveEdge.d.includes(' C '),
-    'pure straight line path',
-  )
-  assert.equal(proveEdge.isTrunk, true, 'Depth-1 -> origin edge flagged as trunk')
-  assert.ok(
-    proveEdge.arrowPoints && proveEdge.arrowPoints.split(' ').length === 3,
-    'prove edge has stepped-back arrow triangle',
-  )
-  assert.ok(proveEdge.labelPos && Number.isFinite(proveEdge.labelPos.x), 'edge label placed cleanly')
-  assert.equal(
-    Math.round(proveEdge.p1.x),
-    Math.round(pos.d1_a.x + pos.d1_a.width / 2),
-    'anchors to top-center X of source',
-  )
-  assert.equal(Math.round(proveEdge.p1.y), Math.round(pos.d1_a.y), 'anchors to top edge Y of source')
+  assert.ok(proveEdge.d.startsWith('M ') && proveEdge.d.includes(' L '))
 
   // 6. Subtree & chain helpers
   const subA = collectUpstreamSubtree('d1_a', edges, 'origin')
@@ -605,20 +647,21 @@ function testRadialDisjointLayoutStraightCordsAndVisibility() {
     true,
   )
 
-  // Intermediate known node protection in global hide vs explicit single-card hide bridge edge
+  // Cascading upstream hide: hiding an intermediate card (explicitly OR in global knownMode=hide)
+  // cascades to hide its ENTIRE exclusive upstream subtree — ZERO orphaned upstream cards!
   const midNodes = nodes.map((n) => (n.nodeId === 'd1_a' ? Object.assign({}, n, { understood: true }) : n))
   const visGlobalHide = resolveEvidenceWallVisibility(midNodes, edges, {
     auditEnabled: false,
     knownMode: 'hide',
     hiddenNodeIds: new Set(),
-    unhiddenNodeIds: new Set(['a1']),
+    unhiddenNodeIds: new Set(['d1_a', 'a1']),
     peekHostNodeId: '',
     originNodeId: 'origin',
   })
   assert.equal(
     visGlobalHide.visibleNodes.some((n) => n.nodeId === 'd1_a'),
     true,
-    'global hide skips intermediate known node d1_a that has unknown upstream children',
+    'unhiddenNodeIds keeps d1_a visible even when global knownMode=hide',
   )
   assert.equal(
     visGlobalHide.visibleNodes.some((n) => n.nodeId === 'a1'),
@@ -631,7 +674,7 @@ function testRadialDisjointLayoutStraightCordsAndVisibility() {
     'global hide tucks leaf known node a5',
   )
 
-  const visExplicitMidHide = resolveEvidenceWallVisibility(midNodes, edges, {
+  const visExplicitMidHide = resolveEvidenceWallVisibility(nodes, edges, {
     auditEnabled: false,
     knownMode: 'dim',
     hiddenNodeIds: new Set(['d1_a']),
@@ -642,11 +685,34 @@ function testRadialDisjointLayoutStraightCordsAndVisibility() {
   assert.equal(
     visExplicitMidHide.visibleNodes.some((n) => n.nodeId === 'd1_a'),
     false,
-    'explicit per-card hide can tuck intermediate known node',
+    'hiding intermediate node d1_a hides d1_a',
   )
-  assert.ok(
-    visExplicitMidHide.visibleEdges.some((e) => e.isBridge && e.relation === 'bridge' && e.toNodeId === 'origin'),
-    'explicitly hiding intermediate known node synthesizes dashed bridge cord to keep unknown upstream connected',
+  for (const childId of ['a1', 'a2', 'a3', 'a4', 'a5']) {
+    assert.equal(
+      visExplicitMidHide.visibleNodes.some((n) => n.nodeId === childId),
+      false,
+      `cascading hide removes upstream child ${childId} with zero orphans`,
+    )
+  }
+  assert.equal(
+    visExplicitMidHide.tuckedTotalByParent.get('origin'),
+    6,
+    'host origin reports full hidden subtree count (d1_a + 5 upstream cards = 6)',
+  )
+
+  // Clicking host origin Peek-Reveals d1_a AND all 5 of its cascaded upstream children together!
+  const visPeekSubtree = resolveEvidenceWallVisibility(nodes, edges, {
+    auditEnabled: false,
+    knownMode: 'dim',
+    hiddenNodeIds: new Set(['d1_a']),
+    unhiddenNodeIds: new Set(),
+    peekHostNodeId: 'origin',
+    originNodeId: 'origin',
+  })
+  assert.equal(visPeekSubtree.peekedSet.size, 6, 'Peek Reveal surfaces d1_a + all 5 cascaded upstream cards')
+  assert.equal(
+    visPeekSubtree.visibleNodes.some((n) => n.nodeId === 'a2'),
+    true,
   )
 
   // knownMode='show' overrides hiddenNodeIds
@@ -668,19 +734,23 @@ function testRadialDisjointLayoutStraightCordsAndVisibility() {
 function testCameraChoreographyLodAndPrefs() {
   assert.equal(CAMERA_MIN_ZOOM, 0.28)
   assert.equal(CAMERA_MAX_ZOOM, 2.0)
-  assert.equal(LOD_ENTER_ZOOM, 0.68)
-  assert.equal(LOD_EXIT_ZOOM, 0.74)
+  assert.equal(LOD_ENTER_ZOOM, 0.6)
+  assert.equal(LOD_EXIT_ZOOM, 0.66)
   assert.equal(MIN_COMFORT_ZOOM, 0.76)
   assert.equal(MAX_COMFORT_ZOOM, 1.02)
 
-  // 1. LOD hysteresis prevents flicker around 0.70
-  assert.equal(resolveLodMode('detail', 0.7), 'detail', 'stays detail inside deadband')
-  assert.equal(resolveLodMode('detail', 0.68), 'overview', 'enters overview at <= 0.68')
-  assert.equal(resolveLodMode('overview', 0.71), 'overview', 'stays overview inside deadband')
-  assert.equal(resolveLodMode('overview', 0.74), 'detail', 'exits overview at >= 0.74')
+  // 1. LOD hysteresis (< 60% enter, >= 66% exit) prevents flicker around 60%
+  assert.equal(resolveLodMode('detail', 0.61), 'detail', 'stays detail at >= 60%')
+  assert.equal(resolveLodMode('detail', 0.6), 'detail', 'stays detail right at 60%')
+  assert.equal(resolveLodMode('detail', 0.59), 'overview', 'enters overview at < 60%')
+  assert.equal(resolveLodMode('overview', 0.63), 'overview', 'stays overview inside deadband')
+  assert.equal(resolveLodMode('overview', 0.66), 'detail', 'exits overview at >= 66%')
 
   const lodM = computeLodMetrics(0.5)
-  assert.ok(lodM.fsOrigin >= 22 && lodM.fsL1 >= 20 && lodM.fsL2 >= 18, 'inverse-compensated title sizes at 0.5x')
+  assert.ok(
+    lodM.fsOrigin >= 24 && lodM.fsCard >= 22 && lodM.pillScale >= 1.5,
+    'synchronously enlarges title, emoji & type badge pill at 0.5x',
+  )
 
   // 2. Cursor-anchored zoom keeps world point under cursor invariant
   const cam0 = { x: 120, y: 80, zoom: 0.8 }
@@ -1036,11 +1106,11 @@ async function testUpstreamClientBatchExpandMigrationAndPrefs() {
     pollIntervalMs: 1000,
   })
 
-  // 1. Legacy B1 all-auto board migrates once to centered radial coordinates
+  // 1. Legacy B1 all-auto board migrates once to anti-overlap Left -> Right layered coordinates (origin at x=0)
   const migratedFl = await client.openBoard('legacy-auto')
   assert.ok(migratedFl, 'opens legacy-auto board')
   const migOrigin = migratedFl.nodes.find((n) => n.nodeId === 'origin')
-  assert.ok(Math.abs(migOrigin.posX + 134) <= 2, 'migrated origin centered near world x=-134 (not legacy x=700)')
+  assert.equal(migOrigin.posX, 0, 'migrated origin anchored cleanly at world x=0 (not legacy x=700)')
   assert.ok(
     rpcCalls.some(
       (c) =>
@@ -1049,9 +1119,9 @@ async function testUpstreamClientBatchExpandMigrationAndPrefs() {
         c.payload.op === 'updatePositions' &&
         c.payload.positions.every((p) => p.posManual === false),
     ),
-    'persists migrated radial positions via updatePositions with posManual=false',
+    'persists migrated layered positions via updatePositions with posManual=false',
   )
-  assert.equal(loadBoardPrefs('legacy-auto', mockStorage).migratedRadial, true, 'marks board as migrated in prefs')
+  assert.equal(loadBoardPrefs('legacy-auto', mockStorage).layoutMode, 'layered', 'marks board default layered in prefs')
 
   // 2. Legacy board with posManual=true preserves exact user coordinates
   const manualFl = await client.openBoard('legacy-manual')
@@ -1177,50 +1247,55 @@ async function testReviewRegressionEdgeCases() {
     'missing originNodeId falls back to first node and lays out all nodes',
   )
 
-  // R3: multi-hop known chain (K2 -> K1 -> origin) under knownMode=hide surfaces both on origin;
-  //     and 2-hop explicitly hidden intermediate known nodes (U -> K2 -> K1 -> origin) emit synthetic bridge cord!
+  // R3: multi-hop cascading hide: hiding k1 hides k1, k2 AND u3 with zero orphan cards!
+  //     Also test shared DAG upstream node stays visible when another path to origin remains open!
   const chainNodes = [
     { nodeId: 'origin', label: '原点', kind: 'origin', depth: 0 },
     { nodeId: 'k1', label: '已知一', kind: 'concept', depth: 1, understood: true },
     { nodeId: 'k2', label: '已知二', kind: 'concept', depth: 2, understood: true },
-    { nodeId: 'u3', label: '未懂源头', kind: 'local', depth: 3, understood: false },
+    { nodeId: 'u3', label: '上游源头', kind: 'local', depth: 3, understood: false },
+    { nodeId: 'alt', label: '旁支可见', kind: 'local', depth: 1, understood: false },
+    { nodeId: 'shared', label: '共享上游', kind: 'concept', depth: 2, understood: false },
   ]
   const chainEdges = [
     { edgeId: 'ce1', fromNodeId: 'k1', toNodeId: 'origin', relation: 'define' },
     { edgeId: 'ce2', fromNodeId: 'k2', toNodeId: 'k1', relation: 'define' },
     { edgeId: 'ce3', fromNodeId: 'u3', toNodeId: 'k2', relation: 'prove' },
+    { edgeId: 'ce4', fromNodeId: 'alt', toNodeId: 'origin', relation: 'prove' },
+    { edgeId: 'ce5', fromNodeId: 'shared', toNodeId: 'k1', relation: 'context' },
+    { edgeId: 'ce6', fromNodeId: 'shared', toNodeId: 'alt', relation: 'context' },
   ]
-  const allKnownNodes = chainNodes.slice(0, 3)
-  const allKnownEdges = chainEdges.slice(0, 2)
-  const visAllKnown = resolveEvidenceWallVisibility(allKnownNodes, allKnownEdges, {
-    auditEnabled: false,
-    knownMode: 'hide',
-    hiddenNodeIds: new Set(),
-    unhiddenNodeIds: new Set(),
-    peekHostNodeId: '',
-    originNodeId: 'origin',
-  })
-  assert.equal(
-    visAllKnown.tuckedByParent.get('origin').size,
-    2,
-    'multi-level hidden known subtree propagates both k1 and k2 to nearest visible host origin',
-  )
-
-  const visTwoHopBridge = resolveEvidenceWallVisibility(chainNodes, chainEdges, {
+  const visCascade = resolveEvidenceWallVisibility(chainNodes, chainEdges, {
     auditEnabled: false,
     knownMode: 'dim',
-    hiddenNodeIds: new Set(['k1', 'k2']),
+    hiddenNodeIds: new Set(['k1']),
     unhiddenNodeIds: new Set(),
     peekHostNodeId: '',
     originNodeId: 'origin',
   })
   assert.equal(
-    visTwoHopBridge.visibleNodes.some((n) => n.nodeId === 'k1' || n.nodeId === 'k2'),
+    visCascade.visibleNodes.some((n) => n.nodeId === 'k1'),
     false,
   )
-  assert.ok(
-    visTwoHopBridge.visibleEdges.some((e) => e.isBridge && e.fromNodeId === 'u3' && e.toNodeId === 'origin'),
-    'multi-hop explicitly hidden intermediate known nodes synthesize u3 -> origin bridge cord',
+  assert.equal(
+    visCascade.visibleNodes.some((n) => n.nodeId === 'k2'),
+    false,
+    'k2 cascaded hidden',
+  )
+  assert.equal(
+    visCascade.visibleNodes.some((n) => n.nodeId === 'u3'),
+    false,
+    'u3 cascaded hidden with zero orphans',
+  )
+  assert.equal(
+    visCascade.visibleNodes.some((n) => n.nodeId === 'shared'),
+    true,
+    'shared DAG upstream node stays visible because alt -> origin path remains open',
+  )
+  assert.equal(
+    visCascade.tuckedTotalByParent.get('origin'),
+    3,
+    'origin host counts exclusive hidden subtree (k1, k2, u3) without counting shared visible node',
   )
 
   // R4: dense 7-branch 49-node radial layout keeps ALL Depth-2+ nodes outside dead-north cone too

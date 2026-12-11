@@ -1,26 +1,27 @@
 /**
  * Interactive 2D Upstream Evidence Wall canvas (`src/upstream/board-canvas.js`):
- * - Origin-centered disjoint planar-sector radial wall (plus Wings & Layered presets + 6.5s Undo Arrange)
- * - Tiered visual hierarchy (Origin 268px > Depth-1 Hub 240px w/ bullseye dot > Depth-2+ Twig 212px)
- * - Single top-center semantic color dot per card with pure straight taut cords (`M x1 y1 L x2 y2`)
- * - Individual known-clue dimming/hiding + click-parent Peek Reveal + synthetic dashed bridge cords
+ * - Classic Card Aesthetic: left semantic color stripe (4px origin / 3.5px upstream), NO top-center pin dots,
+ *   native Emoji icons + top-right semantic pill badge, uniform upstream card width (290px),
+ *   and detailed Origin focal card (364px) with dark-inset selection quote box + full context summary
+ * - Default Left -> Right anti-overlap column layout (`layered`), plus Wings & Radial presets + 6.5s Undo Arrange
+ * - Smooth non-overlapping cubic Bezier curves with distributed target-edge arrivals & clickable capsule labels
+ * - Cascading upstream hide (zero orphan cards) + click-host Peek Reveal restoring the entire hidden branch
  * - Single drag, Shift/handle subtree branch drag, marquee multi-select batch drag, 6px snap guides
- * - 2-stage Semantic Zoom (LOD) with hysteresis (<=0.68 / >=0.74), locked `--card-h` & semantic kind badges
- * - Anti-motion-sickness camera choreography: world-locked dot grid, straight-line world-space rail glide,
- *   leaf parent-cluster reuse, comfort zoom [0.76, 1.02], clickable cords w/ traveling anchor bead, & Minimap
+ * - 2-stage Semantic Zoom (LOD) with hysteresis (<0.60 / >=0.66), locked `--card-h` & enlarged Emoji + Badge + Title
+ * - Anti-motion-sickness camera choreography: world-locked dot grid, Bezier rail hop w/ traveling anchor bead, & Minimap
  * - NEVER applies `backdrop-filter` to `.fm-upstream-card` (pitfalls.md #24)
  * - Zero module-level mutable state.
  */
 import {
   UPSTREAM_CARD_HEIGHT,
   UPSTREAM_CARD_WIDTH,
-  UPSTREAM_TIER_WIDTHS,
+  UPSTREAM_ORIGIN_WIDTH,
   collectConnectedChain,
   collectUpstreamSubtree,
+  computeBezierEdges,
   computeBoardLayout,
-  computeStraightEdges,
+  cubicPoint,
   estimateCardSize,
-  pinCenterOfRect,
   rectsOverlap,
   resolveEvidenceWallVisibility,
   tierOfDepth,
@@ -45,11 +46,6 @@ import {
 import { formatSourceCoord } from './format.js'
 import { usePresence } from '../ui/presence.js'
 import {
-  assumptionPillarSvg,
-  auditTriangleSvg,
-  conceptLayersSvg,
-  contextGlobeSvg,
-  evidenceDocSvg,
   fitViewSvg,
   focusCardSvg,
   gridViewSvg,
@@ -65,19 +61,52 @@ const UNDO_ARRANGE_TTL_MS = 6500
 const MINIMAP_W = 164
 const MINIMAP_H = 108
 const MINIMAP_PAD = 10
+const CODE_EXT_RE =
+  /\.(?:[cm]?[jt]sx?|py|go|rs|java|kt|c|cc|cpp|h|hpp|cs|rb|php|css|scss|less|html?|json|ya?ml|toml|sql|sh|bash|ps1|bat|vue|svelte)$/i
 
 export const UPSTREAM_KIND_META = Object.freeze({
-  origin: Object.freeze({ icon: '★', label: '原点', cls: 'is-origin', colorVar: 'var(--up-pin-origin)' }),
-  local: Object.freeze({ icon: '📍', label: '原文铁证', cls: 'is-local', colorVar: 'var(--up-pin-local)' }),
-  concept: Object.freeze({ icon: '🧱', label: '前置概念', cls: 'is-concept', colorVar: 'var(--up-pin-concept)' }),
+  origin: Object.freeze({
+    icon: '★',
+    label: '原点',
+    cls: 'is-origin',
+    subtag: '',
+    colorVar: 'var(--up-stripe-origin)',
+  }),
+  local: Object.freeze({
+    icon: '📍',
+    label: '原文铁证',
+    cls: 'is-local',
+    subtag: '一手原文佐证',
+    colorVar: 'var(--up-stripe-local)',
+  }),
+  concept: Object.freeze({
+    icon: '🧱',
+    label: '前置概念',
+    cls: 'is-concept',
+    subtag: '核心逻辑推演',
+    colorVar: 'var(--up-stripe-concept)',
+  }),
   assumption: Object.freeze({
     icon: '🏛️',
     label: '基础假设',
     cls: 'is-assumption',
-    colorVar: 'var(--up-pin-assumption)',
+    subtag: '基础假设前提',
+    colorVar: 'var(--up-stripe-assumption)',
   }),
-  context: Object.freeze({ icon: '🌐', label: '语境目的', cls: 'is-context', colorVar: 'var(--up-pin-context)' }),
-  audit: Object.freeze({ icon: '⚠️', label: '审计红线', cls: 'is-audit', colorVar: 'var(--up-pin-audit)' }),
+  context: Object.freeze({
+    icon: '🌐',
+    label: '语境目的',
+    cls: 'is-context',
+    subtag: '背景语境补充',
+    colorVar: 'var(--up-stripe-context)',
+  }),
+  audit: Object.freeze({
+    icon: '⚠️',
+    label: '审计红线',
+    cls: 'is-audit',
+    subtag: '逻辑审视提示',
+    colorVar: 'var(--up-stripe-audit)',
+  }),
 })
 
 export const UPSTREAM_EDGE_META = Object.freeze({
@@ -95,19 +124,16 @@ const KNOWN_MODE_LABEL = Object.freeze({
   show: '已知: 显示',
 })
 const LAYOUT_PRESETS = Object.freeze([
-  Object.freeze({ id: 'radial', label: '中心放射', tag: '默认' }),
+  Object.freeze({ id: 'layered', label: '左→右分层', tag: '默认' }),
   Object.freeze({ id: 'wings', label: '左右双翼', tag: '分翼' }),
-  Object.freeze({ id: 'layered', label: '左→右流', tag: '经典' }),
+  Object.freeze({ id: 'radial', label: '中心放射', tag: '放射' }),
 ])
 
-function renderKindIcon(h, kind, size = 13) {
-  if (kind === 'origin') return originStarSvg(h, { size })
-  if (kind === 'local') return evidenceDocSvg(h, { size })
-  if (kind === 'concept') return conceptLayersSvg(h, { size })
-  if (kind === 'assumption') return assumptionPillarSvg(h, { size })
-  if (kind === 'context') return contextGlobeSvg(h, { size })
-  if (kind === 'audit') return auditTriangleSvg(h, { size })
-  return conceptLayersSvg(h, { size })
+function isCodeOriginBoard(board) {
+  if (!board || typeof board !== 'object') return false
+  if (board.originSurface === 'diff' || board.originSurface === 'code') return true
+  const name = String(board.originFileName || board.originFilePath || '')
+  return CODE_EXT_RE.test(name)
 }
 
 function clampNum(v, lo, hi) {
@@ -144,7 +170,7 @@ function removeFromList(list, id) {
 function normalizePrefs(raw) {
   const src = raw && typeof raw === 'object' ? raw : {}
   return {
-    layoutMode: src.layoutMode === 'wings' || src.layoutMode === 'layered' ? src.layoutMode : 'radial',
+    layoutMode: src.layoutMode === 'wings' || src.layoutMode === 'radial' ? src.layoutMode : 'layered',
     knownMode: src.knownMode === 'hide' || src.knownMode === 'show' ? src.knownMode : 'dim',
     hiddenNodeIds: Array.isArray(src.hiddenNodeIds) ? src.hiddenNodeIds.filter(Boolean) : [],
     unhiddenNodeIds: Array.isArray(src.unhiddenNodeIds) ? src.unhiddenNodeIds.filter(Boolean) : [],
@@ -355,7 +381,20 @@ export function createUpstreamBoardCanvas(deps = {}) {
       [allNodes, allEdges, auditEnabled, prefs.knownMode, hiddenSet, unhiddenSet, peekHostNodeId, originNodeId],
     )
 
-    const { visibleNodes, visibleEdges, collapsedCounts, tuckedByParent, peekedSet, depthOf, parentOf } = vis
+    const {
+      visibleNodes,
+      visibleEdges,
+      collapsedCounts,
+      tuckedByParent,
+      tuckedTotalByParent,
+      tuckedRootSet,
+      peekedSet,
+      depthOf,
+    } = vis
+
+    const originSelectionText = String(board.originSelection || '').trim()
+    const hasOriginSelection = Boolean(originSelectionText)
+    const isCodeOrigin = isCodeOriginBoard(board)
 
     // Compute world layout (honoring persisted coords cleanly; auto-arranges only nodes missing coords)
     const layout = React.useMemo(
@@ -365,8 +404,9 @@ export function createUpstreamBoardCanvas(deps = {}) {
           mode: prefs.layoutMode,
           forceAuto: false,
           nodeSizes: measuredHeightsRef.current,
+          hasOriginSelection,
         }),
-      [vis.baseNodes, vis.baseEdges, originNodeId, prefs.layoutMode],
+      [vis.baseNodes, vis.baseEdges, originNodeId, prefs.layoutMode, hasOriginSelection],
     )
 
     // Merge real-time drag overrides + measured heights into active positions map
@@ -375,7 +415,7 @@ export function createUpstreamBoardCanvas(deps = {}) {
       for (const n of visibleNodes) {
         const base = layout.positions[n.nodeId]
         const d = depthOf.has(n.nodeId) ? depthOf.get(n.nodeId) : Number(n.depth) || 1
-        const est = estimateCardSize(n, d)
+        const est = estimateCardSize(n, d, { hasOriginSelection })
         const mh = measuredHeightsRef.current[n.nodeId]
         const width = (base && base.width) || est.width
         const height = Number.isFinite(mh) && mh > 40 ? mh : (base && base.height) || est.height
@@ -389,7 +429,7 @@ export function createUpstreamBoardCanvas(deps = {}) {
         }
       }
       return out
-    }, [visibleNodes, layout.positions, depthOf, dragOverrides])
+    }, [visibleNodes, layout.positions, depthOf, dragOverrides, hasOriginSelection])
 
     const positionsRef = React.useRef(positions)
     const layoutPositionsRef = React.useRef(layout.positions)
@@ -400,11 +440,13 @@ export function createUpstreamBoardCanvas(deps = {}) {
 
     const visibleNodeIdSet = React.useMemo(() => new Set(visibleNodes.map((n) => n.nodeId)), [visibleNodes])
 
-    // Pure straight taut cords anchored to single top-center color dot
+    // Smooth anti-overlap cubic Bezier curves with distributed target-edge arrivals
     const routedEdges = React.useMemo(
-      () => computeStraightEdges(visibleEdges, positions, depthOf),
+      () => computeBezierEdges(visibleEdges, positions, depthOf),
       [visibleEdges, positions, depthOf],
     )
+    const routedEdgesRef = React.useRef(routedEdges)
+    routedEdgesRef.current = routedEdges
 
     // Highlight chain for currently focused/selected node
     const focusChain = React.useMemo(() => {
@@ -428,9 +470,7 @@ export function createUpstreamBoardCanvas(deps = {}) {
       if (stageElRef.current) {
         stageElRef.current.style.transform = `translate3d(${cam.x}px, ${cam.y}px, 0) scale(${cam.zoom})`
         stageElRef.current.style.setProperty('--lod-fs-origin', `${lodMetrics.fsOrigin}px`)
-        stageElRef.current.style.setProperty('--lod-fs-l1', `${lodMetrics.fsL1}px`)
-        stageElRef.current.style.setProperty('--lod-fs-l2', `${lodMetrics.fsL2}px`)
-        stageElRef.current.style.setProperty('--lod-dot-scale', String(lodMetrics.dotScale))
+        stageElRef.current.style.setProperty('--lod-fs-card', `${lodMetrics.fsCard}px`)
         stageElRef.current.style.setProperty('--lod-pill-scale', String(lodMetrics.pillScale))
       }
       if (boardElRef.current) {
@@ -525,7 +565,8 @@ export function createUpstreamBoardCanvas(deps = {}) {
         const easeFn = rail ? easeInOutCubic : easeOutCubic
 
         if (rail) {
-          railInitPosRef.current = { x: rail.x1, y: rail.y1 }
+          const startPt = rail.p1 && rail.p2 ? (rail.reverse ? rail.p2 : rail.p1) : { x: rail.x1 || 0, y: rail.y1 || 0 }
+          railInitPosRef.current = { x: startPt.x, y: startPt.y }
           setRailEdgeId(rail.edgeId)
         }
 
@@ -542,8 +583,19 @@ export function createUpstreamBoardCanvas(deps = {}) {
           cameraRef.current = curCam
           applyCameraDom(curCam)
           if (rail) {
-            const bx = String(rail.x1 + (rail.x2 - rail.x1) * t)
-            const by = String(rail.y1 + (rail.y2 - rail.y1) * t)
+            let pt
+            if (rail.p1 && rail.c1 && rail.c2 && rail.p2) {
+              pt = rail.reverse
+                ? cubicPoint(rail.p2, rail.c2, rail.c1, rail.p1, t)
+                : cubicPoint(rail.p1, rail.c1, rail.c2, rail.p2, t)
+            } else {
+              pt = {
+                x: (rail.x1 || 0) + ((rail.x2 || 0) - (rail.x1 || 0)) * t,
+                y: (rail.y1 || 0) + ((rail.y2 || 0) - (rail.y1 || 0)) * t,
+              }
+            }
+            const bx = String(pt.x)
+            const by = String(pt.y)
             if (railBeadHaloRef.current) {
               railBeadHaloRef.current.setAttribute('cx', bx)
               railBeadHaloRef.current.setAttribute('cy', by)
@@ -938,6 +990,19 @@ export function createUpstreamBoardCanvas(deps = {}) {
       onToggleUnderstood(nodeId, nextVal)
     }
 
+    const collectPeekClusterForHost = (hostId) => {
+      const roots = visRef.current.tuckedByParent.get(hostId)
+      const out = new Set()
+      if (!roots || roots.size === 0) return out
+      for (const rId of roots) {
+        out.add(rId)
+        for (const sid of collectUpstreamSubtree(rId, visRef.current.baseEdges, originNodeId)) {
+          if (visRef.current.tuckedKnownSet.has(sid)) out.add(sid)
+        }
+      }
+      return out
+    }
+
     const hideSingleKnownNode = (nodeId) => {
       const nextPatch = {
         hiddenNodeIds: uniquePush(prefsRef.current.hiddenNodeIds, nodeId),
@@ -947,6 +1012,13 @@ export function createUpstreamBoardCanvas(deps = {}) {
         nextPatch.knownMode = 'dim'
       }
       updatePrefs(nextPatch)
+      if (
+        drawerOpenRef.current &&
+        (selectedNodeId === nodeId ||
+          collectUpstreamSubtree(nodeId, visRef.current.baseEdges, originNodeId).has(selectedNodeId))
+      ) {
+        onCloseDrawer()
+      }
     }
 
     const unhideSingleKnownNode = (nodeId) => {
@@ -967,7 +1039,7 @@ export function createUpstreamBoardCanvas(deps = {}) {
       let nextPeekSet = peekedSet
       if (hasTucked) {
         setPeekHostNodeId(nid)
-        nextPeekSet = tuckedForNode
+        nextPeekSet = collectPeekClusterForHost(nid)
       } else if (!peekedSet.has(nid)) {
         setPeekHostNodeId('')
         nextPeekSet = new Set()
@@ -989,12 +1061,12 @@ export function createUpstreamBoardCanvas(deps = {}) {
         onSelectNode(hostId)
         focusNodeCamera(hostId, {
           willOpenDrawer: true,
-          peekedNodeIds: tuckedByParent.get(hostId) || new Set(),
+          peekedNodeIds: collectPeekClusterForHost(hostId),
         })
       }
     }
 
-    // Click straight cord or capsule label -> constant-zoom straight rail hop with traveling anchor bead
+    // Click Bezier curve or capsule label -> constant-zoom Bezier rail hop with traveling anchor bead
     const handleEdgeHop = (event, edge) => {
       if (event && typeof event.stopPropagation === 'function') event.stopPropagation()
       setArrangeMenuOpen(false)
@@ -1013,10 +1085,7 @@ export function createUpstreamBoardCanvas(deps = {}) {
         clickLocalY: localY,
       })
       if (!hop || !hop.destId) return
-      const srcRect = positionsRef.current[hop.srcId]
-      const dstRect = positionsRef.current[hop.destId]
-      const p1 = srcRect ? pinCenterOfRect(srcRect) : null
-      const p2 = dstRect ? pinCenterOfRect(dstRect) : null
+      const routedItem = routedEdgesRef.current.find((r) => r && r.edge && r.edge.edgeId === edge.edgeId) || null
 
       const tucked = tuckedByParent.get(hop.destId)
       if (tucked && tucked.size > 0) setPeekHostNodeId(hop.destId)
@@ -1028,7 +1097,16 @@ export function createUpstreamBoardCanvas(deps = {}) {
         forceEnsureTarget: true,
         centerTargetDirectly: Boolean(hop.destWasOffScreen),
         railMode: true,
-        rail: p1 && p2 ? { edgeId: edge.edgeId, x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y } : null,
+        rail: routedItem
+          ? {
+              edgeId: edge.edgeId,
+              p1: routedItem.p1,
+              c1: routedItem.c1,
+              c2: routedItem.c2,
+              p2: routedItem.p2,
+              reverse: hop.destId === edge.fromNodeId,
+            }
+          : null,
       })
     }
 
@@ -1299,7 +1377,7 @@ export function createUpstreamBoardCanvas(deps = {}) {
         undoTimerRef.current = null
       }
       const snap = undoArrange.snapshot
-      const prevMode = undoArrange.prevLayoutMode || 'radial'
+      const prevMode = undoArrange.prevLayoutMode || 'layered'
       setUndoArrange(null)
       updatePrefs({ layoutMode: prevMode })
       onMoveNodes(snap)
@@ -1442,9 +1520,7 @@ export function createUpstreamBoardCanvas(deps = {}) {
               transform: `translate3d(${camera.x}px, ${camera.y}px, 0) scale(${camera.zoom})`,
               transformOrigin: '0 0',
               '--lod-fs-origin': `${lodMetrics.fsOrigin}px`,
-              '--lod-fs-l1': `${lodMetrics.fsL1}px`,
-              '--lod-fs-l2': `${lodMetrics.fsL2}px`,
-              '--lod-dot-scale': String(lodMetrics.dotScale),
+              '--lod-fs-card': `${lodMetrics.fsCard}px`,
               '--lod-pill-scale': String(lodMetrics.pillScale),
             },
           },
@@ -1559,7 +1635,7 @@ export function createUpstreamBoardCanvas(deps = {}) {
               : null,
           ),
 
-          // Layer 2: Tiered Opaque Evidence Cards (NO backdrop-filter — pitfalls.md #24)
+          // Layer 2: Classic Opaque Evidence Cards (Uniform 290px upstream + 364px Origin; NO backdrop-filter — pitfalls.md #24)
           h(
             'div',
             { className: 'fm-upstream-cards' },
@@ -1592,10 +1668,19 @@ export function createUpstreamBoardCanvas(deps = {}) {
                 !isEdgeEndHi &&
                 !isDragging,
               )
-              const tuckedSet = tuckedByParent.get(node.nodeId)
-              const tuckedCount = tuckedSet ? tuckedSet.size : 0
+              const tuckedRoots = tuckedByParent.get(node.nodeId)
+              const tuckedCount = tuckedTotalByParent.get(node.nodeId) || 0
+              const allTuckedKnown = Boolean(
+                tuckedRoots &&
+                tuckedRoots.size > 0 &&
+                Array.from(tuckedRoots).every((rid) => {
+                  const rn = allNodes.find((x) => x && x.nodeId === rid)
+                  return Boolean(rn && rn.understood)
+                }),
+              )
               const collapsedCount = collapsedCounts.get(node.nodeId) || 0
               const hasUpstreamKids = (vis.childrenOf.get(node.nodeId) || []).length > 0
+              const cardWidth = isOrigin ? UPSTREAM_ORIGIN_WIDTH : UPSTREAM_CARD_WIDTH
               const lockedH = measuredHeightsRef.current[node.nodeId] || rect.height || UPSTREAM_CARD_HEIGHT
 
               return h(
@@ -1607,7 +1692,8 @@ export function createUpstreamBoardCanvas(deps = {}) {
                     else delete cardElsRef.current[node.nodeId]
                   },
                   className:
-                    `fm-upstream-card is-depth-${tier} ${meta.cls}` +
+                    `fm-upstream-card ${meta.cls}` +
+                    (isOrigin ? ' is-origin' : '') +
                     (isSelected ? ' is-selected' : '') +
                     (isMultiSel ? ' is-multi-sel' : '') +
                     (isEdgeEndHi ? ' is-edge-end-hi' : '') +
@@ -1622,7 +1708,7 @@ export function createUpstreamBoardCanvas(deps = {}) {
                   style: {
                     left: `${rect.x}px`,
                     top: `${rect.y}px`,
-                    width: `${UPSTREAM_TIER_WIDTHS[tier] || UPSTREAM_CARD_WIDTH}px`,
+                    width: `${cardWidth}px`,
                     '--card-h': `${lockedH}px`,
                   },
                   onPointerDown: (e) => startCardDrag(e, node, false),
@@ -1632,10 +1718,8 @@ export function createUpstreamBoardCanvas(deps = {}) {
                     onEnterFocus(node.nodeId)
                   },
                 },
-                // Single top-center semantic color dot (where all straight cords converge cleanly)
-                h('span', { className: 'fm-upstream-pin-dot', 'aria-hidden': 'true' }),
 
-                // Hover micro-toolbar (known toggle / single hide or restore / branch drag / collapse)
+                // Hover micro-toolbar (known toggle / cascading hide or restore / branch drag / collapse)
                 h(
                   'div',
                   {
@@ -1657,13 +1741,13 @@ export function createUpstreamBoardCanvas(deps = {}) {
                         node.understood ? '✓ 已懂' : '✓ 懂了',
                       )
                     : null,
-                  !isOrigin && node.understood && !isPeek
+                  !isOrigin && !isPeek
                     ? h(
                         'button',
                         {
                           type: 'button',
                           className: 'fm-upstream-micro-btn',
-                          title: '隐藏此已知线索（单击下游主卡可临时查看）',
+                          title: '隐藏此卡片及其上游线索（单击下游主卡可临时查看）',
                           onClick: (e) => {
                             if (e && typeof e.stopPropagation === 'function') e.stopPropagation()
                             hideSingleKnownNode(node.nodeId)
@@ -1672,13 +1756,13 @@ export function createUpstreamBoardCanvas(deps = {}) {
                         '隐藏',
                       )
                     : null,
-                  isPeek
+                  isPeek && tuckedRootSet.has(node.nodeId)
                     ? h(
                         'button',
                         {
                           type: 'button',
                           className: 'fm-upstream-micro-btn is-on',
-                          title: '恢复此已知线索常驻画布',
+                          title: '恢复此线索及其上游常驻画布',
                           onClick: (e) => {
                             if (e && typeof e.stopPropagation === 'function') e.stopPropagation()
                             unhideSingleKnownNode(node.nodeId)
@@ -1716,38 +1800,51 @@ export function createUpstreamBoardCanvas(deps = {}) {
                     : null,
                 ),
 
-                // LOD Overview semantic kind badge (shown only in overview zoom <= 0.68)
-                h(
-                  'div',
-                  { className: 'fm-upstream-lod-kind' },
-                  renderKindIcon(h, node.kind, 11),
-                  h('span', null, meta.label),
-                ),
-
-                // Card Header
+                // Classic Card Header: Native Emoji + Bold Title + Top-Right [✓ done] + [Semantic Pill Badge]
+                // (In LOD Overview < 60%, seamlessly morphs via CSS flexbox to enlarged [Emoji + Badge] over [Title])
                 h(
                   'div',
                   { className: 'fm-upstream-card-head' },
+                  h('span', { className: 'fm-upstream-card-emoji', title: meta.label }, meta.icon),
+                  h('span', { className: 'fm-upstream-card-title', title: node.label }, node.label),
                   h(
                     'span',
-                    { className: 'fm-upstream-card-icon', title: meta.label },
-                    renderKindIcon(h, node.kind, 15),
+                    { className: 'fm-upstream-head-right' },
+                    node.understood
+                      ? h('span', { className: 'fm-upstream-card-done', title: '已标记为懂了' }, '✓')
+                      : null,
+                    h('span', { className: `fm-upstream-kind-pill ${meta.cls}` }, meta.label),
                   ),
-                  h('span', { className: 'fm-upstream-card-title', title: node.label }, node.label),
-                  node.understood
-                    ? h('span', { className: 'fm-upstream-card-done', title: '已标记为懂了' }, '✓')
-                    : null,
                 ),
 
-                // Brief
-                h('div', { className: 'fm-upstream-card-brief' }, node.brief35 || node.summary150 || ''),
-
-                // Verified source coordinate strip
-                node.sourceVerified && node.sourcePath
-                  ? h('div', { className: 'fm-upstream-card-coord', title: node.sourcePath }, formatSourceCoord(node))
+                // Origin Dark-Inset Selection Quote Box (omitted if board has no originSelection)
+                isOrigin && hasOriginSelection
+                  ? h(
+                      'div',
+                      { className: 'fm-upstream-origin-quote' + (isCodeOrigin ? ' is-code' : '') },
+                      h('div', { className: 'fm-upstream-origin-quote-text' }, originSelectionText),
+                    )
                   : null,
 
-                // Badges: tucked known clues count (`✓ N 已知`) & collapsed branch (`+N 线索`)
+                // Card Body Summary (Origin shows full summary150 up to 5 lines; upstream shows brief35 up to 2 lines)
+                h(
+                  'div',
+                  { className: 'fm-upstream-card-brief' },
+                  isOrigin ? node.summary150 || node.brief35 || '' : node.brief35 || node.summary150 || '',
+                ),
+
+                // Clean Bare Footer Line: Verified Coord OR Muted Kind Subtitle (Height Parity!)
+                node.sourceVerified && node.sourcePath
+                  ? h(
+                      'div',
+                      { className: 'fm-upstream-card-foot-line is-coord', title: node.sourcePath },
+                      formatSourceCoord(node),
+                    )
+                  : !isOrigin && meta.subtag
+                    ? h('div', { className: 'fm-upstream-card-foot-line is-subtag' }, meta.subtag)
+                    : null,
+
+                // Badges: tucked clues count (`✓ N 已知` / `◌ N 已隐藏`) & collapsed branch (`+N 线索`)
                 tuckedCount > 0 || collapsedCount > 0
                   ? h(
                       'div',
@@ -1763,12 +1860,12 @@ export function createUpstreamBoardCanvas(deps = {}) {
                               'data-known-count-pill': node.nodeId,
                               title:
                                 peekHostNodeId === node.nodeId
-                                  ? '点击收起已隐藏的已知线索'
-                                  : '点击临时展开此处隐藏的已知线索',
+                                  ? '点击收起已隐藏的线索'
+                                  : '点击临时展开此处隐藏的线索及其上游',
                               onPointerDown: (e) => e && e.stopPropagation && e.stopPropagation(),
                               onClick: (e) => handleKnownPillClick(e, node.nodeId),
                             },
-                            `✓ ${tuckedCount} 已知`,
+                            allTuckedKnown ? `✓ ${tuckedCount} 已知` : `◌ ${tuckedCount} 已隐藏`,
                           )
                         : null,
                       collapsedCount > 0
@@ -1821,6 +1918,7 @@ export function createUpstreamBoardCanvas(deps = {}) {
                   type: 'button',
                   className:
                     'fm-upstream-edge-pill' +
+                    (edge.relation === 'conflict' ? ' is-conflict' : '') +
                     (edge.isBridge ? ' is-bridge' : '') +
                     (isHover ? ' is-hover' : '') +
                     (isRail ? ' is-rail' : '') +
@@ -2140,13 +2238,24 @@ export function createUpstreamBoardCanvas(deps = {}) {
             const meta = UPSTREAM_KIND_META[drawerNode.kind] || UPSTREAM_KIND_META.concept
             const isOrigin = drawerNode.nodeId === originNodeId
             const tuckedForDrawer = tuckedByParent.get(drawerNode.nodeId)
+            const tuckedTotalForDrawer = tuckedTotalByParent.get(drawerNode.nodeId) || 0
             const tuckedNodes = tuckedForDrawer
               ? Array.from(tuckedForDrawer)
                   .map((id) => allNodes.find((n) => n && n.nodeId === id))
                   .filter(Boolean)
               : []
-            const isDrawerTuckedOrPeeked = vis.tuckedKnownSet.has(drawerNode.nodeId) || peekedSet.has(drawerNode.nodeId)
+            const isDrawerTuckedRoot = tuckedRootSet.has(drawerNode.nodeId)
+            const isDrawerCascadedChild = vis.tuckedKnownSet.has(drawerNode.nodeId) && !isDrawerTuckedRoot
+            const upSubCount = isOrigin
+              ? 0
+              : collectUpstreamSubtree(drawerNode.nodeId, vis.baseEdges, originNodeId).size
+            const hideBtnLabel = isDrawerTuckedRoot
+              ? '恢复常驻'
+              : upSubCount > 0
+                ? `隐藏此支流 (含${upSubCount}张上游)`
+                : '隐藏此线索'
             const hasKids = (vis.childrenOf.get(drawerNode.nodeId) || []).length > 0
+            const drawerQuote = drawerNode.sourceQuote || (isOrigin ? originSelectionText : '')
 
             return h(
               'aside',
@@ -2158,13 +2267,7 @@ export function createUpstreamBoardCanvas(deps = {}) {
               h(
                 'div',
                 { className: 'fm-upstream-drawer-head' },
-                h(
-                  'span',
-                  { className: `fm-upstream-kind-pill ${meta.cls}` },
-                  h('span', { className: 'fm-upstream-kind-dot', style: { background: meta.colorVar } }),
-                  renderKindIcon(h, drawerNode.kind, 12),
-                  meta.label,
-                ),
+                h('span', { className: `fm-upstream-kind-pill ${meta.cls}` }, `${meta.icon} ${meta.label}`),
                 h(
                   'button',
                   {
@@ -2187,9 +2290,7 @@ export function createUpstreamBoardCanvas(deps = {}) {
                     'div',
                     { className: 'fm-upstream-source-card', 'data-upstream-verified-source': '1' },
                     h('div', { className: 'fm-upstream-source-coord' }, formatSourceCoord(drawerNode)),
-                    drawerNode.sourceQuote
-                      ? h('pre', { className: 'fm-upstream-source-quote' }, drawerNode.sourceQuote)
-                      : null,
+                    drawerQuote ? h('pre', { className: 'fm-upstream-source-quote' }, drawerQuote) : null,
                     h(
                       'button',
                       {
@@ -2203,7 +2304,7 @@ export function createUpstreamBoardCanvas(deps = {}) {
                   )
                 : null,
 
-              // Hidden known clues attached to this parent node (with 1-click Restore)
+              // Hidden clues attached to this parent node (with cascading subtree count & 1-click Restore)
               tuckedNodes.length > 0
                 ? h(
                     'div',
@@ -2211,13 +2312,14 @@ export function createUpstreamBoardCanvas(deps = {}) {
                     h(
                       'div',
                       { className: 'fm-upstream-drawer-hidden-head' },
-                      `已隐藏的已知线索（${tuckedNodes.length}）`,
+                      `已隐藏的线索（共 ${tuckedTotalForDrawer || tuckedNodes.length} 张）`,
                     ),
                     h(
                       'div',
                       { className: 'fm-upstream-drawer-hidden-list' },
-                      tuckedNodes.map((tn) =>
-                        h(
+                      tuckedNodes.map((tn) => {
+                        const subCnt = collectUpstreamSubtree(tn.nodeId, vis.baseEdges, originNodeId).size
+                        return h(
                           'div',
                           { key: tn.nodeId, className: 'fm-upstream-drawer-hidden-row' },
                           h(
@@ -2231,7 +2333,7 @@ export function createUpstreamBoardCanvas(deps = {}) {
                                 onSelectNode(tn.nodeId)
                               },
                             },
-                            `✓ ${tn.label}`,
+                            `${tn.understood ? '✓' : '◌'} ${tn.label}${subCnt > 0 ? ` (+${subCnt}上游)` : ''}`,
                           ),
                           h(
                             'button',
@@ -2242,8 +2344,8 @@ export function createUpstreamBoardCanvas(deps = {}) {
                             },
                             '恢复常驻',
                           ),
-                        ),
-                      ),
+                        )
+                      }),
                     ),
                   )
                 : null,
@@ -2270,18 +2372,18 @@ export function createUpstreamBoardCanvas(deps = {}) {
                   },
                   drawerNode.understood ? '✓ 已懂' : '✓ 我懂了',
                 ),
-                !isOrigin && drawerNode.understood
+                !isOrigin && !isDrawerCascadedChild
                   ? h(
                       'button',
                       {
                         type: 'button',
                         className: 'fm-upstream-act-btn',
                         onClick: () =>
-                          isDrawerTuckedOrPeeked
+                          isDrawerTuckedRoot
                             ? unhideSingleKnownNode(drawerNode.nodeId)
                             : hideSingleKnownNode(drawerNode.nodeId),
                       },
-                      isDrawerTuckedOrPeeked ? '恢复常驻' : '隐藏此线索',
+                      hideBtnLabel,
                     )
                   : null,
                 hasKids && !isOrigin
