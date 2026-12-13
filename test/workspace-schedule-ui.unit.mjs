@@ -2,6 +2,9 @@
 import assert from 'node:assert/strict'
 import { DEFAULT_WORKSPACE_SCHEDULE_UI } from '../src/supervisor/workspace-schedule-state.js'
 import { createWorkspaceScheduleView } from '../src/supervisor/workspace-schedule-view.js'
+import { createWorkspaceManager } from '../src/supervisor/workspace-manager.js'
+import { SUPERVISOR_CSS } from '../src/ui/styles-supervisor.js'
+import { LIGHT_THEME_CSS } from '../src/ui/styles-light.js'
 
 let passed = 0
 const failures = []
@@ -432,6 +435,120 @@ await run('disabled RPC response renders clean degraded notice without throwing'
   const nodes = walk(tree)
   assert.ok(nodes.some((n) => hasClass(n, 'fm-sched-disabled')), 'must render clean degraded notice when component disabled')
   fakeReact.dispose()
+})
+
+await run('Task 9 shell integration: mode switch, independent left collapse, amber pending badge & pending tab jump', async () => {
+  const fakeReact = createFakeReact()
+  const storeMem = {}
+  const storage = {
+    getItem: (k) => (Object.hasOwn(storeMem, k) ? storeMem[k] : null),
+    setItem: (k, v) => {
+      storeMem[k] = String(v)
+    },
+  }
+  const wm = createWorkspaceManager({
+    h,
+    React: fakeReact.api,
+    closeWorkspaceManager: () => {},
+    focusOrOpenPath: () => {},
+    rpc: null,
+    storage,
+  })
+  const snap = {
+    info: { workspaceManager: true, workspaceMetrics: true },
+    workspaces: [{ id: 'w1', path: 'D:\\a', title: 'A', sessionIds: ['s1'] }],
+    sessions: [{ sessionId: 's1', cwd: 'D:\\a', running: false, updatedAt: 10 }],
+    globalNativePending: [{ id: 'p1', sessionId: 's1', kind: 'approval', title: '确认执行命令' }],
+    scheduleFixture: sampleFixture,
+  }
+  const renderShell = () => {
+    fakeReact.reset()
+    return wm.WorkspaceManager({ snapshot: snap, renderSlot: (n, p, opts) => opts.fallback })
+  }
+
+  // Default mount is 'workspaces' with 3 columns
+  let tree = renderShell()
+  let nodes = walk(tree)
+  assert.deepEqual(
+    nodes.filter((n) => n.props['data-fm-wm-col']).map((n) => n.props['data-fm-wm-col']),
+    ['left', 'center', 'right'],
+  )
+
+  // Switch to 'schedule' mode -> mounts schedule column, hides center/right workspace slots
+  const schedBtn = nodes.find((n) => n.props['data-fm-wm-surface'] === 'schedule')
+  assert.ok(schedBtn, 'topbar must render [工作日程] surface mode button')
+  schedBtn.props.onClick()
+  tree = renderShell()
+  nodes = walk(tree)
+  assert.deepEqual(
+    nodes.filter((n) => n.props['data-fm-wm-col']).map((n) => n.props['data-fm-wm-col']),
+    ['left', 'schedule'],
+  )
+  assert.equal(nodes.some((n) => n.props['data-fm-wm-action'] === 'reset-widths'), false, 'reset-widths hidden in schedule mode')
+
+  // Collapse Left AI Supervisor in schedule mode -> hides left column & displays amber pending badge
+  const leftToggle = nodes.find((n) => n.props['data-fm-wm-action'] === 'toggle-left-sup')
+  assert.ok(leftToggle, 'topbar must render left AI supervisor toggle button')
+  leftToggle.props.onClick()
+  tree = renderShell()
+  nodes = walk(tree)
+  assert.deepEqual(
+    nodes.filter((n) => n.props['data-fm-wm-col']).map((n) => n.props['data-fm-wm-col']),
+    ['schedule'],
+    'collapsing left in schedule mode leaves full-width schedule column',
+  )
+  assert.ok(nodes.some((n) => hasClass(n, 'fm-wm-pending-badge') && textOf(n).includes('1')), 'collapsed toggle must display amber pending badge')
+
+  // Switching back to 'workspaces' keeps left column EXPANDED (independent leftCollapsedByMode memory!)
+  const wsBtn = nodes.find((n) => n.props['data-fm-wm-surface'] === 'workspaces')
+  wsBtn.props.onClick()
+  tree = renderShell()
+  nodes = walk(tree)
+  assert.deepEqual(
+    nodes.filter((n) => n.props['data-fm-wm-col']).map((n) => n.props['data-fm-wm-col']),
+    ['left', 'center', 'right'],
+    'workspaces mode retains independent expanded left column',
+  )
+
+  // Return to 'schedule' (still collapsed) and click collapsed toggle with active pending -> expands AND dispatches requestedTabEvent='pending'
+  nodes.find((n) => n.props['data-fm-wm-surface'] === 'schedule').props.onClick()
+  tree = renderShell()
+  nodes = walk(tree)
+  nodes.find((n) => n.props['data-fm-wm-action'] === 'toggle-left-sup').props.onClick()
+  tree = renderShell()
+  nodes = walk(tree)
+  assert.deepEqual(
+    nodes.filter((n) => n.props['data-fm-wm-col']).map((n) => n.props['data-fm-wm-col']),
+    ['left', 'schedule'],
+  )
+  const leftWrap = nodes.find((n) => n.props['data-fm-wm-left'] === '1')
+  const supPanelEl = leftWrap && leftWrap.children.find((c) => c && typeof c.type === 'function')
+  assert.ok(supPanelEl && supPanelEl.props.requestedTabEvent && supPanelEl.props.requestedTabEvent.tab === 'pending', 'expanding with pending must jump left panel to pending tab')
+
+  fakeReact.dispose()
+})
+
+await run('Task 9 CSS guards: zero backdrop-filter inside .fm-sched-*, flat 0px cards, @container, hidden agenda scrollbar & 8 mineral swatches in dark & light', async () => {
+  const schedLinesDark = SUPERVISOR_CSS.split('\n').filter((line) => line.includes('.fm-sched-'))
+  const schedLinesLight = LIGHT_THEME_CSS.split('\n').filter((line) => line.includes('.fm-sched-'))
+  assert.ok(schedLinesDark.length > 20, 'SUPERVISOR_CSS must contain .fm-sched-* rules')
+  assert.ok(schedLinesLight.length > 5, 'LIGHT_THEME_CSS must contain light .fm-sched-* overrides')
+
+  // ZERO backdrop-filter inside any .fm-sched-* CSS rule (pitfalls.md #24)
+  for (const line of schedLinesDark.concat(schedLinesLight)) {
+    assert.equal(/backdrop-filter/i.test(line), false, `nested backdrop-filter forbidden in schedule CSS: ${line}`)
+  }
+
+  assert.ok(SUPERVISOR_CSS.includes('@container evcard'), 'must include @container evcard narrow card cascade')
+  assert.ok(SUPERVISOR_CSS.includes('@container fmschedbarleft'), 'must include @container fmschedbarleft net-label cascade')
+  assert.ok(SUPERVISOR_CSS.includes('scrollbar-width:none') || SUPERVISOR_CSS.includes('scrollbar-width: none'), 'must hide agenda scrollbar')
+  assert.ok(SUPERVISOR_CSS.includes('.fm-sched-ev{') && SUPERVISOR_CSS.includes('border-radius:0'), 'event cards must be flat 0px square')
+
+  const swatches = ['teal', 'ochre', 'indigo', 'terracotta', 'moss', 'plum', 'umber', 'steel']
+  for (const sw of swatches) {
+    assert.ok(SUPERVISOR_CSS.includes(`--fm-sched-ws-${sw}:`), `dark theme missing --fm-sched-ws-${sw}`)
+    assert.ok(LIGHT_THEME_CSS.includes(`--fm-sched-ws-${sw}:`), `light theme missing --fm-sched-ws-${sw}`)
+  }
 })
 
 if (failures.length > 0) {

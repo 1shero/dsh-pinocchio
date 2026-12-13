@@ -36,6 +36,8 @@ import { createWorkspaceSupervisorView } from './workspace-manager-view.js'
 import { createWorkspacePreview } from './workspace-preview.js'
 import { createSupervisorPanel } from './workspace-supervisor-panel.js'
 import { mergeSupervisorRefs, normalizeSupervisorRef } from './workspace-supervisor-model.js'
+import { createWorkspaceScheduleView } from './workspace-schedule-view.js'
+import { loadWorkspaceScheduleUi, saveWorkspaceScheduleUi } from './workspace-schedule-state.js'
 
 /**
  * Frozen child-slot prop shape (also asserted by the Node smoke test).
@@ -349,6 +351,13 @@ export function createWorkspaceManager(deps) {
     },
   })
 
+  const scheduleView = createWorkspaceScheduleView({
+    h,
+    React,
+    rpc: deps.rpc,
+    now: deps.now,
+  })
+
   let selectWorkspaceById = () => {}
 
   // Escape is claimed by the app's capture-phase hotkey handler, which closes
@@ -388,6 +397,10 @@ export function createWorkspaceManager(deps) {
     const initialViewRef = React.useRef(null)
     if (initialViewRef.current === null) initialViewRef.current = loadWorkspaceManagerState(storage)
     const initialView = initialViewRef.current
+    const initialScheduleUiRef = React.useRef(null)
+    if (initialScheduleUiRef.current === null) initialScheduleUiRef.current = loadWorkspaceScheduleUi(storage)
+    const [scheduleUi, setScheduleUi] = React.useState(initialScheduleUiRef.current)
+    const [scheduleFocusedWsId, setScheduleFocusedWsId] = React.useState(null)
     const [widths, setWidths] = React.useState([0, 0, 0])
     const [selectedIds, setSelectedIds] = React.useState(initialView.selectedIds)
     const [anchorId, setAnchorId] = React.useState(initialView.selectedId)
@@ -416,6 +429,24 @@ export function createWorkspaceManager(deps) {
       includeArchived,
       cardScale,
     }
+    const scheduleUiRef = React.useRef(scheduleUi)
+    scheduleUiRef.current = scheduleUi
+    const surfaceMode = scheduleUi.surfaceMode === 'schedule' ? 'schedule' : 'workspaces'
+    const leftCollapsed = Boolean(scheduleUi.leftCollapsedByMode && scheduleUi.leftCollapsedByMode[surfaceMode])
+    const surfaceModeRef = React.useRef(surfaceMode)
+    surfaceModeRef.current = surfaceMode
+
+    const updateScheduleUi = (nextUi) => {
+      const saved = saveWorkspaceScheduleUi(storage, nextUi)
+      scheduleUiRef.current = saved
+      setScheduleUi(saved)
+    }
+    const switchSurfaceMode = (nextMode) => {
+      const mode = nextMode === 'schedule' ? 'schedule' : 'workspaces'
+      if (mode === surfaceMode) return
+      updateScheduleUi(Object.assign({}, scheduleUi, { surfaceMode: mode }))
+    }
+
     React.useEffect(() => {
       saveWorkspaceManagerState(storage, viewRef.current)
     }, [selectedIds, anchorId, viewMode, sort, sortDir, filter, query, includeArchived, cardScale])
@@ -424,6 +455,7 @@ export function createWorkspaceManager(deps) {
         // The close/unmount path must flush synchronously: the next mount reads
         // localStorage before the normal effect chain runs again.
         saveWorkspaceManagerState(storage, viewRef.current)
+        saveWorkspaceScheduleUi(storage, scheduleUiRef.current)
         escapeHandler = null
         deleteHandler = null
       },
@@ -437,6 +469,13 @@ export function createWorkspaceManager(deps) {
     selectionStateRef.current = { ids: selectedIds, anchor: anchorId }
     React.useEffect(() => {
       escapeHandler = () => {
+        if (
+          surfaceModeRef.current === 'schedule' &&
+          typeof scheduleView.consumeEscape === 'function' &&
+          scheduleView.consumeEscape()
+        ) {
+          return true
+        }
         if (typeof supervisor.consumeEscape === 'function' && supervisor.consumeEscape()) return true
         if (!touchedRef.current) return false
         const state = selectionStateRef.current
@@ -815,10 +854,24 @@ export function createWorkspaceManager(deps) {
         : loadWorkspaceManagerTheme(storage)
     const safeWmTheme = sanitizeWorkspaceManagerTheme(wmTheme)
     const nativePendingList = Array.isArray(snapshot.globalNativePending) ? snapshot.globalNativePending : []
+    const pendingCount = nativePendingList.length
+    const effectiveFocusedWorkspace =
+      (surfaceMode === 'schedule' && scheduleFocusedWsId && workspaces.find((w) => w.id === scheduleFocusedWsId)) ||
+      focusedTarget.workspace
+
+    const toggleLeftSupervisor = () => {
+      const nextCollapsed = !leftCollapsed
+      const nextMap = Object.assign({}, scheduleUi.leftCollapsedByMode, { [surfaceMode]: nextCollapsed })
+      updateScheduleUi(Object.assign({}, scheduleUi, { leftCollapsedByMode: nextMap }))
+      if (!nextCollapsed && pendingCount > 0) {
+        tabRequestSeqRef.current += 1
+        setRequestedTabEvent({ seq: tabRequestSeqRef.current, tab: 'pending' })
+      }
+    }
 
     const leftSlotProps = Object.freeze({
       workspaces,
-      focusedWorkspace: focusedTarget.workspace,
+      focusedWorkspace: effectiveFocusedWorkspace,
       focusedSessionId: focusedTarget.sessionId,
       includeArchived,
       refreshToken: Number(snapshot.wmRefreshTick) || 0,
@@ -851,7 +904,7 @@ export function createWorkspaceManager(deps) {
         'data-fm-wm-left': '1',
       },
       h(supervisorPanel.SupervisorPanel, {
-        workspace: focusedTarget.workspace,
+        workspace: effectiveFocusedWorkspace,
         focusedSessionId: focusedTarget.sessionId,
         selectedRefs: selectedSupervisorRefs,
         snapshot,
@@ -950,6 +1003,112 @@ export function createWorkspaceManager(deps) {
       minWidth: COLUMN_MINS[index] + 'px',
     })
 
+    const collapsedTwoColStyles = () => {
+      const shares = sharesRef.current || DEFAULT_SHARES
+      const sum12 = Math.max(0.01, (shares[1] || 0.5) + (shares[2] || 0.25))
+      const totalW = widths[0] + widths[1] + widths[2]
+      if (totalW <= 0) {
+        return [
+          { flex: `${shares[1] || 0.5} 1 0`, minWidth: COLUMN_MINS[1] + 'px' },
+          { flex: `${shares[2] || 0.25} 1 0`, minWidth: COLUMN_MINS[2] + 'px' },
+        ]
+      }
+      const avail = Math.max(COLUMN_MINS[1] + COLUMN_MINS[2], totalW + 6)
+      const cW = Math.max(COLUMN_MINS[1], Math.round((avail * (shares[1] || 0.5)) / sum12))
+      const rW = Math.max(COLUMN_MINS[2], avail - cW)
+      return [
+        { width: cW + 'px', minWidth: COLUMN_MINS[1] + 'px' },
+        { width: rW + 'px', minWidth: COLUMN_MINS[2] + 'px' },
+      ]
+    }
+
+    const previewElement = h(
+      'div',
+      {
+        className: 'fm-wm-preview-wrap',
+        'data-fm-wm-right': '1',
+      },
+      h(preview.WorkspacePreview, {
+        workspace: focusedTarget.workspace,
+        snapshot,
+        theme: safeWmTheme,
+        includeArchived,
+        refreshToken: Number(snapshot.wmRefreshTick) || 0,
+        selectedSessionId: focusedTarget.sessionId,
+        selectedSessionSeq: sessionSyncSeq,
+        onAddToSupervisor: addSupervisorRef,
+        onUnpinSession: deps.onUnpinSession,
+        onSessionDragStart: (items) => {
+          draggedSessionsRef.current = Array.isArray(items) ? items : []
+        },
+        onSessionDragEnd: () => {
+          draggedSessionsRef.current = []
+        },
+      }),
+    )
+
+    const scheduleElement =
+      surfaceMode === 'schedule'
+        ? h(scheduleView.WorkspaceScheduleView, {
+            snapshot,
+            theme: safeWmTheme,
+            refreshToken: Number(snapshot.wmRefreshTick) || 0,
+            scheduleUi,
+            onUpdateScheduleUi: updateScheduleUi,
+            onFocusWorkspace: (ws) => {
+              if (ws && ws.id) setScheduleFocusedWsId(ws.id)
+            },
+            onJumpToSessionTurn: ({ workspacePath, sessionId, targetTurn, targetSeq, expandToFull } = {}) => {
+              if (!workspacePath || !sessionId) return
+              closeWorkspaceManager()
+              focusOrOpenSession(workspacePath, sessionId, { targetTurn, targetSeq, expandToFull })
+            },
+            onOpenSidechat: (record) => {
+              if (!record || !record.sessionId) return
+              if (typeof deps.onOpenSidechat === 'function') {
+                closeWorkspaceManager()
+                deps.onOpenSidechat(record)
+              }
+            },
+            onOpenSubagent: (sessionId) => {
+              if (!sessionId) return
+              openSessionInHost(sessionId)
+            },
+            onAttachRef: (rawRef) => {
+              if (leftCollapsed) {
+                const nextMap = Object.assign({}, scheduleUi.leftCollapsedByMode, { [surfaceMode]: false })
+                updateScheduleUi(Object.assign({}, scheduleUi, { leftCollapsedByMode: nextMap }))
+              }
+              addSupervisorRef(rawRef)
+            },
+            onArchiveSession: typeof deps.onArchiveSession === 'function' ? deps.onArchiveSession : null,
+            onUnarchiveSession: typeof deps.onUnarchiveSession === 'function' ? deps.onUnarchiveSession : null,
+            onRefreshWorkspaces: typeof deps.onRefreshWorkspaces === 'function' ? deps.onRefreshWorkspaces : null,
+          })
+        : null
+
+    let bodyColumns = null
+    if (surfaceMode === 'schedule') {
+      bodyColumns = leftCollapsed
+        ? [column('schedule', { flex: '1 1 auto', minWidth: '0px' }, scheduleElement)]
+        : [
+            column('left', widthStyle(0), leftContent),
+            splitter(0),
+            column('schedule', { flex: '1 1 auto', minWidth: '480px' }, scheduleElement),
+          ]
+    } else if (leftCollapsed) {
+      const [cStyle, rStyle] = collapsedTwoColStyles()
+      bodyColumns = [column('center', cStyle, centerContent), splitter(1), column('right', rStyle, previewElement)]
+    } else {
+      bodyColumns = [
+        column('left', widthStyle(0), leftContent),
+        splitter(0),
+        column('center', widthStyle(1), centerContent),
+        splitter(1),
+        column('right', widthStyle(2), previewElement),
+      ]
+    }
+
     return h(
       'div',
       {
@@ -957,6 +1116,7 @@ export function createWorkspaceManager(deps) {
         'data-fm-workspace-manager': '1',
         'data-fm-wm-open': '1',
         'data-fm-wm-theme': safeWmTheme,
+        'data-fm-wm-surface-mode': surfaceMode,
         ref: containerRef,
         onPointerDown: (event) => event.stopPropagation(),
         onClick: (event) => event.stopPropagation(),
@@ -972,18 +1132,67 @@ export function createWorkspaceManager(deps) {
         'div',
         { className: 'fm-wm-head' },
         h('span', { className: 'fm-wm-title' }, '工作区总管'),
-        h('span', { className: 'fm-spacer' }),
         h(
           'button',
           {
             type: 'button',
-            className: 'fm-wm-btn',
-            'data-fm-wm-action': 'reset-widths',
-            title: '恢复默认 1:2:1',
-            onClick: resetWidths,
+            className: 'fm-wm-btn fm-wm-left-toggle' + (leftCollapsed ? ' is-collapsed' : ' is-open'),
+            'data-fm-wm-action': 'toggle-left-sup',
+            title: leftCollapsed
+              ? pendingCount > 0
+                ? `展开 AI 总管并查看 ${pendingCount} 项待审批`
+                : '展开 AI 总管'
+              : '收起 AI 总管',
+            onClick: toggleLeftSupervisor,
           },
-          '恢复默认 1:2:1',
+          leftCollapsed ? '展开 AI 总管' : 'AI 总管',
+          leftCollapsed && pendingCount > 0
+            ? h('span', { className: 'fm-wm-pending-badge' }, String(pendingCount))
+            : null,
         ),
+        h('span', { className: 'fm-spacer' }),
+        h(
+          'div',
+          { className: 'fm-wm-surface-seg', role: 'tablist', 'aria-label': '视图切换' },
+          h(
+            'button',
+            {
+              type: 'button',
+              role: 'tab',
+              'aria-selected': String(surfaceMode === 'workspaces'),
+              className: 'fm-wm-surface-btn' + (surfaceMode === 'workspaces' ? ' on' : ''),
+              'data-fm-wm-surface': 'workspaces',
+              onClick: () => switchSurfaceMode('workspaces'),
+            },
+            '工作区',
+          ),
+          h(
+            'button',
+            {
+              type: 'button',
+              role: 'tab',
+              'aria-selected': String(surfaceMode === 'schedule'),
+              className: 'fm-wm-surface-btn' + (surfaceMode === 'schedule' ? ' on' : ''),
+              'data-fm-wm-surface': 'schedule',
+              onClick: () => switchSurfaceMode('schedule'),
+            },
+            '工作日程',
+          ),
+        ),
+        h('span', { className: 'fm-spacer' }),
+        surfaceMode === 'workspaces' && !leftCollapsed
+          ? h(
+              'button',
+              {
+                type: 'button',
+                className: 'fm-wm-btn',
+                'data-fm-wm-action': 'reset-widths',
+                title: '恢复默认 1:2:1',
+                onClick: resetWidths,
+              },
+              '恢复默认 1:2:1',
+            )
+          : null,
         h(
           'button',
           {
@@ -997,42 +1206,7 @@ export function createWorkspaceManager(deps) {
           '✕',
         ),
       ),
-      h(
-        'div',
-        { className: 'fm-wm-body' },
-        column('left', widthStyle(0), leftContent),
-        splitter(0),
-        column('center', widthStyle(1), centerContent),
-        splitter(1),
-        column(
-          'right',
-          widthStyle(2),
-          h(
-            'div',
-            {
-              className: 'fm-wm-preview-wrap',
-              'data-fm-wm-right': '1',
-            },
-            h(preview.WorkspacePreview, {
-              workspace: focusedTarget.workspace,
-              snapshot,
-              theme: safeWmTheme,
-              includeArchived,
-              refreshToken: Number(snapshot.wmRefreshTick) || 0,
-              selectedSessionId: focusedTarget.sessionId,
-              selectedSessionSeq: sessionSyncSeq,
-              onAddToSupervisor: addSupervisorRef,
-              onUnpinSession: deps.onUnpinSession,
-              onSessionDragStart: (items) => {
-                draggedSessionsRef.current = Array.isArray(items) ? items : []
-              },
-              onSessionDragEnd: () => {
-                draggedSessionsRef.current = []
-              },
-            }),
-          ),
-        ),
-      ),
+      h('div', { className: 'fm-wm-body' }, bodyColumns),
     )
   }
 
