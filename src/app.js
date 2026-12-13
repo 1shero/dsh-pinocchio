@@ -5396,38 +5396,17 @@ export default function factory(require) {
   function focusOrOpenWorkspaceSession(path, sessionId, opts = null) {
     if (!path) return
     if (!state.active) openDesktop()
-    const existing = state.windows.find((win) => win.kind !== 'trash' && samePath(win.path, path))
-    let winId = ''
-    if (existing) {
-      bringToFront(existing.id)
-      winId = existing.id
-    } else {
-      winId = openWindow(path, { skipAttachSession: Boolean(sessionId) })
-    }
+    const ex = state.windows.find((w) => w.kind !== 'trash' && samePath(w.path, path))
+    const winId = ex ? (bringToFront(ex.id), ex.id) : openWindow(path, { skipAttachSession: !!sessionId })
     if (!winId) return
     ensureCenteredAiOnlyLayout(winId, sessionId)
     if (!sessionId) return
-    const targetTurn = opts && Number(opts.targetTurn) > 0 ? Math.floor(Number(opts.targetTurn)) : 0
-    const targetSeq = opts && Number(opts.targetSeq) > 0 ? Math.floor(Number(opts.targetSeq)) : 0
-    if (targetTurn > 0 || targetSeq > 0) {
-      clearPendingTurnJump(winId)
-      const timer = setTimeout(() => clearPendingTurnJump(winId), 5000)
-      pendingTurnJumps.set(String(winId), {
-        sessionId: String(sessionId),
-        targetTurn,
-        targetSeq,
-        expandToFull: Boolean(opts && opts.expandToFull),
-        timer,
-      })
+    const t = +opts?.targetTurn | 0, s = +opts?.targetSeq | 0, has = t > 0 || s > 0
+    if (has) {
+      clearTurnJump(winId)
+      pendingTurnJumps.set(String(winId), { sid: String(sessionId), t, s, exp: !!opts?.expandToFull, timer: setTimeout(() => clearTurnJump(winId), 5000) })
     }
-    sessionActions
-      .switchWindowSession(winId, sessionId)
-      .then(() => {
-        if (targetTurn > 0 || targetSeq > 0) tryFlushPendingTurnJump(winId, String(sessionId))
-      })
-      .catch(() => {
-        if (targetTurn > 0 || targetSeq > 0) clearPendingTurnJump(winId)
-      })
+    sessionActions.switchWindowSession(winId, sessionId).then(() => has && flushTurnJump(winId, String(sessionId)), () => has && clearTurnJump(winId))
   }
 
   function focusOrOpenReplySession(path, sessionId) {
@@ -8041,38 +8020,19 @@ export default function factory(require) {
 
   const aiTurnJumpers = new Map()
   const pendingTurnJumps = new Map()
-  function clearPendingTurnJump(winId) {
-    const key = String(winId || '')
-    const prev = pendingTurnJumps.get(key)
-    if (prev && prev.timer) clearTimeout(prev.timer)
-    pendingTurnJumps.delete(key)
-  }
-  function tryFlushPendingTurnJump(winId, expectedSessionId = '') {
-    const key = String(winId || '')
-    const pending = pendingTurnJumps.get(key)
-    if (!pending) return false
-    const fn = aiTurnJumpers.get(key)
-    if (typeof fn !== 'function') return false
-    const win = rawWindow(key)
-    const curSid = expectedSessionId || (win && win.ai && win.ai.sessionId) || ''
-    if (pending.sessionId && curSid && curSid !== pending.sessionId) return false
-    clearPendingTurnJump(key)
-    Promise.resolve(
-      fn(pending.targetTurn, {
-        targetSeq: pending.targetSeq,
-        expandToFull: pending.expandToFull,
-      }),
-    ).catch(() => {})
-    return true
+  const clearTurnJump = (id) => { const k = String(id || ''), p = pendingTurnJumps.get(k); if (p) clearTimeout(p.timer); pendingTurnJumps.delete(k) }
+  const flushTurnJump = (id, sid = '') => {
+    const k = String(id || ''), p = pendingTurnJumps.get(k), fn = p && aiTurnJumpers.get(k), cur = sid || rawWindow(k)?.ai?.sessionId || ''
+    if (!fn || (p.sid && cur && cur !== p.sid)) return
+    clearTurnJump(k)
+    Promise.resolve(fn(p.t, { targetSeq: p.s, expandToFull: p.exp })).catch(() => {})
   }
   const registerTurnJumper = (winId, fn) => {
-    const key = String(winId || '')
-    if (!key || typeof fn !== 'function') return () => {}
-    aiTurnJumpers.set(key, fn)
-    tryFlushPendingTurnJump(key)
-    return () => {
-      if (aiTurnJumpers.get(key) === fn) aiTurnJumpers.delete(key)
-    }
+    const k = String(winId || '')
+    if (!k || typeof fn !== 'function') return () => {}
+    aiTurnJumpers.set(k, fn)
+    flushTurnJump(k)
+    return () => { if (aiTurnJumpers.get(k) === fn) aiTurnJumpers.delete(k) }
   }
 
   /** Right-hand preview column: text or image for the selected entry. */
@@ -10420,9 +10380,9 @@ export default function factory(require) {
       onOpenUsageLedger: openAiUsageLedger,
       onRefreshWorkspaces: refreshWorkspacesView,
       onUnpinSession: (sid) => sessionMenu.togglePin(sid),
-      onArchiveSession: (sid) => sessionMenu.archiveSessionItem({ sessionId: sid, archived: false }),
-      onUnarchiveSession: (sid) => sessionMenu.unarchiveSessionItem({ sessionId: sid, archived: true }),
-      onOpenSidechat: (record) => openSidechatFloatRecord(record, null, { resumeOnHost: true }),
+      onArchiveSession: (sessionId) => sessionMenu.archiveSessionItem({ sessionId }),
+      onUnarchiveSession: (sessionId) => sessionMenu.unarchiveSessionItem({ sessionId }),
+      onOpenSidechat: (rec) => openSidechatFloatRecord(rec, null, { resumeOnHost: true }),
       onMoveSessions: ({ sessions, targetWorkspace, mode } = {}) => {
         if (!targetWorkspace || !Array.isArray(sessions) || sessions.length === 0) return
         const fn = mode === 'copy' ? sessionTransferClient.copySessions : sessionTransferClient.moveSessions

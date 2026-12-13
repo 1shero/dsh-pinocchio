@@ -196,6 +196,13 @@ const LEGACY = [
   'test/wm-ai-p1d-ai-rendering.unit.mjs',
   'test/wm-ai-p2-host-fixes.unit.mjs',
   'test/wm-ai-p2-client-fixes.unit.mjs',
+  // Workspace Schedule V1 (Host pure clustering, SQLite index service, RPC gates, client model, turn jump & UI).
+  'test/workspace-schedule.unit.mjs',
+  'test/workspace-schedule-service.unit.mjs',
+  'test/workspace-schedule-host-rpc.unit.mjs',
+  'test/workspace-schedule-state.unit.mjs',
+  'test/workspace-schedule-jump.unit.mjs',
+  'test/workspace-schedule-ui.unit.mjs',
 ]
 
 const AI = [
@@ -404,6 +411,12 @@ const FAST = [
   'test/wm-ai-p1d-ai-rendering.unit.mjs',
   'test/wm-ai-p2-host-fixes.unit.mjs',
   'test/wm-ai-p2-client-fixes.unit.mjs',
+  'test/workspace-schedule.unit.mjs',
+  'test/workspace-schedule-service.unit.mjs',
+  'test/workspace-schedule-host-rpc.unit.mjs',
+  'test/workspace-schedule-state.unit.mjs',
+  'test/workspace-schedule-jump.unit.mjs',
+  'test/workspace-schedule-ui.unit.mjs',
 ]
 
 const GROUPS = {

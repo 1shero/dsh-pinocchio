@@ -41,8 +41,8 @@ await run('constants and deterministic FNV-1a workspace swatch hash', async () =
   assert.equal(DEFAULT_MIN_VISUAL_MINUTES, 40)
   assert.deepEqual(WS_SWATCH_KEYS, ['teal', 'ochre', 'indigo', 'terracotta', 'moss', 'plum', 'umber', 'steel'])
 
-  const a1 = defaultSwatchForWorkspaceKey('d:/dsh-os')
-  const a2 = defaultSwatchForWorkspaceKey('d:/dsh-os')
+  const a1 = defaultSwatchForWorkspaceKey('d:/demo-repo')
+  const a2 = defaultSwatchForWorkspaceKey('d:/demo-repo')
   assert.equal(a1, a2)
   assert.ok(WS_SWATCH_KEYS.includes(a1))
 
@@ -119,7 +119,7 @@ await run('Review Focus #1: midnight-straddling single turn splits into valid da
 
   const blocks = buildSessionScheduleBlocks({
     session: { id: 's-night', title: '夜间构建', archived: false, running: false },
-    workspace: { id: 'w1', name: 'dsh-pinocchio', path: 'd:/dsh-os' },
+    workspace: { id: 'w1', name: 'dsh-pinocchio', path: 'd:/demo-repo' },
     turns: [overnight],
     phases: [],
     gapMinutes: 30,
@@ -140,7 +140,7 @@ await run('Review Focus #1: midnight-straddling single turn splits into valid da
 
 await run('Stage 0 cold-start title & snippet fallback rules (meaningful prompt, short prompt, turn summary, in-flight)', async () => {
   const baseSession = { id: 's-raw', title: '工作日程原型设计讨论', archived: false, running: true }
-  const ws = { id: 'w1', name: 'dsh-pinocchio', path: 'd:/dsh-os' }
+  const ws = { id: 'w1', name: 'dsh-pinocchio', path: 'd:/demo-repo' }
 
   // 1) Meaningful prompt >= 6 chars + cached turn_summaries.summary_200 wins over replyPreview
   const b1 = buildSessionScheduleBlocks({
@@ -263,7 +263,7 @@ await run('Stage 1 phase auto-upgrade, intra-phase silent gap split & trailing r
 
   const blocks = buildSessionScheduleBlocks({
     session: { id: 's-ph', title: '日程迭代', archived: false, running: false },
-    workspace: { id: 'w1', name: 'dsh-pinocchio', path: 'd:/dsh-os' },
+    workspace: { id: 'w1', name: 'dsh-pinocchio', path: 'd:/demo-repo' },
     turns,
     phases,
     gapMinutes: 30,
@@ -314,7 +314,7 @@ await run('Review Focus #2: Fork dedupe by forkAtSeq and NULL-cutoff createdAt f
 await run('isShort flag, union computeDurationStats, visual-bottom packDayBlocks and buildMonthPips', async () => {
   const shortBlocks = buildSessionScheduleBlocks({
     session: { id: 's-short', title: '快问快答', archived: true, running: false },
-    workspace: { id: 'w1', name: 'dsh-pinocchio', path: 'd:/dsh-os' },
+    workspace: { id: 'w1', name: 'dsh-pinocchio', path: 'd:/demo-repo' },
     turns: [
       {
         seq: 1,

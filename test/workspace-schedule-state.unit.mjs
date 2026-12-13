@@ -226,7 +226,7 @@ await run('sorting, visual-bottom packing, duration union, mineral swatches and 
   assert.equal(SCHEDULE_MIN_VISUAL_MINUTES, 40)
   assert.equal(SCHEDULE_WS_SWATCHES.length, 8)
   assert.equal(SCHEDULE_PHASE_TYPES.length, 7)
-  assert.ok(SCHEDULE_WS_SWATCHES.some((s) => s.key === defaultWsSwatchKey('d:/dsh-os')))
+  assert.ok(SCHEDULE_WS_SWATCHES.some((s) => s.key === defaultWsSwatchKey('d:/demo-repo')))
 
   // Null-last updatedAt sorting + Chinese-locale name sorting
   const sortedTime = sortScheduleWorkspaces(
