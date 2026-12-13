@@ -50,6 +50,7 @@ import { shellIcon, shellIconError, stopShellIconWorker } from './lib/shell-icon
 import { readSettings, saveSettings } from './lib/settings.js'
 import { createWallpaperStore } from './lib/wallpapers.js'
 import { createWorkspaceMetricsService } from './lib/workspace-metrics-service.js'
+import { createWorkspaceScheduleService } from './lib/workspace-schedule-service.js'
 import { expandHiddenWithDescendants } from './lib/workspace-metrics.js'
 import { createCardSummaryService } from './lib/card-summary.js'
 import { createNotificationStore } from './lib/notification-store.js'
@@ -322,6 +323,7 @@ let workspaceReady = false
 let workspacePump = null
 /** M9.3 workspace statistics service; recreated on every Host apply. */
 let workspaceMetricsService = null
+let workspaceScheduleService = null
 let cardSummaryService = null
 let notificationStore = null
 let replySummaryService = null
@@ -2853,6 +2855,38 @@ async function dispatch(action, payload) {
     }
     case 'sessionFork': {
       const api = requireSession()
+      let resolvedForkAtSeq =
+        body.atSeq !== undefined && body.atSeq !== null && Number.isFinite(Number(body.atSeq)) && Number(body.atSeq) > 0
+          ? Math.floor(Number(body.atSeq))
+          : null
+      if (resolvedForkAtSeq === null && body.sessionId) {
+        try {
+          if (typeof api.events === 'function') {
+            const latestPage = await api.events(
+              { address: { kind: 'session', sessionId: body.sessionId }, maxMessages: 1 },
+              timeoutSignal(5000),
+            )
+            const records = Array.isArray(latestPage)
+              ? latestPage
+              : Array.isArray(latestPage && latestPage.records)
+                ? latestPage.records
+                : []
+            let maxSeq = 0
+            for (const rec of records) {
+              const s = Math.floor(Number((rec && (rec.seq ?? (rec.event && rec.event.seq))) || 0))
+              if (s > maxSeq) maxSeq = s
+            }
+            if (maxSeq > 0) resolvedForkAtSeq = maxSeq
+          }
+          if (resolvedForkAtSeq === null && typeof api.state === 'function') {
+            const st = await api.state({ sessionId: body.sessionId }, timeoutSignal(5000))
+            const s = Math.floor(Number((st && (st.asOfSeq ?? st.latestSeq)) || 0))
+            if (s > 0) resolvedForkAtSeq = s
+          }
+        } catch {
+          /* Best-effort cutoff seq resolution; never block sessionFork. */
+        }
+      }
       const value = await api.fork({ sessionId: body.sessionId, atSeq: body.atSeq })
       // Optimistically record the forked session as a workspace member so an
       // immediate workspaceSessions/workspacePreview read classifies it as an
@@ -2869,7 +2903,7 @@ async function dispatch(action, payload) {
             .recordFork({
               childSessionId: value.sessionId,
               parentSessionId: body.sessionId,
-              forkAtSeq: body.atSeq ?? null,
+              forkAtSeq: resolvedForkAtSeq,
               isSidechat: false,
             })
             .catch(() => {})
@@ -3126,6 +3160,48 @@ async function dispatch(action, payload) {
         sinceRevision: body.sinceRevision,
         budgetMs: body.budgetMs,
         fileWaitMs: body.fileWaitMs,
+      })
+    }
+    case 'workspaceSchedule': {
+      if (!workspaceManagerActive()) {
+        return {
+          ok: true,
+          available: false,
+          disabled: true,
+          partial: false,
+          syncedCount: 0,
+          totalCandidates: 0,
+          workspaces: [],
+          blocks: [],
+          monthPips: {},
+          revision: 0,
+        }
+      }
+      if (!workspaceScheduleService) throw new Error('workspace schedule 服务不可用')
+      return workspaceScheduleService.getSchedule({
+        rangeStartMs: body.rangeStartMs,
+        rangeEndMs: body.rangeEndMs,
+        monthStartMs: body.monthStartMs,
+        monthEndMs: body.monthEndMs,
+        tzOffsetMin: body.tzOffsetMin,
+        gapMinutes: body.gapMinutes,
+        includeArchived: body.includeArchived !== false,
+        hideShortBlocks: body.hideShortBlocks === true,
+        includeSidechat: body.includeSidechat === true,
+        includeSubagent: body.includeSubagent === true,
+        budgetMs: body.budgetMs,
+      })
+    }
+    case 'workspaceScheduleDetail': {
+      if (!workspaceManagerActive()) {
+        return { ok: true, available: false, disabled: true, session: null, phase: null, turns: [], files: [] }
+      }
+      if (!workspaceScheduleService) throw new Error('workspace schedule 服务不可用')
+      return workspaceScheduleService.getScheduleDetail({
+        sessionId: body.sessionId,
+        startSeq: body.startSeq,
+        endSeq: body.endSeq,
+        phaseId: body.phaseId,
       })
     }
     case 'cardSummaryRequest': {
@@ -4117,6 +4193,11 @@ async function dispatch(action, payload) {
     }
     case 'aiPhaseOrganizeHistory': {
       if (!aiActive() || !aiPhaseService) return { ok: false, error: '阶段整理服务不可用' }
+      const sid = String(body.sessionId || '')
+      const isArchived =
+        Boolean(sid) &&
+        Array.isArray(workspaceSnapshot.archivedSessionIds) &&
+        workspaceSnapshot.archivedSessionIds.includes(sid)
       return aiPhaseService.startOrganizeHistory({
         sessionId: body.sessionId,
         workspaceId: body.workspaceId,
@@ -4125,6 +4206,7 @@ async function dispatch(action, payload) {
         fromTurn: body.fromTurn,
         preserveManualLocks: body.preserveManualLocks !== false,
         includePhases: body.includePhases !== false,
+        allowTailCap: body.allowTailCap === true && isArchived,
       })
     }
     case 'aiPhaseOrganizeStatus': {
@@ -4413,6 +4495,20 @@ export function apply(ctx) {
   } catch (error) {
     appendLog({ event: 'workspace-metrics-start-error', message: String((error && error.message) || error) })
   }
+  workspaceScheduleService = createWorkspaceScheduleService({
+    sessionController: sharedSessionService,
+    workspaceViews: workspaceViewsForMetrics,
+    archivedSessionIds: () => workspaceSnapshot.archivedSessionIds,
+    hiddenSessionIds: allHiddenSessionIds,
+    hiddenPaths: currentHiddenInternalRoots,
+    turnSummaryStore: () => aiTurnSummaryStore,
+    sidechatStore: () => aiSidechatStore,
+    ensureWorkspaces: async () => {
+      startWorkspacePump()
+      await waitWorkspaceBaseline(1200)
+    },
+    onLog: (event) => appendLog(event),
+  })
   supervisorBriefingService = createSupervisorBriefingService({
     llm: () => hostGet('llm'),
     sessionController: sessionService,
@@ -4801,7 +4897,10 @@ function activate(
         /* Best effort. */
       }
       // Only clear the module slot if a newer apply has not replaced it.
-      if (workspaceMetricsService === metricsForActivation) workspaceMetricsService = null
+      if (workspaceMetricsService === metricsForActivation) {
+        workspaceMetricsService = null
+        workspaceScheduleService = null
+      }
     }
     if (balanceForActivation) {
       try {
