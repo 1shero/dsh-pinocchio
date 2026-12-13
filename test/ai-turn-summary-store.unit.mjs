@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import fsp from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { createAiTurnSummaryStore } from '../lib/ai-turn-summary-store.js'
+import { createAiTurnSummaryStore, SCHEDULE_INDEX_SCHEMA_VERSION } from '../lib/ai-turn-summary-store.js'
 
 let passed = 0
 const failures = []
@@ -250,6 +250,165 @@ try {
       })
       assert.equal(newHit.size, 1)
       assert.equal(newHit.get(2).title22, '清空后的新数据')
+    } finally {
+      await store.close()
+    }
+  })
+
+  await run('schedule index: replace, window query, batch phases/summaries/forks, purge and reset', async () => {
+    assert.equal(SCHEDULE_INDEX_SCHEMA_VERSION, 1)
+    const dir = path.join(root, 'schedule-index')
+    const store = createAiTurnSummaryStore({ getSummaryDir: async () => dir })
+    try {
+      const manyFiles = Array.from({ length: 20 }, (_, i) => `src/file-${i}.js`)
+      await store.replaceScheduleSessionTurns({
+        sessionId: 'sched-s1',
+        workspaceKey: 'd:/proj-a',
+        asOfSeq: 40,
+        hasInFlight: false,
+        turns: [
+          {
+            seq: 10,
+            startSeq: 9,
+            endSeq: 10,
+            turn: 1,
+            startTs: 1700000000000,
+            endTs: 1700000600000,
+            userPreview: '  第一轮   需求  ' + '字'.repeat(200),
+            replyPreview: '  第一轮回复  ' + '答'.repeat(300),
+            fileCount: 20,
+            files: manyFiles.concat(['src/file-0.js']),
+            isInFlight: false,
+          },
+          {
+            seq: 40,
+            startSeq: 38,
+            endSeq: 40,
+            turn: 2,
+            startTs: 1700003600000,
+            endTs: 1700004200000,
+            userPreview: '第二轮排查问题',
+            replyPreview: '第二轮修复完成',
+            files: ['src/app.js'],
+            isInFlight: false,
+          },
+        ],
+      })
+      await store.replaceScheduleSessionTurns({
+        sessionId: 'sched-s2',
+        workspaceKey: 'd:/proj-b',
+        asOfSeq: 12,
+        hasInFlight: true,
+        turns: [
+          {
+            seq: 12,
+            startSeq: 11,
+            endSeq: 12,
+            turn: 1,
+            startTs: 1700007200000,
+            endTs: 1700007500000,
+            userPreview: '正在运行任务',
+            replyPreview: '',
+            files: [],
+            isInFlight: true,
+          },
+        ],
+      })
+
+      const metas = await store.getScheduleSessionMetas(['sched-s1', 'sched-s2', 'missing'])
+      assert.equal(metas.size, 2)
+      const m1 = metas.get('sched-s1')
+      assert.equal(m1.asOfSeq, 40)
+      assert.equal(m1.turnCount, 2)
+      assert.equal(m1.minTs, 1700000000000)
+      assert.equal(m1.maxTs, 1700004200000)
+      assert.equal(m1.hasInFlight, false)
+      assert.equal(m1.schemaVersion, 1)
+      assert.equal(metas.get('sched-s2').hasInFlight, true)
+
+      // Window overlaps turn 1 of sched-s1 only
+      const win1 = await store.getScheduleTurnsInWindow({
+        sessionIds: ['sched-s1', 'sched-s2'],
+        startMs: 1700000500000,
+        endMs: 1700001000000,
+      })
+      assert.equal(win1.length, 1)
+      assert.equal(win1[0].sessionId, 'sched-s1')
+      assert.equal(win1[0].seq, 10)
+      assert.ok(Array.from(win1[0].userPreview).length <= 160)
+      assert.ok(Array.from(win1[0].replyPreview).length <= 240)
+      assert.equal(win1[0].files.length, 16)
+      assert.equal(win1[0].fileCount, 20)
+
+      // Batch phases (v2 only, excludes legacy v1), summaries and forks
+      await store.replacePhasesInRange({
+        sessionId: 'sched-s1',
+        fromSeq: 1,
+        toSeq: 50,
+        phases: [
+          {
+            phaseId: 'ph-1',
+            ordinal: 1,
+            startTurn: 1,
+            endTurn: 2,
+            startSeq: 9,
+            endSeq: 40,
+            phaseType: 'implement',
+            title18: '完成核心实现',
+            oneLine36: '完成两轮核心开发',
+            recap200: '完整总结',
+            schemaVersion: 2,
+          },
+        ],
+      })
+      await store.upsertSummary({
+        sessionId: 'sched-s1',
+        seq: 40,
+        turn: 2,
+        answerHash: 'ah40',
+        promptHash: 'ph40',
+        title22: '修复并验证通过',
+        summary200: '第二轮缓存摘要200字内容',
+        modelId: 'flash',
+      })
+      await store.recordFork({
+        childSessionId: 'sched-s2',
+        parentSessionId: 'sched-s1',
+        forkAtSeq: 10,
+        isSidechat: false,
+      })
+
+      const phasesMap = await store.getScheduleSessionsPhases(['sched-s1', 'sched-s2'])
+      assert.equal(phasesMap.get('sched-s1').length, 1)
+      assert.equal(phasesMap.get('sched-s1')[0].title18, '完成核心实现')
+      assert.equal(phasesMap.has('sched-s2'), false)
+
+      const sumMap = await store.getScheduleSessionsSummaries(['sched-s1', 'sched-s2'])
+      assert.equal(sumMap.get('sched-s1').get(40).summary200, '第二轮缓存摘要200字内容')
+
+      const forkMap = await store.getScheduleForkMap(['sched-s1', 'sched-s2'])
+      assert.equal(forkMap.has('sched-s1'), false)
+      assert.equal(forkMap.get('sched-s2').parentSessionId, 'sched-s1')
+      assert.equal(forkMap.get('sched-s2').forkAtSeq, 10)
+      assert.equal(forkMap.get('sched-s2').isSidechat, false)
+
+      // purgeSessionsData deletes schedule rows for sched-s1 only
+      await store.purgeSessionsData(['sched-s1'])
+      const afterPurgeMetas = await store.getScheduleSessionMetas(['sched-s1', 'sched-s2'])
+      assert.equal(afterPurgeMetas.has('sched-s1'), false)
+      assert.equal(afterPurgeMetas.has('sched-s2'), true)
+      const afterPurgeTurns = await store.getScheduleTurnsInWindow({
+        sessionIds: ['sched-s1', 'sched-s2'],
+        startMs: 1700000000000,
+        endMs: 1700009000000,
+      })
+      assert.equal(afterPurgeTurns.length, 1)
+      assert.equal(afterPurgeTurns[0].sessionId, 'sched-s2')
+
+      // reset() clears all schedule index rows cleanly
+      await store.reset()
+      const afterResetMetas = await store.getScheduleSessionMetas(['sched-s1', 'sched-s2'])
+      assert.equal(afterResetMetas.size, 0)
     } finally {
       await store.close()
     }
