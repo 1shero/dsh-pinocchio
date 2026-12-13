@@ -1,0 +1,442 @@
+// Unit tests for Workspace Schedule UI components (Task 8) using minimal fake-React tree walker.
+import assert from 'node:assert/strict'
+import { DEFAULT_WORKSPACE_SCHEDULE_UI } from '../src/supervisor/workspace-schedule-state.js'
+import { createWorkspaceScheduleView } from '../src/supervisor/workspace-schedule-view.js'
+
+let passed = 0
+const failures = []
+
+async function run(name, fn) {
+  try {
+    await fn()
+    passed += 1
+  } catch (err) {
+    failures.push(`${name}: ${err && err.stack ? err.stack : String(err)}`)
+  }
+}
+
+const h = (type, props, ...children) => ({
+  type,
+  props: props || {},
+  children: children.flat(Infinity).filter((c) => c !== null && c !== undefined && c !== false),
+})
+
+function createFakeReact() {
+  let stateIdx = 0
+  let refIdx = 0
+  const state = []
+  const refs = []
+  const cleanups = []
+  return {
+    api: {
+      useState(initial) {
+        const at = stateIdx
+        stateIdx += 1
+        if (!(at in state)) state[at] = typeof initial === 'function' ? initial() : initial
+        return [
+          state[at],
+          (next) => {
+            state[at] = typeof next === 'function' ? next(state[at]) : next
+          },
+        ]
+      },
+      useRef(initial) {
+        const at = refIdx
+        refIdx += 1
+        if (!(at in refs)) refs[at] = { current: initial }
+        return refs[at]
+      },
+      useMemo(factory) {
+        return factory()
+      },
+      useCallback(fn) {
+        return fn
+      },
+      useEffect(fn) {
+        const c = fn()
+        if (typeof c === 'function') cleanups.push(c)
+      },
+      useLayoutEffect(fn) {
+        const c = fn()
+        if (typeof c === 'function') cleanups.push(c)
+      },
+    },
+    reset() {
+      stateIdx = 0
+      refIdx = 0
+    },
+    dispose() {
+      while (cleanups.length) {
+        const c = cleanups.pop()
+        try {
+          c()
+        } catch {
+          /* ignore */
+        }
+      }
+    },
+  }
+}
+
+function expandTree(node, subReactPool) {
+  if (!node || typeof node !== 'object') return node
+  if (typeof node.type === 'function') {
+    const key = node.type.name || 'anon'
+    if (!subReactPool.has(key)) subReactPool.set(key, createFakeReact())
+    const rendered = node.type(node.props)
+    return expandTree(rendered, subReactPool)
+  }
+  return {
+    type: node.type,
+    props: node.props || {},
+    children: (node.children || []).map((c) => expandTree(c, subReactPool)),
+  }
+}
+
+function walk(node, out = []) {
+  if (!node || typeof node !== 'object') return out
+  out.push(node)
+  for (const child of node.children || []) walk(child, out)
+  return out
+}
+
+function textOf(node) {
+  if (node == null || typeof node === 'boolean') return ''
+  if (typeof node === 'string' || typeof node === 'number') return String(node)
+  return (node.children || []).map(textOf).join('')
+}
+
+function hasClass(node, cls) {
+  const cn = String((node && node.props && node.props.className) || '')
+  return cn.split(/\s+/).includes(cls)
+}
+
+const sampleFixture = {
+  ok: true,
+  available: true,
+  partial: false,
+  syncedCount: 3,
+  totalCandidates: 3,
+  revision: 1,
+  workspaces: [
+    { id: 'w1', path: 'D:\\dsh-os', name: 'dsh-pinocchio', createdAt: 1700000000000, updatedAt: 1700005000000 },
+    { id: 'w2', path: 'D:\\docs', name: 'design-notes', createdAt: 1700000000000, updatedAt: 1700004000000 },
+    { id: 'w3', path: 'D:\\idle', name: 'archived-repo', createdAt: 1690000000000, updatedAt: 1690001000000 },
+  ],
+  blocks: [
+    {
+      id: 'b-main',
+      groupKey: 's1:phase:p1',
+      kind: 'phase',
+      workspaceId: 'w1',
+      workspaceName: 'dsh-pinocchio',
+      workspacePath: 'D:\\dsh-os',
+      sessionId: 's1',
+      sessionTitle: '工作日程 V1 开发',
+      archived: false,
+      isLive: false,
+      isSidechat: false,
+      isSubagent: false,
+      forkInfo: null,
+      phaseId: 'p1',
+      phaseType: 'implement',
+      title: '完成 Fantastical 平铺卡片',
+      snippet: '实现 0px 方角事件块与窄卡容器查询',
+      date: '2026-12-13',
+      startTs: Date.parse('2026-12-13T10:00:00+08:00'),
+      endTs: Date.parse('2026-12-13T11:30:00+08:00'),
+      startMin: 600,
+      endMin: 690,
+      durationMin: 90,
+      turnCount: 4,
+      firstTurn: 1,
+      firstSeq: 10,
+      startSeq: 9,
+      endSeq: 40,
+      fileCount: 3,
+      partIdx: 1,
+      partTotal: 1,
+      isShort: false,
+    },
+    {
+      id: 'b-overlap-arch',
+      groupKey: 's2:raw:1',
+      kind: 'raw',
+      workspaceId: 'w2',
+      workspaceName: 'design-notes',
+      workspacePath: 'D:\\docs',
+      sessionId: 's2',
+      sessionTitle: '已归档文档评审',
+      archived: true,
+      isLive: false,
+      isSidechat: false,
+      isSubagent: false,
+      forkInfo: null,
+      phaseId: null,
+      phaseType: 'none',
+      title: '评审日程交互细节并定稿',
+      snippet: '已确认 42px 双行最小高度与无空隙侧栏',
+      date: '2026-12-13',
+      startTs: Date.parse('2026-12-13T11:00:00+08:00'),
+      endTs: Date.parse('2026-12-13T11:45:00+08:00'),
+      startMin: 660,
+      endMin: 705,
+      durationMin: 45,
+      turnCount: 2,
+      firstTurn: 1,
+      firstSeq: 5,
+      startSeq: 4,
+      endSeq: 12,
+      fileCount: 1,
+      partIdx: 1,
+      partTotal: 1,
+      isShort: false,
+    },
+    {
+      id: 'b-night',
+      groupKey: 's3:raw:1',
+      kind: 'raw',
+      workspaceId: 'w1',
+      workspaceName: 'dsh-pinocchio',
+      workspacePath: 'D:\\dsh-os',
+      sessionId: 's3',
+      sessionTitle: '深夜构建脚本',
+      archived: false,
+      isLive: false,
+      isSidechat: true,
+      isSubagent: false,
+      forkInfo: { parentSessionId: 's1', parentTitle: '工作日程 V1 开发', forkAtSeq: 10 },
+      phaseId: null,
+      phaseType: 'none',
+      title: '排查午夜构建超时问题',
+      snippet: '调整打包预算参数',
+      date: '2026-12-13',
+      startTs: Date.parse('2026-12-13T22:10:00+08:00'),
+      endTs: Date.parse('2026-12-13T22:40:00+08:00'),
+      startMin: 1330,
+      endMin: 1360,
+      durationMin: 30,
+      turnCount: 1,
+      firstTurn: 1,
+      firstSeq: 20,
+      startSeq: 19,
+      endSeq: 20,
+      fileCount: 0,
+      partIdx: 1,
+      partTotal: 1,
+      isShort: false,
+    },
+  ],
+  monthPips: {
+    '2026-12-13': [
+      { workspaceId: 'w1', phaseType: 'implement' },
+      { workspaceId: 'w2', phaseType: 'none' },
+    ],
+  },
+}
+
+await run('toolbar omits inline parallel text, keeps tooltip breakdown & .fm-sched-net-lbl; sidebar renders mini-month, agenda & dock', async () => {
+  const fakeReact = createFakeReact()
+  const view = createWorkspaceScheduleView({
+    h,
+    React: fakeReact.api,
+    rpc: null,
+    now: () => Date.parse('2026-12-13T15:54:00+08:00'),
+  })
+  const ui = Object.assign({}, DEFAULT_WORKSPACE_SCHEDULE_UI, { sideTab: 'agenda' })
+  fakeReact.reset()
+  const tree = expandTree(
+    view.WorkspaceScheduleView({
+      snapshot: { scheduleFixture: sampleFixture },
+      theme: 'glass',
+      scheduleUi: ui,
+      onUpdateScheduleUi: () => {},
+    }),
+    new Map(),
+  )
+  const nodes = walk(tree)
+
+  // Toolbar net stat: no inline '· 并行', tooltip has breakdown, label wrapped in .fm-sched-net-lbl
+  const netStat = nodes.find((n) => hasClass(n, 'fm-sched-net-stat'))
+  assert.ok(netStat, 'must render .fm-sched-net-stat')
+  assert.equal(textOf(netStat).includes('并行'), false, 'toolbar must NOT display inline 并行 text')
+  assert.ok(String(netStat.props.title || '').includes('并行'), 'tooltip must retain parallel breakdown')
+  assert.ok(nodes.some((n) => hasClass(n, 'fm-sched-net-lbl') && textOf(n).includes('净投入')), 'must wrap 净投入 in .fm-sched-net-lbl')
+
+  // Mini-month coral-red year, range capsule, focus circle, agenda sticky header, bottom dock
+  assert.ok(nodes.some((n) => hasClass(n, 'fm-sched-mini-year') && textOf(n) === '2026'))
+  assert.ok(nodes.some((n) => hasClass(n, 'fm-sched-mini-day') && hasClass(n, 'range-start')))
+  assert.ok(nodes.some((n) => hasClass(n, 'fm-sched-mini-day') && hasClass(n, 'is-focused')))
+  assert.ok(nodes.some((n) => hasClass(n, 'fm-sched-agenda-head') && textOf(n).includes('今天')))
+  assert.ok(nodes.some((n) => hasClass(n, 'fm-sched-dock') && textOf(n).includes('清单') && textOf(n).includes('筛选')))
+
+  // Flat event cards: turn badge omitted by default, end-time wrapped in .fm-sched-ev-time-end, night banner shown
+  assert.ok(nodes.some((n) => hasClass(n, 'fm-sched-ev')))
+  assert.equal(nodes.some((n) => hasClass(n, 'fm-sched-ev-turn-pill')), false, 'showTurnBadge defaults to false')
+  assert.ok(nodes.some((n) => hasClass(n, 'fm-sched-ev-time-end')), 'end time must be wrapped in .fm-sched-ev-time-end')
+  assert.ok(nodes.some((n) => hasClass(n, 'fm-sched-now-lbl')), 'flat red gutter now label must render on today')
+  assert.ok(nodes.some((n) => hasClass(n, 'fm-sched-night-banner')), 'night banner must appear when blocks fall outside 08-20')
+
+  fakeReact.dispose()
+})
+
+await run('filter tab shows sort icon, active-only workspaces by default (w1 & w2, hiding idle w3), and showTurnBadge=true shows badge', async () => {
+  const fakeReact = createFakeReact()
+  const view = createWorkspaceScheduleView({
+    h,
+    React: fakeReact.api,
+    rpc: null,
+    now: () => Date.parse('2026-12-13T15:54:00+08:00'),
+  })
+  const ui = Object.assign({}, DEFAULT_WORKSPACE_SCHEDULE_UI, {
+    sideTab: 'filter',
+    wsShowAll: false,
+    showTurnBadge: true,
+  })
+  fakeReact.reset()
+  const tree = expandTree(
+    view.WorkspaceScheduleView({
+      snapshot: { scheduleFixture: sampleFixture },
+      theme: 'solid',
+      scheduleUi: ui,
+      onUpdateScheduleUi: () => {},
+    }),
+    new Map(),
+  )
+  const nodes = walk(tree)
+
+  assert.ok(nodes.some((n) => n.props['aria-label'] === '排序工作区'), 'must render monochrome sort icon button')
+  assert.ok(nodes.some((n) => n.props['data-fm-sched-action'] === 'ws-show-all' && textOf(n).includes('显示全部')))
+  const wsRows = nodes.filter((n) => hasClass(n, 'fm-sched-ws-row'))
+  assert.equal(wsRows.length, 2, 'wsShowAll=false must show only active workspaces w1 & w2')
+  assert.equal(
+    wsRows.some((r) => textOf(r).includes('archived-repo')),
+    false,
+    'idle w3 must be hidden when wsShowAll=false',
+  )
+  assert.ok(nodes.some((n) => hasClass(n, 'fm-sched-ev-turn-pill') && textOf(n).includes('轮')), 'showTurnBadge=true must render turn badge')
+
+  fakeReact.dispose()
+})
+
+await run('clicking block opens directional detail popover (no close ×, chaptering allowTailCap, true archive) and consumeEscape closes in priority order', async () => {
+  const fakeReact = createFakeReact()
+  const rpcCalls = []
+  const archiveCalls = []
+  const unarchiveCalls = []
+  const view = createWorkspaceScheduleView({
+    h,
+    React: fakeReact.api,
+    rpc: async (action, payload) => {
+      rpcCalls.push({ action, payload })
+      if (action === 'workspaceScheduleDetail') {
+        return {
+          ok: true,
+          session: { id: payload.sessionId, title: '已归档文档评审', archived: true, totalTurns: 60 },
+          phase: null,
+          turns: [{ seq: 5, turn: 1, startTs: 0, endTs: 0, userText: '评审交互细节', replyPreview: '确认方案', hasTurnSummary: false, isInFlight: false, files: ['doc.md'] }],
+          files: ['doc.md'],
+        }
+      }
+      if (action === 'aiPhaseOrganizeHistory') return { ok: true, job: { status: 'done', addedCount: 1 } }
+      return { ok: true }
+    },
+    now: () => Date.parse('2026-12-13T15:54:00+08:00'),
+  })
+
+  const renderWithProps = () => {
+    fakeReact.reset()
+    return expandTree(
+      view.WorkspaceScheduleView({
+        snapshot: { scheduleFixture: sampleFixture },
+        theme: 'glass',
+        scheduleUi: DEFAULT_WORKSPACE_SCHEDULE_UI,
+        onUpdateScheduleUi: () => {},
+        onArchiveSession: (sid) => archiveCalls.push(sid),
+        onUnarchiveSession: (sid) => unarchiveCalls.push(sid),
+      }),
+      new Map(),
+    )
+  }
+
+  // Click archived raw block b-overlap-arch
+  let tree = renderWithProps()
+  const archCard = walk(tree).find((n) => n.props['data-fm-sched-block-id'] === 'b-overlap-arch')
+  assert.ok(archCard)
+  archCard.props.onClick({ stopPropagation() {}, clientX: 200, currentTarget: { getBoundingClientRect: () => ({ left: 100, right: 280, top: 120, bottom: 180 }) } })
+
+  // Re-render to inspect open detail popover
+  tree = renderWithProps()
+  const nodes = walk(tree)
+  const pop = nodes.find((n) => hasClass(n, 'fm-sched-detail-pop'))
+  assert.ok(pop, 'detail popover must open on block click')
+  assert.equal(nodes.some((n) => n.props['data-fm-sched-action'] === 'close-detail'), false, 'popover must NOT have top-right close × button')
+  assert.ok(nodes.some((n) => hasClass(n, 'fm-sched-pop-caret')), 'popover must render directional caret')
+  assert.ok(nodes.some((n) => hasClass(n, 'fm-sched-kv-grid')), 'popover must render 2-column Fantastical metadata table')
+
+  // Trigger chaptering on archived block -> passes allowTailCap: true
+  const orgBtn = nodes.find((n) => n.props['data-fm-sched-action'] === 'organize-phases')
+  assert.ok(orgBtn, 'ordinary archived block must show 为此会话划分章节')
+  orgBtn.props.onClick()
+  await new Promise((r) => setTimeout(r, 5))
+  const orgCall = rpcCalls.find((c) => c.action === 'aiPhaseOrganizeHistory')
+  assert.ok(orgCall && orgCall.payload.allowTailCap === true, 'archived session must pass allowTailCap: true')
+
+  // Trigger unarchive button on archived block -> calls true onUnarchiveSession
+  const unarchBtn = nodes.find((n) => n.props['data-fm-sched-action'] === 'unarchive-session')
+  assert.ok(unarchBtn)
+  unarchBtn.props.onClick()
+  assert.deepEqual(unarchiveCalls, ['s2'])
+
+  // Open Options popover -> first consumeEscape closes options, second closes detail, third returns false
+  const optsBtn = nodes.find((n) => n.props['data-fm-sched-action'] === 'options')
+  optsBtn.props.onClick()
+  tree = renderWithProps()
+  assert.equal(view.consumeEscape(), true, '1st Escape closes options popover')
+  tree = renderWithProps()
+  assert.ok(walk(tree).some((n) => hasClass(n, 'fm-sched-detail-pop')), 'detail popover stays open after closing options')
+  assert.equal(view.consumeEscape(), true, '2nd Escape closes detail popover')
+  tree = renderWithProps()
+  assert.equal(walk(tree).some((n) => hasClass(n, 'fm-sched-detail-pop')), false)
+  assert.equal(view.consumeEscape(), false, '3rd Escape bubbles to shell')
+
+  // Sidechat block (22:10 night block clicked from agenda list) hides 为此会话划分章节
+  const scAgenda = walk(tree).find((n) => n.props['data-fm-sched-agenda-id'] === 'b-night')
+  assert.ok(scAgenda, 'night sidechat block must appear in sidebar agenda list')
+  scAgenda.props.onClick({ stopPropagation() {}, clientX: 200, currentTarget: { getBoundingClientRect: () => ({ left: 100, right: 280, top: 120, bottom: 180 }) } })
+  tree = renderWithProps()
+  assert.ok(walk(tree).some((n) => hasClass(n, 'fm-sched-detail-pop')), 'clicking agenda item must open detail popover')
+  assert.equal(walk(tree).some((n) => n.props['data-fm-sched-action'] === 'organize-phases'), false, 'sidechat must hide chaptering CTA')
+
+  fakeReact.dispose()
+})
+
+await run('disabled RPC response renders clean degraded notice without throwing', async () => {
+  const fakeReact = createFakeReact()
+  const view = createWorkspaceScheduleView({
+    h,
+    React: fakeReact.api,
+    rpc: null,
+    now: () => Date.parse('2026-12-13T15:54:00+08:00'),
+  })
+  fakeReact.reset()
+  const tree = expandTree(
+    view.WorkspaceScheduleView({
+      snapshot: { scheduleFixture: { ok: true, available: false, disabled: true, blocks: [], workspaces: [], monthPips: {} } },
+      theme: 'glass',
+      scheduleUi: DEFAULT_WORKSPACE_SCHEDULE_UI,
+      onUpdateScheduleUi: () => {},
+    }),
+    new Map(),
+  )
+  const nodes = walk(tree)
+  assert.ok(nodes.some((n) => hasClass(n, 'fm-sched-disabled')), 'must render clean degraded notice when component disabled')
+  fakeReact.dispose()
+})
+
+if (failures.length > 0) {
+  console.error(`workspace-schedule-ui.unit.mjs FAILED (${passed} passed, ${failures.length} failed):`)
+  for (const f of failures) console.error(' -', f)
+  process.exit(1)
+}
+console.log(`workspace-schedule-ui.unit.mjs PASS (${passed} cases)`)

@@ -1,0 +1,1294 @@
+/**
+ * Fantastical-grade Workspace Schedule Main View (`src/supervisor/workspace-schedule-view.js`).
+ *
+ * Layer 2 (`supervisor`), zero module-level mutable state, imports strictly inside `src/`.
+ * Coordinates:
+ * - 3-group floating glass toolbar (`< 今天 >` nowrap, tooltip-only parallel breakdown, `.fm-sched-net-lbl`);
+ * - Scroll-linked sidebar (`renderScheduleSidebar`) with fixed 1/3/7-day bucket snapping;
+ * - Editorial flat time grid (`0px` square `42px` cards, flush `2.5px` left bar, `@container` narrow cascade);
+ * - Anchored directional detail popover (`renderSchedulePopover`) with scroll & agenda-focus auto-close;
+ * - 15s visibility-gated polling + `partial: true` 300ms continuation + monotonic request seq guard;
+ * - `consumeEscape()` strict priority cascade.
+ */
+import {
+  SCHEDULE_MIN_BLOCK_PX,
+  SCHEDULE_PHASE_TYPES,
+  SCHEDULE_PX_PER_HOUR,
+  computeDurationStats,
+  computePopoverPosition,
+  computeRequestWindowMs,
+  filterScheduleBlocks,
+  formatDurationLabel,
+  formatMinuteHHMM,
+  formatRangeTitle,
+  formatWeekdayZh,
+  get3DayBucketEnd,
+  getActiveWorkspaceIdsInWindow,
+  getMonthGridDates,
+  getVisibleDates,
+  packDayBlocks,
+  resolveWsSwatchKey,
+  shiftIsoDate,
+  toLocalIsoDate,
+} from './workspace-schedule-model.js'
+import { DEFAULT_WORKSPACE_SCHEDULE_UI } from './workspace-schedule-state.js'
+import { renderScheduleSidebar } from './workspace-schedule-sidebar.js'
+import { renderSchedulePopover } from './workspace-schedule-popover.js'
+
+const PHASE_LABEL_MAP = Object.freeze(
+  SCHEDULE_PHASE_TYPES.reduce((acc, item) => {
+    acc[item.key] = item.label
+    return acc
+  }, {}),
+)
+const DAY_START_NORMAL = 8 * 60
+const DAY_END_NORMAL = 20 * 60
+const POLL_INTERVAL_MS = 15000
+const PARTIAL_CONTINUE_MS = 300
+const DOUBLE_CLICK_MS = 380
+
+function tzGmtLabel() {
+  const offMin = -new Date().getTimezoneOffset()
+  const sign = offMin >= 0 ? '+' : '-'
+  const absH = Math.floor(Math.abs(offMin) / 60)
+  return `GMT${sign}${absH}`
+}
+
+function isoYearMonth(iso) {
+  const m = /^(\d{4})-(\d{2})-\d{2}$/.exec(String(iso || ''))
+  if (!m) {
+    const d = new Date()
+    return { year: d.getFullYear(), month0: d.getMonth() }
+  }
+  return { year: Number(m[1]), month0: Number(m[2]) - 1 }
+}
+
+function renderSidebarToggleIcon(h) {
+  return h(
+    'svg',
+    { width: 14, height: 14, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': 'true' },
+    h('rect', { x: 2, y: 3, width: 12, height: 10, rx: 2, stroke: 'currentColor', strokeWidth: 1.4 }),
+    h('line', { x1: 6, y1: 3, x2: 6, y2: 13, stroke: 'currentColor', strokeWidth: 1.4 }),
+  )
+}
+
+function renderSearchIcon(h) {
+  return h(
+    'svg',
+    { width: 12, height: 12, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': 'true' },
+    h('circle', { cx: 7, cy: 7, r: 4.5, stroke: 'currentColor', strokeWidth: 1.5 }),
+    h('path', { d: 'M10.5 10.5L14 14', stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round' }),
+  )
+}
+
+export function createWorkspaceScheduleView(deps = {}) {
+  const h = deps.h
+  const React = deps.React
+  const rpc = typeof deps.rpc === 'function' ? deps.rpc : null
+  const nowFn = typeof deps.now === 'function' ? deps.now : () => Date.now()
+
+  // Factory-scoped closure handle for shell Escape priority cascade (zero module-level state).
+  let currentEscapeHandler = null
+
+  function consumeEscape() {
+    if (typeof currentEscapeHandler === 'function') {
+      return currentEscapeHandler() === true
+    }
+    return false
+  }
+
+  function WorkspaceScheduleView(props) {
+    const snapshot = props.snapshot || {}
+    const scheduleUi = Object.assign({}, DEFAULT_WORKSPACE_SCHEDULE_UI, props.scheduleUi || {})
+    const onUpdateScheduleUi = typeof props.onUpdateScheduleUi === 'function' ? props.onUpdateScheduleUi : () => {}
+    const onFocusWorkspace = typeof props.onFocusWorkspace === 'function' ? props.onFocusWorkspace : null
+    const onJumpToSessionTurn = typeof props.onJumpToSessionTurn === 'function' ? props.onJumpToSessionTurn : null
+    const onOpenSidechat = typeof props.onOpenSidechat === 'function' ? props.onOpenSidechat : null
+    const onOpenSubagent = typeof props.onOpenSubagent === 'function' ? props.onOpenSubagent : null
+    const onAttachRef = typeof props.onAttachRef === 'function' ? props.onAttachRef : null
+    const onArchiveSession = typeof props.onArchiveSession === 'function' ? props.onArchiveSession : null
+    const onUnarchiveSession = typeof props.onUnarchiveSession === 'function' ? props.onUnarchiveSession : null
+    const onRefreshWorkspaces = typeof props.onRefreshWorkspaces === 'function' ? props.onRefreshWorkspaces : null
+
+    const todayIso = toLocalIsoDate(nowFn())
+    const todayYM = isoYearMonth(todayIso)
+
+    const [anchorDate, setAnchorDate] = React.useState(todayIso)
+    const [focusedDate, setFocusedDate] = React.useState(todayIso)
+    const [miniYear, setMiniYear] = React.useState(todayYM.year)
+    const [miniMonth, setMiniMonth] = React.useState(todayYM.month0)
+    const [queryDraft, setQueryDraft] = React.useState('')
+    const [query, setQuery] = React.useState('')
+    const [visibleWorkspaces, setVisibleWorkspaces] = React.useState({})
+    const [visiblePhases, setVisiblePhases] = React.useState({})
+    const [optionsOpen, setOptionsOpen] = React.useState(false)
+    const [sortOpen, setSortOpen] = React.useState(false)
+    const [swatchOpenFor, setSwatchOpenFor] = React.useState('')
+    const [hoveredGroupKey, setHoveredGroupKey] = React.useState('')
+
+    // Detail popover state
+    const [selectedBlockId, setSelectedBlockId] = React.useState('')
+    const [popoverPos, setPopoverPos] = React.useState(null)
+    const [popoverDragged, setPopoverDragged] = React.useState(false)
+    const [detailState, setDetailState] = React.useState({ blockId: '', data: null, loading: false, error: '' })
+    const [organizeJob, setOrganizeJob] = React.useState(null)
+    const [localRefreshSeq, setLocalRefreshSeq] = React.useState(0)
+
+    // Schedule data state
+    const [scheduleData, setScheduleData] = React.useState(() =>
+      snapshot.scheduleFixture
+        ? snapshot.scheduleFixture
+        : {
+            ok: true,
+            available: true,
+            disabled: false,
+            partial: false,
+            syncedCount: 0,
+            totalCandidates: 0,
+            workspaces: [],
+            blocks: [],
+            monthPips: {},
+            revision: 0,
+          },
+    )
+    const [loading, setLoading] = React.useState(false)
+
+    // Refs (zero module-level mutable state)
+    const stageRef = React.useRef(null)
+    const calScrollRef = React.useRef(null)
+    const agendaScrollRef = React.useRef(null)
+    const reqSeqRef = React.useRef(0)
+    const detailReqSeqRef = React.useRef(0)
+    const composingRef = React.useRef(false)
+    const lastBlockClickRef = React.useRef({ id: '', ts: 0 })
+    const programmaticAgendaScrollUntilRef = React.useRef(0)
+    const programmaticGridScrollUntilRef = React.useRef(0)
+    const partialTimerRef = React.useRef(null)
+    const orgPollTimerRef = React.useRef(null)
+
+    const effectiveData = snapshot.scheduleFixture ? snapshot.scheduleFixture : scheduleData
+    const visibleDates = getVisibleDates(anchorDate, scheduleUi.span, todayIso)
+    const visibleDatesKey = visibleDates.join(',')
+
+    const patchUi = (partial) => {
+      onUpdateScheduleUi(Object.assign({}, scheduleUi, partial))
+    }
+
+    const dismissDetailPopover = () => {
+      setSelectedBlockId('')
+      setPopoverPos(null)
+      setPopoverDragged(false)
+      setDetailState({ blockId: '', data: null, loading: false, error: '' })
+      setOrganizeJob(null)
+      lastBlockClickRef.current = { id: '', ts: 0 }
+      if (orgPollTimerRef.current) {
+        clearTimeout(orgPollTimerRef.current)
+        orgPollTimerRef.current = null
+      }
+    }
+
+    // Register Escape handler in strict priority order
+    currentEscapeHandler = () => {
+      if (optionsOpen || sortOpen || swatchOpenFor) {
+        setOptionsOpen(false)
+        setSortOpen(false)
+        setSwatchOpenFor('')
+        return true
+      }
+      if (selectedBlockId) {
+        dismissDetailPopover()
+        return true
+      }
+      return false
+    }
+
+    // Cleanup Escape handler and timers on unmount
+    React.useEffect(
+      () => () => {
+        currentEscapeHandler = null
+        if (partialTimerRef.current) clearTimeout(partialTimerRef.current)
+        if (orgPollTimerRef.current) clearTimeout(orgPollTimerRef.current)
+      },
+      [],
+    )
+
+    // Fetch Host schedule data (skipped when fixture supplied or rpc absent)
+    React.useEffect(() => {
+      if (snapshot.scheduleFixture || !rpc) return undefined
+      let disposed = false
+      const win = computeRequestWindowMs(visibleDates, miniYear, miniMonth)
+
+      const fetchOnce = () => {
+        if (disposed) return
+        const seq = reqSeqRef.current + 1
+        reqSeqRef.current = seq
+        setLoading(true)
+        Promise.resolve(
+          rpc('workspaceSchedule', {
+            rangeStartMs: win.rangeStartMs,
+            rangeEndMs: win.rangeEndMs,
+            monthStartMs: win.monthStartMs,
+            monthEndMs: win.monthEndMs,
+            tzOffsetMin: win.tzOffsetMin,
+            gapMinutes: scheduleUi.gapMinutes,
+            includeArchived: scheduleUi.includeArchived,
+            hideShortBlocks: scheduleUi.hideShortBlocks,
+            includeSidechat: scheduleUi.includeSidechat,
+            includeSubagent: scheduleUi.includeSubagent,
+            budgetMs: 1500,
+          }),
+        )
+          .then((res) => {
+            if (disposed || seq !== reqSeqRef.current) return
+            setLoading(false)
+            if (res && typeof res === 'object') {
+              setScheduleData(res)
+              if (res.partial === true) {
+                if (partialTimerRef.current) clearTimeout(partialTimerRef.current)
+                partialTimerRef.current = setTimeout(() => {
+                  partialTimerRef.current = null
+                  fetchOnce()
+                }, PARTIAL_CONTINUE_MS)
+              }
+            }
+          })
+          .catch(() => {
+            if (!disposed && seq === reqSeqRef.current) setLoading(false)
+          })
+      }
+
+      fetchOnce()
+
+      const timer =
+        typeof setInterval === 'function'
+          ? setInterval(() => {
+              if (typeof document !== 'undefined' && document.hidden) return
+              fetchOnce()
+            }, POLL_INTERVAL_MS)
+          : null
+
+      return () => {
+        disposed = true
+        if (partialTimerRef.current) {
+          clearTimeout(partialTimerRef.current)
+          partialTimerRef.current = null
+        }
+        if (timer) clearInterval(timer)
+      }
+    }, [
+      visibleDatesKey,
+      miniYear,
+      miniMonth,
+      scheduleUi.gapMinutes,
+      scheduleUi.includeArchived,
+      scheduleUi.hideShortBlocks,
+      scheduleUi.includeSidechat,
+      scheduleUi.includeSubagent,
+      props.refreshToken,
+      localRefreshSeq,
+    ])
+
+    // Scroll sidebar agenda cleanly to target date (exact grp.offsetTop, 0px flush seam)
+    const scrollAgendaToDate = (iso) => {
+      const el = agendaScrollRef.current
+      if (!el || typeof el.querySelector !== 'function') return
+      const grp = el.querySelector(`[data-fm-sched-date="${iso}"]`)
+      if (!grp) return
+      programmaticAgendaScrollUntilRef.current = nowFn() + 450
+      el.scrollTop = grp.offsetTop
+    }
+
+    // Focus a date (from mini-month, toolbar nav, or day header)
+    const navigateToDate = (iso, { syncAgenda = true } = {}) => {
+      dismissDetailPopover()
+      setFocusedDate(iso)
+      setAnchorDate(scheduleUi.span === '3day' ? get3DayBucketEnd(iso, todayIso) : iso)
+      const ym = isoYearMonth(iso)
+      setMiniYear(ym.year)
+      setMiniMonth(ym.month0)
+      if (syncAgenda) scrollAgendaToDate(iso)
+    }
+
+    const stepRange = (dir) => {
+      const delta = scheduleUi.span === 'day' ? dir : scheduleUi.span === 'week' ? dir * 7 : dir * 3
+      const next = shiftIsoDate(anchorDate, delta)
+      const nextAnchor = scheduleUi.span === '3day' ? get3DayBucketEnd(next, todayIso) : next
+      const nextDates = getVisibleDates(nextAnchor, scheduleUi.span, todayIso)
+      const nextFocus = dir > 0 ? nextDates[0] : nextDates[nextDates.length - 1]
+      dismissDetailPopover()
+      setAnchorDate(nextAnchor)
+      setFocusedDate(nextFocus)
+      const ym = isoYearMonth(nextFocus)
+      setMiniYear(ym.year)
+      setMiniMonth(ym.month0)
+      scrollAgendaToDate(nextFocus)
+    }
+
+    // Disabled / degraded state when pinocchio-workspace-manager component is off
+    if (effectiveData && (effectiveData.disabled === true || effectiveData.available === false)) {
+      return h(
+        'div',
+        { className: 'fm-sched-stage fm-sched-disabled', 'data-fm-wm-schedule': '1' },
+        h(
+          'div',
+          { className: 'fm-sched-disabled-card' },
+          h('div', { className: 'fm-sched-disabled-title' }, '工作日程暂不可用'),
+          h('div', { className: 'fm-sched-disabled-desc' }, '工作区管理组件已关闭或 Host 日程服务未就绪。'),
+        ),
+      )
+    }
+
+    const allBlocks = Array.isArray(effectiveData.blocks) ? effectiveData.blocks : []
+    const workspaces = Array.isArray(effectiveData.workspaces) ? effectiveData.workspaces : []
+    const wsById = new Map(workspaces.map((w) => [w.id, w]))
+
+    const baseFilters = {
+      visibleDates,
+      visibleWorkspaces,
+      visiblePhases,
+      includeArchived: scheduleUi.includeArchived,
+      hideShortBlocks: scheduleUi.hideShortBlocks,
+      query,
+    }
+
+    // Active workspaces in visible window computed STRICTLY BEFORE workspace checkbox filtering (Review Focus #3)
+    const activeWorkspaceIds = getActiveWorkspaceIdsInWindow(allBlocks, baseFilters)
+
+    // Visible blocks in current day / 3-day / week window
+    const windowBlocks = filterScheduleBlocks(allBlocks, baseFilters)
+    const windowStats = computeDurationStats(windowBlocks)
+
+    // Per-workspace net duration in current window (for Filter pane labels)
+    const wsBlocksById = new Map()
+    for (const b of filterScheduleBlocks(allBlocks, Object.assign({}, baseFilters, { ignoreWorkspaceVisibility: true }))) {
+      if (!wsBlocksById.has(b.workspaceId)) wsBlocksById.set(b.workspaceId, [])
+      wsBlocksById.get(b.workspaceId).push(b)
+    }
+    const wsDurationById = new Map()
+    for (const [wid, list] of wsBlocksById.entries()) {
+      wsDurationById.set(wid, computeDurationStats(list).netMinutes)
+    }
+
+    // Per-phase block counts in current window
+    const phaseCountsByType = new Map()
+    for (const b of filterScheduleBlocks(
+      allBlocks,
+      Object.assign({}, baseFilters, { visiblePhases: null }),
+    )) {
+      const pt = b.phaseType || 'none'
+      phaseCountsByType.set(pt, (phaseCountsByType.get(pt) || 0) + 1)
+    }
+
+    // Agenda list covers full mini-month grid envelope filtered without visibleDates restriction
+    const agendaGrid = getMonthGridDates(miniYear, miniMonth)
+    const agendaDateSet = new Set(agendaGrid.filter((c) => c.inMonth).map((c) => c.iso))
+    for (const d of visibleDates) agendaDateSet.add(d)
+    const agendaDates = Array.from(agendaDateSet).sort()
+    const agendaFilteredBlocks = filterScheduleBlocks(
+      allBlocks,
+      Object.assign({}, baseFilters, { visibleDates: agendaDates }),
+    )
+    const agendaBlocksByDate = new Map()
+    for (const b of agendaFilteredBlocks) {
+      if (!agendaBlocksByDate.has(b.date)) agendaBlocksByDate.set(b.date, [])
+      agendaBlocksByDate.get(b.date).push(b)
+    }
+    for (const list of agendaBlocksByDate.values()) {
+      list.sort((a, b) => a.startMin - b.startMin || a.endMin - b.endMin)
+    }
+
+    // Has any active filter (shows blue dot on [筛选] dock button)
+    const hasActiveFilters =
+      Boolean(query.trim()) ||
+      Object.values(visibleWorkspaces).some((v) => v === false) ||
+      Object.values(visiblePhases).some((v) => v === false)
+
+    // Night activity detection (blocks outside 08:00-20:00 when !showNight)
+    const nightBlocks = windowBlocks.filter((b) => b.startMin < DAY_START_NORMAL || b.endMin > DAY_END_NORMAL)
+    const showNightBanner = !scheduleUi.showNight && nightBlocks.length > 0
+    const startHour = scheduleUi.showNight ? 0 : 8
+    const endHour = scheduleUi.showNight ? 24 : 20
+    const totalHours = endHour - startHour
+    const gridHeightPx = totalHours * SCHEDULE_PX_PER_HOUR
+
+    const selectedBlock = selectedBlockId ? allBlocks.find((b) => b.id === selectedBlockId) || null : null
+
+    // Open directional detail popover & fetch on-demand turn details
+    const openBlockDetail = (block, ev) => {
+      if (!block) return
+      const tsNow = nowFn()
+      if (
+        lastBlockClickRef.current.id === block.id &&
+        tsNow - lastBlockClickRef.current.ts < DOUBLE_CLICK_MS &&
+        !block.isSidechat &&
+        !block.isSubagent &&
+        onJumpToSessionTurn
+      ) {
+        lastBlockClickRef.current = { id: '', ts: 0 }
+        onJumpToSessionTurn({
+          workspacePath: block.workspacePath,
+          sessionId: block.sessionId,
+          targetTurn: block.firstTurn || 1,
+          targetSeq: block.firstSeq || block.startSeq || 0,
+          expandToFull: false,
+        })
+        return
+      }
+      lastBlockClickRef.current = { id: block.id, ts: tsNow }
+
+      if (onFocusWorkspace && block.workspaceId) {
+        const ws = wsById.get(block.workspaceId) || { id: block.workspaceId, path: block.workspacePath, name: block.workspaceName }
+        onFocusWorkspace(ws)
+      }
+
+      const stageRect =
+        stageRef.current && typeof stageRef.current.getBoundingClientRect === 'function'
+          ? stageRef.current.getBoundingClientRect()
+          : { left: 0, top: 0, width: 1000, height: 680 }
+      const targetRect =
+        ev && ev.currentTarget && typeof ev.currentTarget.getBoundingClientRect === 'function'
+          ? ev.currentTarget.getBoundingClientRect()
+          : { left: stageRect.left + 120, right: stageRect.left + 320, top: stageRect.top + 120, bottom: stageRect.top + 180 }
+
+      const pos = computePopoverPosition(targetRect, stageRect, ev && typeof ev.clientX === 'number' ? ev.clientX : null)
+      setSelectedBlockId(block.id)
+      setPopoverPos(pos)
+      setPopoverDragged(false)
+      setOrganizeJob(null)
+
+      if (!rpc) {
+        setDetailState({ blockId: block.id, data: null, loading: false, error: '' })
+        return
+      }
+      const dSeq = detailReqSeqRef.current + 1
+      detailReqSeqRef.current = dSeq
+      setDetailState({ blockId: block.id, data: null, loading: true, error: '' })
+      Promise.resolve(
+        rpc('workspaceScheduleDetail', {
+          sessionId: block.sessionId,
+          startSeq: block.startSeq,
+          endSeq: block.endSeq,
+          phaseId: block.phaseId || undefined,
+        }),
+      )
+        .then((res) => {
+          if (dSeq !== detailReqSeqRef.current) return
+          if (res && res.ok) {
+            setDetailState({ blockId: block.id, data: res, loading: false, error: '' })
+          } else {
+            setDetailState({ blockId: block.id, data: null, loading: false, error: (res && res.error) || '加载详情失败' })
+          }
+        })
+        .catch((err) => {
+          if (dSeq !== detailReqSeqRef.current) return
+          setDetailState({ blockId: block.id, data: null, loading: false, error: String((err && err.message) || err) })
+        })
+    }
+
+    // Pointer drag for anchored detail popover (auto-hides caret on drag)
+    const handlePopoverDragStart = (ev) => {
+      if (!ev || ev.button !== 0 || !popoverPos || typeof window === 'undefined') return
+      const startX = ev.clientX
+      const startY = ev.clientY
+      const origLeft = popoverPos.left
+      const origTop = popoverPos.top
+      const stageRect =
+        stageRef.current && typeof stageRef.current.getBoundingClientRect === 'function'
+          ? stageRef.current.getBoundingClientRect()
+          : { width: 1000, height: 680 }
+
+      const onMove = (moveEv) => {
+        const dx = moveEv.clientX - startX
+        const dy = moveEv.clientY - startY
+        if (Math.abs(dx) > 3 || Math.abs(dy) > 3) setPopoverDragged(true)
+        const nextLeft = Math.max(8, Math.min(stageRect.width - 120, origLeft + dx))
+        const nextTop = Math.max(8, Math.min(stageRect.height - 80, origTop + dy))
+        setPopoverPos((prev) => (prev ? Object.assign({}, prev, { left: nextLeft, top: nextTop }) : prev))
+      }
+      const onUp = () => {
+        window.removeEventListener('pointermove', onMove)
+        window.removeEventListener('pointerup', onUp)
+      }
+      window.addEventListener('pointermove', onMove)
+      window.addEventListener('pointerup', onUp)
+    }
+
+    // On-demand chaptering inside detail popover (allowTailCap for archived, scope:'range' for old >50-turn blocks)
+    const handleOrganizePhases = (block, detail) => {
+      if (!rpc || !block || block.isSidechat || block.isSubagent) return
+      const totalTurns = Number(detail && detail.session && detail.session.totalTurns) || 0
+      const useRange = totalTurns > 50 && block.firstTurn > 0 && block.firstTurn <= totalTurns - 20
+      const payload = {
+        sessionId: block.sessionId,
+        workspaceId: block.workspaceId,
+        scope: useRange ? 'range' : 'auto',
+        ...(useRange ? { fromTurn: block.firstTurn } : {}),
+        allowTailCap: Boolean(block.archived),
+      }
+      setOrganizeJob({ status: 'running', stageLabel: '正在分析对话章节…', message: '', error: '' })
+      Promise.resolve(rpc('aiPhaseOrganizeHistory', payload))
+        .then((res) => {
+          const job = res && res.job ? res.job : null
+          if (!res || res.ok === false) {
+            setOrganizeJob({ status: 'error', error: (res && res.error) || '章节划分启动失败' })
+            return
+          }
+          if (job && job.status !== 'running') {
+            setOrganizeJob(job)
+            if (job.addedCount > 0) setLocalRefreshSeq((n) => n + 1)
+            return
+          }
+          const pollStatus = () => {
+            Promise.resolve(rpc('aiPhaseOrganizeStatus', { sessionId: block.sessionId }))
+              .then((st) => {
+                const j = st && st.job ? st.job : null
+                if (!j) return
+                setOrganizeJob(j)
+                if (j.status === 'running') {
+                  orgPollTimerRef.current = setTimeout(pollStatus, 800)
+                } else if (j.status === 'done' && j.addedCount > 0) {
+                  setLocalRefreshSeq((n) => n + 1)
+                }
+              })
+              .catch(() => {})
+          }
+          orgPollTimerRef.current = setTimeout(pollStatus, 800)
+        })
+        .catch((err) => {
+          setOrganizeJob({ status: 'error', error: String((err && err.message) || err) })
+        })
+    }
+
+    // Agenda scroll sync: updates focusedDate; only changes anchorDate when leaving visibleDates; auto-closes detail popover!
+    const handleAgendaScroll = (ev) => {
+      if (nowFn() < programmaticAgendaScrollUntilRef.current) return
+      const container = ev && ev.currentTarget ? ev.currentTarget : agendaScrollRef.current
+      if (!container || typeof container.querySelectorAll !== 'function') return
+      const groups = container.querySelectorAll('[data-fm-sched-date]')
+      const scrollTop = container.scrollTop + 4
+      let topIso = ''
+      for (let i = 0; i < groups.length; i += 1) {
+        const g = groups[i]
+        if (g.offsetTop <= scrollTop) topIso = g.getAttribute('data-fm-sched-date') || ''
+        else break
+      }
+      if (!topIso || topIso === focusedDate) return
+      dismissDetailPopover()
+      setFocusedDate(topIso)
+      if (!visibleDates.includes(topIso)) {
+        const nextAnchor = scheduleUi.span === '3day' ? get3DayBucketEnd(topIso, todayIso) : topIso
+        setAnchorDate(nextAnchor)
+      }
+      const ym = isoYearMonth(topIso)
+      if (ym.year !== miniYear || ym.month0 !== miniMonth) {
+        setMiniYear(ym.year)
+        setMiniMonth(ym.month0)
+      }
+    }
+
+    // Manual right-grid scroll auto-closes detail popover (guarded against programmatic scroll)
+    const handleGridScroll = () => {
+      if (nowFn() < programmaticGridScrollUntilRef.current) return
+      if (selectedBlockId) dismissDetailPopover()
+    }
+
+    // Net duration tooltip (parallel overlap ONLY in tooltip, never inline!)
+    const netLabel = formatDurationLabel(windowStats.netMinutes)
+    const netTooltip =
+      windowStats.overlapMinutes > 0
+        ? `净投入 ${netLabel} · 累计 ${formatDurationLabel(windowStats.rawMinutes)} · 并行 +${formatDurationLabel(windowStats.overlapMinutes)}`
+        : `净投入 ${netLabel}`
+
+    // Now-line calculation
+    const nowDateObj = new Date(nowFn())
+    const nowMinutes = nowDateObj.getHours() * 60 + nowDateObj.getMinutes()
+    const showNowLine =
+      visibleDates.includes(todayIso) && nowMinutes >= startHour * 60 && nowMinutes <= endHour * 60
+    const nowTopPx = ((nowMinutes - startHour * 60) / 60) * SCHEDULE_PX_PER_HOUR
+
+    // Sidebar collapse
+    const sideCollapsed = scheduleUi.sideCollapsed === true
+
+    const sidebarEl = renderScheduleSidebar({
+      h,
+      collapsed: sideCollapsed,
+      miniYear,
+      miniMonth,
+      todayIso,
+      focusedDate,
+      visibleDates,
+      monthPips: effectiveData.monthPips || {},
+      agendaDates,
+      agendaBlocksByDate,
+      selectedBlockId,
+      workspaces,
+      activeWorkspaceIds,
+      wsDurationById,
+      phaseCountsByType,
+      visibleWorkspaces,
+      visiblePhases,
+      hasActiveFilters,
+      scheduleUi,
+      sortOpen,
+      swatchOpenFor,
+      agendaScrollRef,
+      onMiniPrev: () => {
+        if (miniMonth === 0) {
+          setMiniYear(miniYear - 1)
+          setMiniMonth(11)
+        } else {
+          setMiniMonth(miniMonth - 1)
+        }
+      },
+      onMiniNext: () => {
+        if (miniMonth === 11) {
+          setMiniYear(miniYear + 1)
+          setMiniMonth(0)
+        } else {
+          setMiniMonth(miniMonth + 1)
+        }
+      },
+      onSelectMiniDate: (iso) => navigateToDate(iso, { syncAgenda: true }),
+      onAgendaScroll: handleAgendaScroll,
+      onSelectAgendaBlock: (block, ev) => {
+        setFocusedDate(block.date)
+        if (!visibleDates.includes(block.date)) {
+          setAnchorDate(scheduleUi.span === '3day' ? get3DayBucketEnd(block.date, todayIso) : block.date)
+        }
+        openBlockDetail(block, ev)
+      },
+      onSetSideTab: (tab) => patchUi({ sideTab: tab }),
+      onToggleWsSection: () => patchUi({ wsSectionCollapsed: !scheduleUi.wsSectionCollapsed }),
+      onTogglePhaseSection: () => patchUi({ phaseSectionCollapsed: !scheduleUi.phaseSectionCollapsed }),
+      onToggleSortOpen: () => {
+        setSwatchOpenFor('')
+        setOptionsOpen(false)
+        setSortOpen((v) => !v)
+      },
+      onSelectSort: (key) => {
+        if (scheduleUi.wsSortKey === key) {
+          patchUi({ wsSortDir: scheduleUi.wsSortDir === 'asc' ? 'desc' : 'asc' })
+        } else {
+          patchUi({ wsSortKey: key, wsSortDir: key === 'name' ? 'asc' : 'desc' })
+        }
+        setSortOpen(false)
+      },
+      onToggleWsShowAll: () => patchUi({ wsShowAll: !scheduleUi.wsShowAll }),
+      onToggleAllWorkspaces: (checked, list) => {
+        setVisibleWorkspaces((prev) => {
+          const next = Object.assign({}, prev)
+          for (const w of list) next[w.id] = checked
+          return next
+        })
+      },
+      onToggleWorkspace: (wsId) => {
+        setVisibleWorkspaces((prev) => {
+          const cur = Object.hasOwn(prev, wsId) ? prev[wsId] !== false : true
+          return Object.assign({}, prev, { [wsId]: !cur })
+        })
+      },
+      onSoloWorkspace: (ws) => {
+        const next = {}
+        for (const w of workspaces) next[w.id] = w.id === ws.id
+        setVisibleWorkspaces(next)
+        if (onFocusWorkspace) onFocusWorkspace(ws)
+      },
+      onToggleSwatchFor: (wsId) => {
+        setSortOpen(false)
+        setOptionsOpen(false)
+        setSwatchOpenFor((prev) => (prev === wsId ? '' : wsId))
+      },
+      onPickWorkspaceSwatch: (wsId, swatchKey) => {
+        const nextMap = Object.assign({}, scheduleUi.wsColorMap || {}, { [wsId]: swatchKey })
+        patchUi({ wsColorMap: nextMap })
+        setSwatchOpenFor('')
+      },
+      onTogglePhaseType: (phaseKey) => {
+        setVisiblePhases((prev) => {
+          const cur = Object.hasOwn(prev, phaseKey) ? prev[phaseKey] !== false : true
+          return Object.assign({}, prev, { [phaseKey]: !cur })
+        })
+      },
+    })
+
+    // 3-Group Floating Glass Toolbar
+    const toolbarEl = h(
+      'div',
+      { className: 'fm-sched-bar' },
+      // Left group
+      h(
+        'div',
+        { className: 'fm-sched-bar-left' },
+        h(
+          'button',
+          {
+            type: 'button',
+            className: `fm-sched-icon-btn${sideCollapsed ? '' : ' on'}`,
+            'data-fm-sched-action': 'toggle-side',
+            title: sideCollapsed ? '展开日历侧栏' : '收起日历侧栏',
+            onClick: () => patchUi({ sideCollapsed: !sideCollapsed }),
+          },
+          renderSidebarToggleIcon(h),
+        ),
+        h(
+          'div',
+          { className: 'fm-sched-nav-capsule' },
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'fm-sched-nav-arrow',
+              'data-fm-sched-action': 'nav-prev',
+              'aria-label': '上一周期',
+              onClick: () => stepRange(-1),
+            },
+            '‹',
+          ),
+          h(
+            'button',
+            {
+              type: 'button',
+              'data-fm-sched-action': 'nav-today',
+              onClick: () => navigateToDate(todayIso, { syncAgenda: true }),
+            },
+            '今天',
+          ),
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'fm-sched-nav-arrow',
+              'data-fm-sched-action': 'nav-next',
+              'aria-label': '下一周期',
+              onClick: () => stepRange(1),
+            },
+            '›',
+          ),
+        ),
+        h('div', { className: 'fm-sched-range-title' }, formatRangeTitle(visibleDates)),
+        h(
+          'div',
+          { className: 'fm-sched-net-stat', title: netTooltip },
+          h('span', { className: 'fm-sched-net-lbl' }, '净投入'),
+          h('strong', null, netLabel),
+        ),
+        effectiveData.partial === true || loading
+          ? h(
+              'span',
+              { className: 'fm-sched-sync-pill' },
+              effectiveData.partial
+                ? `同步中 ${effectiveData.syncedCount}/${effectiveData.totalCandidates}`
+                : '同步中…',
+            )
+          : null,
+      ),
+      // Center group: [ 日 | 三天 | 周 ]
+      h(
+        'div',
+        { className: 'fm-sched-bar-center' },
+        h(
+          'div',
+          { className: 'fm-sched-glass-seg' },
+          [
+            { key: 'day', label: '日' },
+            { key: '3day', label: '三天' },
+            { key: 'week', label: '周' },
+          ].map((item) =>
+            h(
+              'button',
+              {
+                key: item.key,
+                type: 'button',
+                className: scheduleUi.span === item.key ? 'on' : '',
+                'data-fm-sched-span': item.key,
+                onClick: () => {
+                  dismissDetailPopover()
+                  const nextAnchor = item.key === '3day' ? get3DayBucketEnd(focusedDate, todayIso) : focusedDate
+                  setAnchorDate(nextAnchor)
+                  patchUi({ span: item.key })
+                },
+              },
+              item.label,
+            ),
+          ),
+        ),
+      ),
+      // Right group: Search + [ 阶段色 | 工作区 ] + Options
+      h(
+        'div',
+        { className: 'fm-sched-bar-right' },
+        h(
+          'div',
+          { className: 'fm-sched-search-wrap' },
+          renderSearchIcon(h),
+          h('input', {
+            type: 'search',
+            className: 'fm-sched-search',
+            placeholder: '搜索标题、会话或工作区…',
+            value: queryDraft,
+            onCompositionStart: () => {
+              composingRef.current = true
+            },
+            onCompositionEnd: (ev) => {
+              composingRef.current = false
+              const val = (ev && ev.target && ev.target.value) || ''
+              setQueryDraft(val)
+              setQuery(val)
+            },
+            onInput: (ev) => {
+              const val = (ev && ev.target && ev.target.value) || ''
+              setQueryDraft(val)
+              if (!composingRef.current) setQuery(val)
+            },
+            onChange: (ev) => {
+              const val = (ev && ev.target && ev.target.value) || ''
+              setQueryDraft(val)
+              if (!composingRef.current) setQuery(val)
+            },
+          }),
+        ),
+        h(
+          'div',
+          { className: 'fm-sched-glass-seg compact' },
+          [
+            { key: 'phase', label: '阶段色' },
+            { key: 'workspace', label: '工作区' },
+          ].map((cm) =>
+            h(
+              'button',
+              {
+                key: cm.key,
+                type: 'button',
+                className: scheduleUi.colorMode === cm.key ? 'on' : '',
+                'data-fm-sched-color': cm.key,
+                onClick: () => patchUi({ colorMode: cm.key }),
+              },
+              cm.label,
+            ),
+          ),
+        ),
+        h(
+          'div',
+          { className: 'fm-sched-pop-anchor' },
+          h(
+            'button',
+            {
+              type: 'button',
+              className: `fm-sched-btn${optionsOpen ? ' on' : ''}`,
+              'data-fm-sched-action': 'options',
+              onClick: (ev) => {
+                if (ev && ev.stopPropagation) ev.stopPropagation()
+                setSortOpen(false)
+                setSwatchOpenFor('')
+                setOptionsOpen((v) => !v)
+              },
+            },
+            '选项',
+          ),
+          optionsOpen
+            ? h(
+                'div',
+                {
+                  className: 'fm-sched-opts-pop',
+                  onClick: (ev) => ev && ev.stopPropagation && ev.stopPropagation(),
+                },
+                h(
+                  'div',
+                  null,
+                  h('div', { className: 'fm-sched-opts-title' }, '静默分段间隔'),
+                  h(
+                    'div',
+                    { className: 'fm-sched-glass-seg compact' },
+                    [15, 30, 60].map((g) =>
+                      h(
+                        'button',
+                        {
+                          key: g,
+                          type: 'button',
+                          className: scheduleUi.gapMinutes === g ? 'on' : '',
+                          onClick: () => patchUi({ gapMinutes: g }),
+                        },
+                        `${g}m`,
+                      ),
+                    ),
+                  ),
+                ),
+                h(
+                  'div',
+                  null,
+                  h('div', { className: 'fm-sched-opts-title' }, '显示与过滤'),
+                  [
+                    { key: 'includeArchived', label: '显示已归档会话' },
+                    { key: 'hideShortBlocks', label: '隐藏极短对话（1轮≤2分）' },
+                    { key: 'showTurnBadge', label: '卡片显示轮数徽章' },
+                    { key: 'includeSidechat', label: '包含顺便问（Sidechat）' },
+                    { key: 'includeSubagent', label: '包含子智能体' },
+                    { key: 'showNight', label: '显示 00:00–24:00 全天' },
+                  ].map((opt) =>
+                    h(
+                      'label',
+                      { key: opt.key, className: 'fm-sched-opts-check' },
+                      h('span', null, opt.label),
+                      h('input', {
+                        type: 'checkbox',
+                        checked: Boolean(scheduleUi[opt.key]),
+                        onChange: () => patchUi({ [opt.key]: !scheduleUi[opt.key] }),
+                      }),
+                    ),
+                  ),
+                ),
+              )
+            : null,
+        ),
+      ),
+    )
+
+    // Night activity banner
+    const nightBannerEl = showNightBanner
+      ? h(
+          'div',
+          { className: 'fm-sched-night-banner' },
+          h('span', null, `当前视图有 ${nightBlocks.length} 条夜间记录（00:00–08:00 或 20:00–24:00）`),
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'fm-sched-side-micro-btn',
+              'data-fm-sched-action': 'expand-night',
+              onClick: () => patchUi({ showNight: true }),
+            },
+            '展开 24 小时视图',
+          ),
+        )
+      : null
+
+    // Grid column headers & body
+    const gridTemplateCols = `54px repeat(${visibleDates.length}, minmax(0, 1fr))`
+    const blocksByDay = new Map()
+    for (const d of visibleDates) blocksByDay.set(d, [])
+    for (const b of windowBlocks) {
+      if (blocksByDay.has(b.date)) blocksByDay.get(b.date).push(b)
+    }
+
+    const colHeadersEl = h(
+      'div',
+      { className: 'fm-sched-col-headers', style: { gridTemplateColumns: gridTemplateCols } },
+      h('div', { className: 'fm-sched-gutter-head' }, tzGmtLabel()),
+      visibleDates.map((iso) => {
+        const dayBlocks = blocksByDay.get(iso) || []
+        const stats = computeDurationStats(dayBlocks)
+        const dayNum = Number(iso.slice(8, 10))
+        const wd = formatWeekdayZh(iso)
+        const isWeekend = wd === '周六' || wd === '周日'
+        const isToday = iso === todayIso
+        const isFocused = iso === focusedDate
+        const cls = ['fm-sched-day-head']
+        if (isWeekend) cls.push('is-weekend')
+        if (isToday) cls.push('is-today')
+        if (isFocused) cls.push('is-focused')
+        const pct = Math.min(100, Math.round((stats.netMinutes / 480) * 100))
+
+        return h(
+          'div',
+          {
+            key: iso,
+            className: cls.join(' '),
+            'data-fm-sched-col-head': iso,
+            onClick: () => {
+              setFocusedDate(iso)
+              scrollAgendaToDate(iso)
+            },
+          },
+          h(
+            'div',
+            { className: 'fm-sched-day-left' },
+            h('span', { className: 'fm-sched-day-wd' }, wd),
+            h('span', { className: 'fm-sched-day-num' }, String(dayNum)),
+          ),
+          h(
+            'div',
+            { className: 'fm-sched-day-right' },
+            h(
+              'span',
+              { className: 'fm-sched-day-dur' },
+              stats.netMinutes > 0 ? formatDurationLabel(stats.netMinutes) : '—',
+            ),
+            h(
+              'div',
+              { className: 'fm-sched-day-bar-track' },
+              h('div', { className: 'fm-sched-day-bar-fill', style: { width: `${pct}%` } }),
+            ),
+          ),
+        )
+      }),
+    )
+
+    // Hourly labels + shared half-hour dashed lines (z-index: 1, strictly behind cards)
+    const hourLabels = []
+    const halfLines = []
+    for (let hr = startHour; hr <= endHour; hr += 1) {
+      const topPx = (hr - startHour) * SCHEDULE_PX_PER_HOUR
+      hourLabels.push(
+        h(
+          'div',
+          { key: `h-${hr}`, className: 'fm-sched-hour-lbl', style: { top: `${topPx}px` } },
+          `${String(hr).padStart(2, '0')}:00`,
+        ),
+      )
+      if (hr < endHour) {
+        halfLines.push(
+          h('div', {
+            key: `half-${hr}`,
+            className: 'fm-sched-half-line',
+            style: { top: `${topPx + SCHEDULE_PX_PER_HOUR / 2}px` },
+          }),
+        )
+      }
+    }
+
+    const dayColumns = visibleDates.map((iso) => {
+      const dayBlocks = (blocksByDay.get(iso) || []).filter(
+        (b) => b.endMin > startHour * 60 && b.startMin < endHour * 60,
+      )
+      const packed = packDayBlocks(dayBlocks)
+      const wd = formatWeekdayZh(iso)
+      const isWeekend = wd === '周六' || wd === '周日'
+      const isToday = iso === todayIso
+      const isFocused = iso === focusedDate
+      const colCls = ['fm-sched-day-col']
+      if (isWeekend) colCls.push('is-weekend')
+      if (isToday) colCls.push('is-today')
+      if (isFocused) colCls.push('is-focused')
+
+      return h(
+        'div',
+        {
+          key: iso,
+          className: colCls.join(' '),
+          style: {
+            height: `${gridHeightPx}px`,
+            backgroundSize: `100% ${SCHEDULE_PX_PER_HOUR}px`,
+          },
+        },
+        isToday && showNowLine
+          ? h('div', { className: 'fm-sched-now-line', style: { top: `${nowTopPx}px` } })
+          : null,
+        packed.map((b) => {
+          const clampedStart = Math.max(startHour * 60, b.startMin)
+          const clampedEnd = Math.min(endHour * 60, b.endMin)
+          const topPx = ((clampedStart - startHour * 60) / 60) * SCHEDULE_PX_PER_HOUR
+          const rawH = ((clampedEnd - clampedStart) / 60) * SCHEDULE_PX_PER_HOUR
+          const heightPx = Math.max(SCHEDULE_MIN_BLOCK_PX, Math.round(rawH - 2))
+          const colW = 100 / Math.max(1, b.totalCols || 1)
+          const leftPct = (b.col || 0) * colW
+
+          const ws = wsById.get(b.workspaceId) || { id: b.workspaceId, path: b.workspacePath }
+          const wsSwatch = resolveWsSwatchKey(ws, scheduleUi.wsColorMap)
+          const wsColorCss = `var(--fm-sched-ws-${wsSwatch})`
+          const pt = b.phaseType || 'none'
+          const barCss = scheduleUi.colorMode === 'workspace' ? wsColorCss : `var(--fm-sched-ph-${pt})`
+          const bgCss =
+            scheduleUi.colorMode === 'workspace'
+              ? `var(--fm-sched-ws-${wsSwatch}-bg)`
+              : `var(--fm-sched-ph-${pt}-bg)`
+
+          const cardCls = ['fm-sched-ev']
+          if (heightPx <= 46) cardCls.push('is-compact')
+          else if (heightPx < 74) cardCls.push('is-medium')
+          if (b.id === selectedBlockId) cardCls.push('is-selected')
+          if (hoveredGroupKey && b.groupKey === hoveredGroupKey && b.id !== selectedBlockId) cardCls.push('is-sibling')
+          if (b.isLive) cardCls.push('is-live')
+
+          const badges = []
+          if (scheduleUi.colorMode === 'workspace' && pt !== 'none') {
+            badges.push(
+              h(
+                'span',
+                {
+                  key: 'ph',
+                  className: 'fm-sched-ev-phase-pill',
+                  style: { color: `var(--fm-sched-ph-${pt})`, background: `var(--fm-sched-ph-${pt}-bg)` },
+                },
+                PHASE_LABEL_MAP[pt] || pt,
+              ),
+            )
+          }
+          if (b.partTotal > 1) {
+            badges.push(
+              h('span', { key: 'part', className: 'fm-sched-ev-part-pill' }, `${b.partIdx}/${b.partTotal}`),
+            )
+          }
+          if (scheduleUi.showTurnBadge === true) {
+            badges.push(h('span', { key: 'turns', className: 'fm-sched-ev-turn-pill' }, `${b.turnCount}轮`))
+          }
+
+          return h(
+            'div',
+            {
+              key: b.id,
+              className: cardCls.join(' '),
+              'data-fm-sched-block-id': b.id,
+              style: {
+                top: `${topPx}px`,
+                height: `${heightPx}px`,
+                left: `calc(${leftPct}% + 2px)`,
+                width: `calc(${colW}% - 4px)`,
+                '--fm-sched-ev-bar': barCss,
+                '--fm-sched-ev-bg': bgCss,
+              },
+              onClick: (ev) => {
+                if (ev && ev.stopPropagation) ev.stopPropagation()
+                openBlockDetail(b, ev)
+              },
+              onMouseEnter: () => {
+                if (b.partTotal > 1) setHoveredGroupKey(b.groupKey)
+              },
+              onMouseLeave: () => {
+                if (hoveredGroupKey === b.groupKey) setHoveredGroupKey('')
+              },
+            },
+            h(
+              'div',
+              { className: 'fm-sched-ev-top' },
+              h(
+                'div',
+                { className: 'fm-sched-ev-meta' },
+                b.isLive ? h('span', { className: 'fm-sched-live-dot' }) : null,
+                h(
+                  'span',
+                  { className: 'fm-sched-ev-time' },
+                  formatMinuteHHMM(b.startMin),
+                  h('span', { className: 'fm-sched-ev-time-end' }, `–${formatMinuteHHMM(b.endMin)}`),
+                ),
+                h('span', { className: 'fm-sched-ev-ws', style: { color: wsColorCss } }, b.workspaceName),
+              ),
+              badges.length > 0 ? h('div', { className: 'fm-sched-ev-badges' }, badges) : null,
+            ),
+            h('div', { className: 'fm-sched-ev-title' }, b.title),
+            heightPx >= 64 && b.snippet ? h('div', { className: 'fm-sched-ev-snippet' }, b.snippet) : null,
+          )
+        }),
+      )
+    })
+
+    const gridScrollEl = h(
+      'div',
+      {
+        ref: calScrollRef,
+        className: 'fm-sched-cal-scroll',
+        onScroll: handleGridScroll,
+      },
+      colHeadersEl,
+      h(
+        'div',
+        { className: 'fm-sched-grid-body', style: { gridTemplateColumns: gridTemplateCols } },
+        halfLines,
+        h(
+          'div',
+          { className: 'fm-sched-gutter', style: { height: `${gridHeightPx}px` } },
+          hourLabels,
+          showNowLine
+            ? h('div', { className: 'fm-sched-now-lbl', style: { top: `${nowTopPx}px` } }, formatMinuteHHMM(nowMinutes))
+            : null,
+        ),
+        dayColumns,
+      ),
+    )
+
+    const popoverEl = renderSchedulePopover({
+      h,
+      block: selectedBlock,
+      pos: popoverPos,
+      dragged: popoverDragged,
+      detail: detailState.blockId === selectedBlockId ? detailState.data : null,
+      detailLoading: detailState.blockId === selectedBlockId && detailState.loading,
+      detailError: detailState.blockId === selectedBlockId ? detailState.error : '',
+      organizeJob,
+      wsColorMap: scheduleUi.wsColorMap || {},
+      onStartDrag: handlePopoverDragStart,
+      onOrganizePhases: handleOrganizePhases,
+      onJumpToTurn: (block, turn) => {
+        if (!onJumpToSessionTurn) return
+        onJumpToSessionTurn({
+          workspacePath: block.workspacePath,
+          sessionId: block.sessionId,
+          targetTurn: turn.turn || 1,
+          targetSeq: turn.seq || 0,
+          expandToFull: true,
+        })
+      },
+      onOpenPrimary: (block) => {
+        if (block.isSidechat && onOpenSidechat) {
+          onOpenSidechat({
+            sessionId: block.sessionId,
+            parentSessionId: (block.forkInfo && block.forkInfo.parentSessionId) || '',
+            workspacePath: block.workspacePath,
+            title: block.sessionTitle || block.title,
+          })
+          return
+        }
+        if (block.isSubagent && onOpenSubagent) {
+          onOpenSubagent(block.sessionId)
+          return
+        }
+        if (onJumpToSessionTurn) {
+          onJumpToSessionTurn({
+            workspacePath: block.workspacePath,
+            sessionId: block.sessionId,
+            targetTurn: block.firstTurn || 1,
+            targetSeq: block.firstSeq || block.startSeq || 0,
+            expandToFull: false,
+          })
+        }
+      },
+      onAttachRef: (block) => {
+        if (!onAttachRef) return
+        onAttachRef({
+          kind: 'session',
+          sessionId: block.sessionId,
+          workspaceId: block.workspaceId,
+          workspacePath: block.workspacePath,
+          workspaceTitle: block.workspaceName,
+          title: block.sessionTitle || block.title,
+        })
+      },
+      onArchiveSession: (sid) => {
+        if (!onArchiveSession) return
+        Promise.resolve(onArchiveSession(sid)).finally(() => {
+          setLocalRefreshSeq((n) => n + 1)
+          if (onRefreshWorkspaces) onRefreshWorkspaces()
+        })
+      },
+      onUnarchiveSession: (sid) => {
+        if (!onUnarchiveSession) return
+        Promise.resolve(onUnarchiveSession(sid)).finally(() => {
+          setLocalRefreshSeq((n) => n + 1)
+          if (onRefreshWorkspaces) onRefreshWorkspaces()
+        })
+      },
+    })
+
+    return h(
+      'div',
+      {
+        ref: stageRef,
+        className: 'fm-sched-stage',
+        'data-fm-wm-schedule': '1',
+        onClick: () => {
+          if (optionsOpen) setOptionsOpen(false)
+          if (sortOpen) setSortOpen(false)
+          if (swatchOpenFor) setSwatchOpenFor('')
+          if (selectedBlockId) dismissDetailPopover()
+        },
+      },
+      sidebarEl,
+      h('div', { className: 'fm-sched-cal-main' }, toolbarEl, nightBannerEl, gridScrollEl),
+      popoverEl,
+    )
+  }
+
+  return {
+    WorkspaceScheduleView,
+    consumeEscape,
+  }
+}
