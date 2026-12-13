@@ -79,6 +79,107 @@ import {
 
 export { createInteractiveCard, createNativePendingCard }
 
+/**
+ * Pure paginated cross-page turn jump coordinator (max `maxPages` earlier loads).
+ * Matches by `targetSeq` (exact or inside `[startSeq, endSeq]`) or `targetTurn`,
+ * waits briefly while initial seed populates, stops on `hasMore === false` or
+ * non-decreasing `oldestSeq`, and falls back to the oldest loaded turn when unfound.
+ */
+export async function executePaginatedTurnJump({
+  targetTurn = 0,
+  targetSeq = 0,
+  getState,
+  loadEarlier,
+  scrollToMatch,
+  onFallbackOldest = null,
+  maxPages = 20,
+  waitMs = 40,
+} = {}) {
+  const wantTurn = Math.max(0, Math.floor(Number(targetTurn) || 0))
+  const wantSeq = Math.max(0, Math.floor(Number(targetSeq) || 0))
+  if (wantTurn <= 0 && wantSeq <= 0) return false
+  if (typeof getState !== 'function') return false
+
+  const findMatch = (snap) => {
+    const turns = Array.isArray(snap && snap.timelineTurns) ? snap.timelineTurns : []
+    const rows = Array.isArray(snap && snap.visibleDerivedRows) ? snap.visibleDerivedRows : []
+    if (wantSeq > 0) {
+      const bySeqTurn = turns.find(
+        (t) =>
+          t &&
+          t.anchorKey &&
+          (Number(t.seq) === wantSeq ||
+            (Number(t.startSeq) > 0 && Number(t.endSeq) >= wantSeq && Number(t.startSeq) <= wantSeq)),
+      )
+      if (bySeqTurn) {
+        return {
+          key: bySeqTurn.anchorKey,
+          turn: Number(bySeqTurn.turn) || wantTurn,
+          seq: Number(bySeqTurn.seq) || wantSeq,
+        }
+      }
+      const bySeqRow = rows.find((r) => r && r.key && Number(r.seq) === wantSeq)
+      if (bySeqRow) {
+        return { key: bySeqRow.key, turn: Number(bySeqRow.turn) || wantTurn, seq: Number(bySeqRow.seq) || wantSeq }
+      }
+    }
+    if (wantTurn > 0) {
+      const byNumTurn = turns.find((t) => t && t.anchorKey && Number(t.turn) === wantTurn)
+      if (byNumTurn) {
+        return { key: byNumTurn.anchorKey, turn: wantTurn, seq: Number(byNumTurn.seq) || wantSeq }
+      }
+      const byNumRow = rows.find((r) => r && r.key && Number(r.turn) === wantTurn)
+      if (byNumRow) {
+        return { key: byNumRow.key, turn: wantTurn, seq: Number(byNumRow.seq) || wantSeq }
+      }
+    }
+    return null
+  }
+
+  let snap = getState()
+  for (let w = 0; w < 6; w += 1) {
+    const hasRows =
+      (Array.isArray(snap && snap.timelineTurns) && snap.timelineTurns.length > 0) ||
+      (Array.isArray(snap && snap.visibleDerivedRows) && snap.visibleDerivedRows.length > 0)
+    if (hasRows || !(snap && snap.seeding)) break
+    if (waitMs > 0) await new Promise((r) => setTimeout(r, waitMs))
+    snap = getState()
+  }
+
+  let match = findMatch(snap)
+  if (match) {
+    if (typeof scrollToMatch === 'function') scrollToMatch(match)
+    return true
+  }
+
+  let prevOldest = Number(snap && snap.oldestSeq) || 0
+  const limit = Math.max(0, Math.floor(Number(maxPages) || 20))
+  for (let page = 0; page < limit; page += 1) {
+    if (!snap || !snap.hasMore || typeof loadEarlier !== 'function') break
+    await Promise.resolve(loadEarlier())
+    if (waitMs > 0) await new Promise((r) => setTimeout(r, waitMs))
+    snap = getState()
+    match = findMatch(snap)
+    if (match) {
+      if (typeof scrollToMatch === 'function') scrollToMatch(match)
+      return true
+    }
+    const nextOldest = Number(snap && snap.oldestSeq) || 0
+    if (prevOldest > 0 && nextOldest > 0 && nextOldest >= prevOldest) break
+    if (nextOldest > 0) prevOldest = nextOldest
+  }
+
+  if (typeof onFallbackOldest === 'function') {
+    const turns = Array.isArray(snap && snap.timelineTurns) ? snap.timelineTurns : []
+    const rows = Array.isArray(snap && snap.visibleDerivedRows) ? snap.visibleDerivedRows : []
+    const oldest = turns.find((t) => t && t.anchorKey) || rows.find((r) => r && r.key) || null
+    onFallbackOldest(
+      oldest ? { key: oldest.anchorKey || oldest.key, turn: Number(oldest.turn) || 0, seq: Number(oldest.seq) || 0 } : null,
+    )
+  }
+  return false
+}
+
 // A stable empty list keeps the row-cache key from changing on every render
 // when a window has no conversation (or no optimistic rows) yet.
 const EMPTY_ROWS = Object.freeze([])
@@ -862,6 +963,7 @@ export function createAiUnitView(deps) {
     }
     const prevCompactModesRef = React.useRef({ sessionId: null, modes: new Map() })
     const jumpTimerRef = React.useRef(null)
+    const turnJumpSnapRef = React.useRef(null)
     const settingsMenuRef = React.useRef(null)
     const prevBusyRef = React.useRef({ sessionId: null, busy: false })
     const scrollbarWaitRef = React.useRef({ token: '', since: 0 })
@@ -3838,28 +3940,47 @@ export function createAiUnitView(deps) {
         }
       }, [settingsOpen])
 
-      // Register cross-panel turn jump hook (used by right-hand Preview Diff touchedTurns chips).
-      useEffectSafe(() => {
-        if (!registerTurnJumper || !win || !win.id) return undefined
-        return registerTurnJumper(win.id, (turnNumber) => {
-          const target = Number(turnNumber) || 0
-          if (target <= 0) return
-          const matchedTurn = timelineTurns.find((t) => Number(t && t.turn) === target)
-          if (matchedTurn && matchedTurn.anchorKey) {
-            scrollToRowKey(matchedTurn.anchorKey, { turn: target, seq: matchedTurn.seq, smooth: true })
-            return
-          }
-          const matchedRow = visibleDerivedRows.find((r) => Number(r && r.turn) === target && r.key)
-          if (matchedRow) scrollToRowKey(matchedRow.key, { turn: target, seq: matchedRow.seq, smooth: true })
-        })
-      }, [
-        registerTurnJumper,
-        win && win.id,
+      // Register cross-panel turn jump hook (used by Preview Diff touchedTurns & Workspace Schedule).
+      turnJumpSnapRef.current = {
         timelineTurns,
         visibleDerivedRows,
-        sessionPhases,
-        effectiveCollapsedPhaseIds,
-      ])
+        hasMore: Boolean(convHasMoreRef.current),
+        oldestSeq: Number(loadedMinSeqRef.current) || 0,
+        seeding: Boolean(ai.loading || (rows.length === 0 && !ai.seeded)),
+        sessionId,
+      }
+      useEffectSafe(() => {
+        if (!registerTurnJumper || !win || !win.id) return undefined
+        return registerTurnJumper(win.id, (turnNumber, opts = null) => {
+          const targetTurn = Number(turnNumber) || 0
+          const targetSeq = opts && Number(opts.targetSeq) > 0 ? Number(opts.targetSeq) : 0
+          const expandToFull = Boolean(opts && opts.expandToFull)
+          if (targetTurn <= 0 && targetSeq <= 0) return Promise.resolve(false)
+          return executePaginatedTurnJump({
+            targetTurn,
+            targetSeq,
+            maxPages: 20,
+            waitMs: 50,
+            getState: () => turnJumpSnapRef.current,
+            loadEarlier: effectiveLoadEarlier ? () => effectiveLoadEarlier(win.id) : null,
+            scrollToMatch: (match) => {
+              const fn = scrollToRowKeyRef.current
+              if (typeof fn === 'function' && match && match.key) {
+                fn(match.key, { turn: match.turn, seq: match.seq, smooth: true, expandToFull })
+              }
+            },
+            onFallbackOldest: (oldest) => {
+              const fn = scrollToRowKeyRef.current
+              if (typeof fn === 'function' && oldest && oldest.key) {
+                fn(oldest.key, { turn: oldest.turn, seq: oldest.seq, smooth: true })
+              }
+              if (typeof setTip === 'function') {
+                setTip('目标轮次超出已加载范围，已定位至最早历史轮次')
+              }
+            },
+          })
+        })
+      }, [registerTurnJumper, win && win.id, sessionId, effectiveLoadEarlier])
 
       // Clean up jump-highlight timer on unmount.
       useEffectSafe(
