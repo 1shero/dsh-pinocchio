@@ -95,6 +95,7 @@ export function renderScheduleSidebar({
   scheduleUi,
   sortOpen,
   swatchOpenFor,
+  swatchAnchorTop,
   agendaScrollRef,
   onMiniPrev,
   onMiniNext,
@@ -147,7 +148,7 @@ export function renderScheduleSidebar({
       if (seenColors.has(col)) continue
       seenColors.add(col)
       pipDots.push(h('span', { key: col, className: 'fm-sched-mini-pip', style: { background: col } }))
-      if (pipDots.length >= 4) break
+      if (pipDots.length >= 3) break
     }
 
     const cls = ['fm-sched-mini-day']
@@ -263,7 +264,10 @@ export function renderScheduleSidebar({
                   className: `fm-sched-agenda-item${b.id === selectedBlockId ? ' is-selected' : ''}`,
                   style: { '--fm-sched-ag-bar': barColor },
                   'data-fm-sched-agenda-id': b.id,
-                  onClick: (ev) => onSelectAgendaBlock(b, ev),
+                  onClick: (ev) => {
+                    if (ev && ev.stopPropagation) ev.stopPropagation()
+                    onSelectAgendaBlock(b, ev)
+                  },
                 },
                 h(
                   'div',
@@ -321,7 +325,6 @@ export function renderScheduleSidebar({
             const colorCss = `var(--fm-sched-ws-${swatchKey})`
             const checked = !visibleWorkspaces || !Object.hasOwn(visibleWorkspaces, w.id) || visibleWorkspaces[w.id] !== false
             const durMin = wsDurationById.get(w.id) || 0
-            const isSwatchOpen = swatchOpenFor === w.id
 
             return h(
               'div',
@@ -350,7 +353,7 @@ export function renderScheduleSidebar({
                 'data-fm-sched-action': 'ws-swatch',
                 onClick: (ev) => {
                   if (ev && ev.stopPropagation) ev.stopPropagation()
-                  onToggleSwatchFor(w.id)
+                  onToggleSwatchFor(w.id, ev)
                 },
               }),
               h(
@@ -376,33 +379,6 @@ export function renderScheduleSidebar({
                 },
                 '仅看',
               ),
-              isSwatchOpen
-                ? h(
-                    'div',
-                    {
-                      className: 'fm-sched-swatch-pop',
-                      onClick: (ev) => ev && ev.stopPropagation && ev.stopPropagation(),
-                    },
-                    h(
-                      'div',
-                      { className: 'fm-sched-swatch-grid' },
-                      SCHEDULE_WS_SWATCHES.map((sw) =>
-                        h(
-                          'button',
-                          {
-                            key: sw.key,
-                            type: 'button',
-                            className: `fm-sched-swatch-opt${sw.key === swatchKey ? ' on' : ''}`,
-                            style: { background: `var(${sw.cssVar})` },
-                            title: sw.label,
-                            onClick: () => onPickWorkspaceSwatch(w.id, sw.key),
-                          },
-                          sw.key === swatchKey ? renderCheckIcon(h) : null,
-                        ),
-                      ),
-                    ),
-                  )
-                : null,
             )
           })
 
@@ -576,9 +552,47 @@ export function renderScheduleSidebar({
     ),
   )
 
+  // Hoisted swatch popover outside `.fm-sched-ws-scroll` so bottom rows never clip (Minor #10)
+  const swatchTargetWs = swatchOpenFor ? wsById.get(swatchOpenFor) || null : null
+  const swatchActiveKey = swatchTargetWs ? resolveWsSwatchKey(swatchTargetWs, wsColorMap) : ''
+  const hoistedSwatchPop = swatchTargetWs
+    ? h(
+        'div',
+        {
+          className: 'fm-sched-swatch-pop',
+          style: { top: `${Math.max(8, Math.round(Number(swatchAnchorTop) || 260))}px`, left: '26px' },
+          onClick: (ev) => ev && ev.stopPropagation && ev.stopPropagation(),
+        },
+        h(
+          'div',
+          { className: 'fm-sched-swatch-grid' },
+          SCHEDULE_WS_SWATCHES.map((sw) =>
+            h(
+              'button',
+              {
+                key: sw.key,
+                type: 'button',
+                className: `fm-sched-swatch-opt${sw.key === swatchActiveKey ? ' on' : ''}`,
+                style: { background: `var(${sw.cssVar})` },
+                title: sw.label,
+                onClick: () => onPickWorkspaceSwatch(swatchTargetWs.id, sw.key),
+              },
+              sw.key === swatchActiveKey ? renderCheckIcon(h) : null,
+            ),
+          ),
+        ),
+      )
+    : null
+
   return h(
     'aside',
     { className: `fm-sched-side${collapsed ? ' is-collapsed' : ''}` },
-    h('div', { className: 'fm-sched-side-inner' }, miniSection, h('div', { className: 'fm-sched-side-body' }, bodyContent, dock)),
+    h(
+      'div',
+      { className: 'fm-sched-side-inner' },
+      miniSection,
+      h('div', { className: 'fm-sched-side-body' }, bodyContent, dock),
+      hoistedSwatchPop,
+    ),
   )
 }

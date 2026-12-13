@@ -89,39 +89,28 @@ export async function executePaginatedTurnJump({
   maxPages = 20,
   waitMs = 40,
 } = {}) {
-  const wt = Math.max(0, +targetTurn | 0), ws = Math.max(0, +targetSeq | 0)
+  const wt = targetTurn > 0 ? targetTurn | 0 : 0, ws = targetSeq > 0 ? targetSeq | 0 : 0
   if ((!wt && !ws) || !getState) return false
-  const lists = (s) => [s?.timelineTurns || [], s?.visibleDerivedRows || []]
-  const pick = (a, k) => {
-    const h = (ws && a.find((x) => x?.[k] && (+x.seq === ws || (+x.startSeq > 0 && +x.endSeq >= ws && +x.startSeq <= ws)))) || (wt && a.find((x) => x?.[k] && +x.turn === wt))
-    return h ? { key: h[k], turn: +h.turn || wt, seq: +h.seq || ws } : null
-  }
-  const find = (s) => { const [t, r] = lists(s); return pick(t, 'anchorKey') || pick(r, 'key') }
-  const wait = () => (waitMs > 0 ? new Promise((r) => setTimeout(r, waitMs)) : 0)
-  let s = getState()
-  for (let w = 0; w < 6 && s?.seeding; w += 1) {
-    const [t, r] = lists(s)
-    if (t.length || r.length) break
+  const each = (s, fn) => fn(s?.timelineTurns, 'anchorKey') || fn(s?.visibleDerivedRows, 'key')
+  const mk = (h, k, dt, ds) => h && { key: h[k], turn: +h.turn || dt, seq: +h.seq || ds }
+  const pick = (a, k) => mk(a && ((ws && a.find((x) => x?.[k] && (+x.seq === ws || (x.startSeq > 0 && x.endSeq >= ws && x.startSeq <= ws)))) || (wt && a.find((x) => x?.[k] && +x.turn === wt))), k, wt, ws)
+  const wait = () => waitMs > 0 && new Promise((r) => setTimeout(r, waitMs))
+  let s = getState(), m
+  for (let w = 0; w < 80 && s?.seeding && !each(s, (a) => a?.length); w++) {
     await wait()
     s = getState()
   }
-  let m = find(s)
-  if (m) return (scrollToMatch?.(m), true)
-  let po = +s?.oldestSeq || 0
-  for (let p = 0, lim = Math.max(0, +maxPages | 0); p < lim && s?.hasMore && loadEarlier; p += 1) {
+  if ((m = each(s, pick))) return (scrollToMatch?.(m), true)
+  for (let p = 0, po = +s?.oldestSeq || 0; p < maxPages && s?.hasMore && loadEarlier; p++) {
     await loadEarlier()
     await wait()
     s = getState()
-    if ((m = find(s))) return (scrollToMatch?.(m), true)
+    if ((m = each(s, pick))) return (scrollToMatch?.(m), true)
     const no = +s?.oldestSeq || 0
     if (po && no >= po) break
     if (no) po = no
   }
-  if (onFallbackOldest) {
-    const [t, r] = lists(s)
-    const x = t.find((i) => i?.anchorKey) || r.find((i) => i?.key)
-    onFallbackOldest(x ? { key: x.anchorKey || x.key, turn: +x.turn || 0, seq: +x.seq || 0 } : null)
-  }
+  onFallbackOldest?.(each(s, (a, k) => mk(a?.find((i) => i?.[k]), k, 0, 0)) || null)
   return false
 }
 
@@ -3885,9 +3874,9 @@ export function createAiUnitView(deps) {
         }
       }, [settingsOpen])
 
-      turnJumpSnapRef.current = { timelineTurns, visibleDerivedRows, hasMore: !!convHasMoreRef.current, oldestSeq: +loadedMinSeqRef.current || 0, seeding: !!(ai.loading || (!rows.length && !ai.seeded)) }
+      turnJumpSnapRef.current = { timelineTurns, visibleDerivedRows, hasMore: !!convHasMoreRef.current, oldestSeq: convEarliestSeqRef.current < 1e15 ? convEarliestSeqRef.current : 0, seeding: !!(ai.loading || (!rows.length && !conv?.historyExhausted)) }
       useEffectSafe(() => {
-        if (!registerTurnJumper || !win?.id) return undefined
+        if (!registerTurnJumper || !win?.id) return
         const go = (m, expandToFull) => m?.key && scrollToRowKeyRef.current?.(m.key, { turn: m.turn, seq: m.seq, smooth: true, expandToFull })
         return registerTurnJumper(win.id, (targetTurn, o) =>
           executePaginatedTurnJump({
@@ -3895,7 +3884,7 @@ export function createAiUnitView(deps) {
             getState: () => turnJumpSnapRef.current,
             loadEarlier: effectiveLoadEarlier && (() => effectiveLoadEarlier(win.id)),
             scrollToMatch: (m) => go(m, !!o?.expandToFull),
-            onFallbackOldest: (m) => { go(m, false); setTip?.('已定位至最早历史轮次') },
+            onFallbackOldest: (m) => { go(m, false); setTip?.('已定位至最早轮次') },
           }),
         )
       }, [registerTurnJumper, win?.id, sessionId, effectiveLoadEarlier])

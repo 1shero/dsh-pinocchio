@@ -169,6 +169,52 @@ await run('src/app.js wires focusOrOpenWorkspaceSession(path, sessionId, opts), 
   assert.ok(wmBlock.includes('onOpenSidechat:') && wmBlock.includes('openSidechatFloatRecord'), 'must wire onOpenSidechat via openSidechatFloatRecord')
 })
 
+await run('Review Critical #1: app.js resolves unit.id via panelRuntime.unitsOfWindow/activeUnitOf; unit-view waits >300ms for cold seed and uses convEarliestSeqRef', async () => {
+  const unitViewSource = fs.readFileSync(path.join(ROOT, 'src/ai/unit-view.js'), 'utf8')
+  // app.js must resolve unit ID (e.g. win-1:ai-1) via unitsOfWindow / activeUnitOf instead of rawWindow(k)?.ai?.sessionId
+  assert.ok(
+    appSource.includes('panelRuntime.unitsOfWindow') && appSource.includes('activeUnitOf('),
+    'app.js must resolve AI unit IDs cleanly for turn jumps',
+  )
+  assert.equal(
+    /rawWindow\([^)]*\)\??\.ai\??\.sessionId/.test(appSource.slice(appSource.indexOf('pendingTurnJumps') - 200, appSource.indexOf('pendingTurnJumps') + 900)),
+    false,
+    'flushTurnJump must NOT read deprecated rawWindow(k).ai.sessionId',
+  )
+  // unit-view.js must track convEarliestSeqRef (not loadedMinSeqRef) for oldestSeq & conv.historyExhausted (not dead ai.seeded)
+  const snapLine = /turnJumpSnapRef\.current\s*=\s*\{[^\n]+\}/.exec(unitViewSource)
+  assert.ok(snapLine, 'unit-view.js must populate turnJumpSnapRef.current')
+  assert.ok(snapLine[0].includes('convEarliestSeqRef'), 'oldestSeq must use convEarliestSeqRef to avoid tool-only page stall (pitfalls.md #43)')
+  assert.equal(snapLine[0].includes('ai.seeded'), false, 'must not depend on non-existent ai.seeded property')
+
+  // Cold seed wait: should tolerate >6 ticks (e.g. 12 ticks) while seeding=true before succeeding
+  let ticks = 0
+  let jumped = null
+  const ok = await executePaginatedTurnJump({
+    targetTurn: 3,
+    targetSeq: 30,
+    waitMs: 1,
+    getState: () => {
+      ticks += 1
+      if (ticks <= 10) {
+        return { timelineTurns: [], visibleDerivedRows: [], hasMore: false, oldestSeq: 0, seeding: true }
+      }
+      return {
+        timelineTurns: [{ turn: 3, seq: 30, startSeq: 28, endSeq: 30, anchorKey: 'row-30' }],
+        visibleDerivedRows: [],
+        hasMore: false,
+        oldestSeq: 28,
+        seeding: false,
+      }
+    },
+    scrollToMatch: (m) => {
+      jumped = m
+    },
+  })
+  assert.equal(ok, true, 'must wait past 6 ticks for cold session seed')
+  assert.equal(jumped && jumped.key, 'row-30')
+})
+
 if (failures.length > 0) {
   console.error(`workspace-schedule-jump.unit.mjs FAILED (${passed} passed, ${failures.length} failed):`)
   for (const f of failures) console.error(' -', f)

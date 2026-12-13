@@ -5401,12 +5401,12 @@ export default function factory(require) {
     if (!winId) return
     ensureCenteredAiOnlyLayout(winId, sessionId)
     if (!sessionId) return
-    const t = +opts?.targetTurn | 0, s = +opts?.targetSeq | 0, has = t > 0 || s > 0
+    const k = String(winId), sid = String(sessionId), t = +opts?.targetTurn | 0, s = +opts?.targetSeq | 0, has = t > 0 || s > 0
     if (has) {
-      clearTurnJump(winId)
-      pendingTurnJumps.set(String(winId), { sid: String(sessionId), t, s, exp: !!opts?.expandToFull, timer: setTimeout(() => clearTurnJump(winId), 5000) })
+      clearTurnJump(k)
+      pendingTurnJumps.set(k, { sid, t, s, exp: !!opts?.expandToFull, timer: setTimeout(() => clearTurnJump(k), 5000) })
     }
-    sessionActions.switchWindowSession(winId, sessionId).then(() => has && flushTurnJump(winId, String(sessionId)), () => has && clearTurnJump(winId))
+    sessionActions.switchWindowSession(winId, sessionId).then(() => has && flushTurnJump(k, sid), () => has && clearTurnJump(k))
   }
 
   function focusOrOpenReplySession(path, sessionId) {
@@ -8020,19 +8020,26 @@ export default function factory(require) {
 
   const aiTurnJumpers = new Map()
   const pendingTurnJumps = new Map()
-  const clearTurnJump = (id) => { const k = String(id || ''), p = pendingTurnJumps.get(k); if (p) clearTimeout(p.timer); pendingTurnJumps.delete(k) }
-  const flushTurnJump = (id, sid = '') => {
-    const k = String(id || ''), p = pendingTurnJumps.get(k), fn = p && aiTurnJumpers.get(k), cur = sid || rawWindow(k)?.ai?.sessionId || ''
+  const clearTurnJump = (k) => { clearTimeout(pendingTurnJumps.get(k)?.timer); pendingTurnJumps.delete(k) }
+  const unitSid = (u) => u?.sessionId || u?.ai?.sessionId || ''
+  const findJumper = (k, sid) => {
+    const u = (sid && panelRuntime.unitsOfWindow(k).find((x) => unitSid(x) === sid)) || activeUnitOf(k)
+    return { fn: (u && aiTurnJumpers.get(u.id)) || aiTurnJumpers.get(k), cur: unitSid(u) }
+  }
+  const flushTurnJump = (k, sid) => {
+    const p = pendingTurnJumps.get(k)
+    if (!p) return
+    const { fn, cur } = findJumper(k, sid || p.sid)
     if (!fn || (p.sid && cur && cur !== p.sid)) return
     clearTurnJump(k)
     Promise.resolve(fn(p.t, { targetSeq: p.s, expandToFull: p.exp })).catch(() => {})
   }
-  const registerTurnJumper = (winId, fn) => {
-    const k = String(winId || '')
+  const registerTurnJumper = (id, fn) => {
+    const k = String(id || '')
     if (!k || typeof fn !== 'function') return () => {}
     aiTurnJumpers.set(k, fn)
-    flushTurnJump(k)
-    return () => { if (aiTurnJumpers.get(k) === fn) aiTurnJumpers.delete(k) }
+    pendingTurnJumps.forEach((_, wk) => flushTurnJump(wk))
+    return () => aiTurnJumpers.get(k) === fn && aiTurnJumpers.delete(k)
   }
 
   /** Right-hand preview column: text or image for the selected entry. */
@@ -8058,10 +8065,7 @@ export default function factory(require) {
     onUpstreamOpenDiag: (opts) => {
       if (upstreamClient) upstreamClient.openDiagnostics(opts).catch(() => {})
     },
-    onJumpToAiTurn: (winId, turnNum) => {
-      const fn = aiTurnJumpers.get(String(winId || ''))
-      if (typeof fn === 'function') fn(turnNum)
-    },
+    onJumpToAiTurn: (winId, turnNum) => findJumper(winId).fn?.(turnNum),
     onLoadDiffFile: (winId, fileRelPath, opts) => {
       const w = rawWindow(winId)
       if (w && w.previewDiffData && w.previewDiffData.diffSource === 'ai-turn') {

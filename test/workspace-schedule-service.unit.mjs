@@ -461,6 +461,70 @@ try {
       await store.close()
     }
   })
+
+  await run('Review Important #6: idle aborted trailing turn hits SQLite cache on 2nd poll and is NOT flagged isLive; scan error does not lock partial=true', async () => {
+    const store = createAiTurnSummaryStore({ getSummaryDir: async () => path.join(root, 'idle-abort') })
+    try {
+      let eventsCalls = 0
+      const fakeCtrl = {
+        async list() {
+          return [
+            {
+              sessionId: 's-abort',
+              cwd: 'D:\\proj-a',
+              createdAt: tsCn('2026-12-13T09:00:00'),
+              updatedAt: tsCn('2026-12-13T09:05:00'),
+              running: false,
+              projections: { asOfSeq: 5, values: { title: '中断会话' } },
+            },
+            {
+              sessionId: 's-corrupt',
+              cwd: 'D:\\proj-a',
+              createdAt: tsCn('2026-12-13T09:10:00'),
+              updatedAt: tsCn('2026-12-13T09:15:00'),
+              running: false,
+              projections: { asOfSeq: 3, values: { title: '损坏会话' } },
+            },
+          ]
+        },
+        async events(req) {
+          eventsCalls += 1
+          if (req.address.sessionId === 's-corrupt') throw new Error('corrupt-log')
+          return {
+            records: [
+              { seq: 4, type: 'user/message', time: tsCn('2026-12-13T09:00:00'), data: { source: { kind: 'user' }, content: [{ type: 'text', text: '执行后被用户中途取消的请求' }] } },
+              { seq: 5, type: 'turn/end', time: tsCn('2026-12-13T09:02:00'), data: { reason: { kind: 'aborted' } } },
+            ],
+            hasMore: false,
+          }
+        },
+      }
+      const svc = createWorkspaceScheduleService({
+        sessionController: () => fakeCtrl,
+        workspaceViews: () => [{ id: 'ws-a', path: 'D:\\proj-a', title: 'proj-a', sessionIds: ['s-abort', 's-corrupt'] }],
+        turnSummaryStore: store,
+      })
+      const req = {
+        rangeStartMs: tsCn('2026-12-13T00:00:00'),
+        rangeEndMs: tsCn('2026-12-13T23:59:59'),
+        monthStartMs: tsCn('2026-12-01T00:00:00'),
+        monthEndMs: tsCn('2026-12-31T23:59:59'),
+        tzOffsetMin: TZ_CN,
+      }
+      const r1 = await svc.getSchedule(req)
+      assert.equal(r1.partial, false, 'scan error without budget exhaustion must NOT lock partial=true')
+      const abortBlock = r1.blocks.find((b) => b.sessionId === 's-abort')
+      assert.ok(abortBlock)
+      assert.equal(abortBlock.isLive, false, 'idle aborted session must NOT be marked isLive')
+
+      const callsAfterFirst = eventsCalls
+      await svc.getSchedule(req)
+      // s-abort must hit SQLite cache (only s-corrupt retried, so delta === 1 not 2)
+      assert.equal(eventsCalls - callsAfterFirst, 1, 'idle aborted session must hit SQLite cache on subsequent polls')
+    } finally {
+      await store.close()
+    }
+  })
 } finally {
   await fsp.rm(root, { recursive: true, force: true }).catch(() => {})
 }

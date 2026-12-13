@@ -551,6 +551,95 @@ await run('Task 9 CSS guards: zero backdrop-filter inside .fm-sched-*, flat 0px 
   }
 })
 
+await run('Review Critical #2 & Important #3/#4/#5/#8/#12: agenda click stops propagation, archive flips in-place, half-line offset +10px, 3 max mini pips, raw->phase upgrade keeps popover alive', async () => {
+  const fakeReact = createFakeReact()
+  const view = createWorkspaceScheduleView({
+    h,
+    React: fakeReact.api,
+    rpc: async (action, payload) => {
+      if (action === 'workspaceScheduleDetail') {
+        return {
+          ok: true,
+          session: { id: payload.sessionId, title: '已归档文档评审', archived: true, totalTurns: 4 },
+          phase: null,
+          turns: [{ seq: 5, turn: 1, startTs: 0, endTs: 0, userText: '评审交互细节', replyPreview: '确认方案', hasTurnSummary: false, isInFlight: false, files: [] }],
+          files: [],
+        }
+      }
+      return { ok: true }
+    },
+    now: () => Date.parse('2026-12-13T15:54:00+08:00'),
+  })
+
+  let curFixture = sampleFixture
+  const renderNow = () => {
+    fakeReact.reset()
+    return expandTree(
+      view.WorkspaceScheduleView({
+        snapshot: { scheduleFixture: curFixture },
+        theme: 'glass',
+        scheduleUi: DEFAULT_WORKSPACE_SCHEDULE_UI,
+        onUpdateScheduleUi: () => {},
+        onUnarchiveSession: () => {},
+      }),
+      new Map(),
+    )
+  }
+
+  let tree = renderNow()
+  let nodes = walk(tree)
+
+  // Minor #8: half-line offset must include +10px padding-top (first half line at 10 + 33 = 43px, not 33px)
+  const firstHalf = nodes.find((n) => hasClass(n, 'fm-sched-half-line'))
+  assert.ok(firstHalf && firstHalf.props.style.top === '43px', `expected first half line at 43px, got ${firstHalf && firstHalf.props.style.top}`)
+
+  // Critical #2: clicking agenda item calls stopPropagation so open popover switches instead of dismissing
+  const ag1 = nodes.find((n) => n.props['data-fm-sched-agenda-id'] === 'b-main')
+  let stopped = false
+  ag1.props.onClick({
+    stopPropagation() { stopped = true },
+    clientX: 100,
+    currentTarget: { getBoundingClientRect: () => ({ left: 20, right: 200, top: 200, bottom: 240 }) },
+  })
+  assert.equal(stopped, true, 'agenda item click must call ev.stopPropagation()')
+
+  tree = renderNow()
+  nodes = walk(tree)
+  const ag2 = nodes.find((n) => n.props['data-fm-sched-agenda-id'] === 'b-overlap-arch')
+  ag2.props.onClick({
+    stopPropagation() {},
+    clientX: 100,
+    currentTarget: { getBoundingClientRect: () => ({ left: 20, right: 200, top: 250, bottom: 290 }) },
+  })
+  await new Promise((r) => setTimeout(r, 10))
+  tree = renderNow()
+  nodes = walk(tree)
+  assert.ok(nodes.some((n) => hasClass(n, 'fm-sched-detail-pop') && textOf(n).includes('评审日程交互细节')), 'clicking 2nd agenda item switches popover')
+
+  // Important #3: clicking 取消归档 immediately flips button to 归档 in-place
+  const unarchBtn = nodes.find((n) => n.props['data-fm-sched-action'] === 'unarchive-session')
+  assert.ok(unarchBtn)
+  unarchBtn.props.onClick()
+  await new Promise((r) => setTimeout(r, 10))
+  tree = renderNow()
+  nodes = walk(tree)
+  assert.ok(nodes.some((n) => n.props['data-fm-sched-action'] === 'archive-session'), 'after unarchive, popover button must flip to 归档 immediately')
+
+  // Important #3: when raw block upgrades to a phase block (different id, same sessionId/seq span), popover stays bound cleanly
+  curFixture = Object.assign({}, sampleFixture, {
+    blocks: sampleFixture.blocks.map((b) =>
+      b.id === 'b-overlap-arch'
+        ? Object.assign({}, b, { id: 's2:phase:ph-new:p1', kind: 'phase', phaseId: 'ph-new', phaseType: 'polish', title: '升级后的章节标题' })
+        : b,
+    ),
+  })
+  tree = renderNow()
+  nodes = walk(tree)
+  assert.ok(nodes.some((n) => hasClass(n, 'fm-sched-detail-pop') && textOf(n).includes('升级后的章节标题')), 'raw->phase id change must re-bind open popover')
+
+  fakeReact.dispose()
+})
+
 if (failures.length > 0) {
   console.error(`workspace-schedule-ui.unit.mjs FAILED (${passed} passed, ${failures.length} failed):`)
   for (const f of failures) console.error(' -', f)

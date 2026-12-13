@@ -401,6 +401,8 @@ export function createWorkspaceManager(deps) {
     if (initialScheduleUiRef.current === null) initialScheduleUiRef.current = loadWorkspaceScheduleUi(storage)
     const [scheduleUi, setScheduleUi] = React.useState(initialScheduleUiRef.current)
     const [scheduleFocusedWsId, setScheduleFocusedWsId] = React.useState(null)
+    const [collapsedTwoColRatio, setCollapsedTwoColRatio] = React.useState(null)
+    const [scheduleLeftWidth, setScheduleLeftWidth] = React.useState(null)
     const [widths, setWidths] = React.useState([0, 0, 0])
     const [selectedIds, setSelectedIds] = React.useState(initialView.selectedIds)
     const [anchorId, setAnchorId] = React.useState(initialView.selectedId)
@@ -541,8 +543,65 @@ export function createWorkspaceManager(deps) {
       event.preventDefault()
       event.stopPropagation()
       clearSplitDrag()
-      const startWidths = widths.slice()
       const startX = Number(event.clientX) || 0
+
+      // Separate transient splitter drags for collapsed 2-col and schedule modes so
+      // persisted 3-column shares (`fm.workspace-manager.widths.v1`) are NEVER corrupted (Important #7).
+      if (surfaceMode === 'workspaces' && leftCollapsed) {
+        const shares = sharesRef.current || DEFAULT_SHARES
+        const sum12 = Math.max(0.01, (shares[1] || 0.5) + (shares[2] || 0.25))
+        const curRatio = collapsedTwoColRatio !== null ? collapsedTwoColRatio : (shares[1] || 0.5) / sum12
+        const nodeW = (containerRef.current && containerRef.current.clientWidth) || widths[0] + widths[1] + widths[2] + 12
+        const avail = Math.max(COLUMN_MINS[1] + COLUMN_MINS[2], nodeW - 6)
+        const startC = Math.max(COLUMN_MINS[1], Math.min(avail - COLUMN_MINS[2], Math.round(avail * curRatio)))
+        const onMove = (moveEvent) => {
+          const dx = (Number(moveEvent.clientX) || 0) - startX
+          const nextC = Math.max(COLUMN_MINS[1], Math.min(avail - COLUMN_MINS[2], Math.round(startC + dx)))
+          setCollapsedTwoColRatio(nextC / avail)
+        }
+        const cleanup = () => {
+          if (dragRef.current === active) dragRef.current = null
+          window.removeEventListener('pointermove', onMove, true)
+          window.removeEventListener('pointerup', onUp, true)
+          window.removeEventListener('pointercancel', onUp, true)
+          window.removeEventListener('blur', onUp, false)
+        }
+        const onUp = () => cleanup()
+        const active = { onMove, onUp, cleanup }
+        dragRef.current = active
+        window.addEventListener('pointermove', onMove, true)
+        window.addEventListener('pointerup', onUp, true)
+        window.addEventListener('pointercancel', onUp, true)
+        window.addEventListener('blur', onUp, false)
+        return
+      }
+
+      if (surfaceMode === 'schedule' && !leftCollapsed) {
+        const nodeW = (containerRef.current && containerRef.current.clientWidth) || widths[0] + widths[1] + widths[2] + 12
+        const maxLeft = Math.max(COLUMN_MINS[0], nodeW - 486)
+        const startL = scheduleLeftWidth !== null ? scheduleLeftWidth : Math.max(COLUMN_MINS[0], widths[0] || 280)
+        const onMove = (moveEvent) => {
+          const dx = (Number(moveEvent.clientX) || 0) - startX
+          setScheduleLeftWidth(Math.max(COLUMN_MINS[0], Math.min(maxLeft, Math.round(startL + dx))))
+        }
+        const cleanup = () => {
+          if (dragRef.current === active) dragRef.current = null
+          window.removeEventListener('pointermove', onMove, true)
+          window.removeEventListener('pointerup', onUp, true)
+          window.removeEventListener('pointercancel', onUp, true)
+          window.removeEventListener('blur', onUp, false)
+        }
+        const onUp = () => cleanup()
+        const active = { onMove, onUp, cleanup }
+        dragRef.current = active
+        window.addEventListener('pointermove', onMove, true)
+        window.addEventListener('pointerup', onUp, true)
+        window.addEventListener('pointercancel', onUp, true)
+        window.addEventListener('blur', onUp, false)
+        return
+      }
+
+      const startWidths = widths.slice()
       const onMove = (moveEvent) => {
         const next = dragColumnPair(startWidths, index, (Number(moveEvent.clientX) || 0) - startX)
         sharesRef.current = sharesFromWidths(next)
@@ -1006,15 +1065,16 @@ export function createWorkspaceManager(deps) {
     const collapsedTwoColStyles = () => {
       const shares = sharesRef.current || DEFAULT_SHARES
       const sum12 = Math.max(0.01, (shares[1] || 0.5) + (shares[2] || 0.25))
+      const ratio = collapsedTwoColRatio !== null ? collapsedTwoColRatio : (shares[1] || 0.5) / sum12
       const totalW = widths[0] + widths[1] + widths[2]
       if (totalW <= 0) {
         return [
-          { flex: `${shares[1] || 0.5} 1 0`, minWidth: COLUMN_MINS[1] + 'px' },
-          { flex: `${shares[2] || 0.25} 1 0`, minWidth: COLUMN_MINS[2] + 'px' },
+          { flex: `${ratio} 1 0`, minWidth: COLUMN_MINS[1] + 'px' },
+          { flex: `${1 - ratio} 1 0`, minWidth: COLUMN_MINS[2] + 'px' },
         ]
       }
       const avail = Math.max(COLUMN_MINS[1] + COLUMN_MINS[2], totalW + 6)
-      const cW = Math.max(COLUMN_MINS[1], Math.round((avail * (shares[1] || 0.5)) / sum12))
+      const cW = Math.max(COLUMN_MINS[1], Math.min(avail - COLUMN_MINS[2], Math.round(avail * ratio)))
       const rW = Math.max(COLUMN_MINS[2], avail - cW)
       return [
         { width: cW + 'px', minWidth: COLUMN_MINS[1] + 'px' },
@@ -1089,10 +1149,14 @@ export function createWorkspaceManager(deps) {
 
     let bodyColumns = null
     if (surfaceMode === 'schedule') {
+      const schedLeftStyle =
+        scheduleLeftWidth !== null
+          ? { width: scheduleLeftWidth + 'px', minWidth: COLUMN_MINS[0] + 'px' }
+          : widthStyle(0)
       bodyColumns = leftCollapsed
         ? [column('schedule', { flex: '1 1 auto', minWidth: '0px' }, scheduleElement)]
         : [
-            column('left', widthStyle(0), leftContent),
+            column('left', schedLeftStyle, leftContent),
             splitter(0),
             column('schedule', { flex: '1 1 auto', minWidth: '480px' }, scheduleElement),
           ]

@@ -45,7 +45,9 @@ const DAY_START_NORMAL = 8 * 60
 const DAY_END_NORMAL = 20 * 60
 const POLL_INTERVAL_MS = 15000
 const PARTIAL_CONTINUE_MS = 300
+const MAX_PARTIAL_CONTINUATIONS = 12
 const DOUBLE_CLICK_MS = 380
+const AUTO_COLLAPSE_STAGE_PX = 760
 
 function tzGmtLabel() {
   const offMin = -new Date().getTimezoneOffset()
@@ -124,7 +126,9 @@ export function createWorkspaceScheduleView(deps = {}) {
     const [optionsOpen, setOptionsOpen] = React.useState(false)
     const [sortOpen, setSortOpen] = React.useState(false)
     const [swatchOpenFor, setSwatchOpenFor] = React.useState('')
+    const [swatchAnchorTop, setSwatchAnchorTop] = React.useState(260)
     const [hoveredGroupKey, setHoveredGroupKey] = React.useState('')
+    const [stageWidth, setStageWidth] = React.useState(0)
 
     // Detail popover state
     const [selectedBlockId, setSelectedBlockId] = React.useState('')
@@ -159,10 +163,15 @@ export function createWorkspaceScheduleView(deps = {}) {
     const agendaScrollRef = React.useRef(null)
     const reqSeqRef = React.useRef(0)
     const detailReqSeqRef = React.useRef(0)
+    const orgReqSeqRef = React.useRef(0)
+    const selectedBlockAnchorRef = React.useRef(null)
     const composingRef = React.useRef(false)
     const lastBlockClickRef = React.useRef({ id: '', ts: 0 })
     const programmaticAgendaScrollUntilRef = React.useRef(0)
     const programmaticGridScrollUntilRef = React.useRef(0)
+    const pendingAgendaScrollDateRef = React.useRef(todayIso)
+    const suppressStageClickUntilRef = React.useRef(0)
+    const popDragCleanupRef = React.useRef(null)
     const partialTimerRef = React.useRef(null)
     const orgPollTimerRef = React.useRef(null)
 
@@ -176,10 +185,12 @@ export function createWorkspaceScheduleView(deps = {}) {
 
     const dismissDetailPopover = () => {
       setSelectedBlockId('')
+      selectedBlockAnchorRef.current = null
       setPopoverPos(null)
       setPopoverDragged(false)
       setDetailState({ blockId: '', data: null, loading: false, error: '' })
       setOrganizeJob(null)
+      orgReqSeqRef.current += 1
       lastBlockClickRef.current = { id: '', ts: 0 }
       if (orgPollTimerRef.current) {
         clearTimeout(orgPollTimerRef.current)
@@ -187,35 +198,41 @@ export function createWorkspaceScheduleView(deps = {}) {
       }
     }
 
-    // Register Escape handler in strict priority order
-    currentEscapeHandler = () => {
-      if (optionsOpen || sortOpen || swatchOpenFor) {
-        setOptionsOpen(false)
-        setSortOpen(false)
-        setSwatchOpenFor('')
-        return true
-      }
-      if (selectedBlockId) {
-        dismissDetailPopover()
-        return true
-      }
-      return false
-    }
-
-    // Cleanup Escape handler and timers on unmount
+    // Cleanup Escape handler, listeners, and timers on unmount
     React.useEffect(
       () => () => {
         currentEscapeHandler = null
+        if (typeof popDragCleanupRef.current === 'function') popDragCleanupRef.current()
         if (partialTimerRef.current) clearTimeout(partialTimerRef.current)
         if (orgPollTimerRef.current) clearTimeout(orgPollTimerRef.current)
       },
       [],
     )
 
+    // Observe stage width so `sideCollapsed === null` auto-collapses under 760px (Important #5)
+    React.useEffect(() => {
+      const el = stageRef.current
+      if (!el || typeof window === 'undefined') return undefined
+      const sync = () => {
+        const w = Math.round(Number(el.clientWidth) || 0)
+        if (w > 0) setStageWidth((prev) => (prev === w ? prev : w))
+      }
+      sync()
+      if (typeof ResizeObserver === 'function') {
+        const ro = new ResizeObserver(sync)
+        ro.observe(el)
+        return () => ro.disconnect()
+      }
+      window.addEventListener('resize', sync)
+      return () => window.removeEventListener('resize', sync)
+    }, [])
+
     // Fetch Host schedule data (skipped when fixture supplied or rpc absent)
     React.useEffect(() => {
       if (snapshot.scheduleFixture || !rpc) return undefined
       let disposed = false
+      let partialAttempts = 0
+      let prevSynced = -1
       const win = computeRequestWindowMs(visibleDates, miniYear, miniMonth)
 
       const fetchOnce = () => {
@@ -243,7 +260,14 @@ export function createWorkspaceScheduleView(deps = {}) {
             setLoading(false)
             if (res && typeof res === 'object') {
               setScheduleData(res)
-              if (res.partial === true) {
+              const curSynced = Number(res.syncedCount) || 0
+              if (res.partial === true && partialAttempts < MAX_PARTIAL_CONTINUATIONS) {
+                if (curSynced > prevSynced) {
+                  prevSynced = curSynced
+                  partialAttempts = 0
+                } else {
+                  partialAttempts += 1
+                }
                 if (partialTimerRef.current) clearTimeout(partialTimerRef.current)
                 partialTimerRef.current = setTimeout(() => {
                   partialTimerRef.current = null
@@ -291,11 +315,17 @@ export function createWorkspaceScheduleView(deps = {}) {
     // Scroll sidebar agenda cleanly to target date (exact grp.offsetTop, 0px flush seam)
     const scrollAgendaToDate = (iso) => {
       const el = agendaScrollRef.current
-      if (!el || typeof el.querySelector !== 'function') return
+      if (!el || typeof el.querySelector !== 'function') return false
       const grp = el.querySelector(`[data-fm-sched-date="${iso}"]`)
-      if (!grp) return
+      if (!grp) return false
       programmaticAgendaScrollUntilRef.current = nowFn() + 450
       el.scrollTop = grp.offsetTop
+      return true
+    }
+
+    const requestAgendaScroll = (iso) => {
+      pendingAgendaScrollDateRef.current = iso
+      if (scrollAgendaToDate(iso)) pendingAgendaScrollDateRef.current = ''
     }
 
     // Focus a date (from mini-month, toolbar nav, or day header)
@@ -306,7 +336,7 @@ export function createWorkspaceScheduleView(deps = {}) {
       const ym = isoYearMonth(iso)
       setMiniYear(ym.year)
       setMiniMonth(ym.month0)
-      if (syncAgenda) scrollAgendaToDate(iso)
+      if (syncAgenda) requestAgendaScroll(iso)
     }
 
     const stepRange = (dir) => {
@@ -321,7 +351,7 @@ export function createWorkspaceScheduleView(deps = {}) {
       const ym = isoYearMonth(nextFocus)
       setMiniYear(ym.year)
       setMiniMonth(ym.month0)
-      scrollAgendaToDate(nextFocus)
+      requestAgendaScroll(nextFocus)
     }
 
     // Disabled / degraded state when pinocchio-workspace-manager component is off
@@ -379,11 +409,22 @@ export function createWorkspaceScheduleView(deps = {}) {
       phaseCountsByType.set(pt, (phaseCountsByType.get(pt) || 0) + 1)
     }
 
-    // Agenda list covers full mini-month grid envelope filtered without visibleDates restriction
+    // Agenda list covers full 42-day mini-month grid union visibleDates (seamless month-edge scroll)
     const agendaGrid = getMonthGridDates(miniYear, miniMonth)
-    const agendaDateSet = new Set(agendaGrid.filter((c) => c.inMonth).map((c) => c.iso))
+    const agendaDateSet = new Set(agendaGrid.map((c) => c.iso))
     for (const d of visibleDates) agendaDateSet.add(d)
     const agendaDates = Array.from(agendaDateSet).sort()
+    const agendaDatesKey = `${agendaDates[0] || ''}:${agendaDates[agendaDates.length - 1] || ''}`
+
+    // Flush deferred agenda scroll after React commits month/tab changes (Important #4)
+    React.useEffect(() => {
+      if (scheduleUi.sideTab !== 'agenda') return
+      const target = pendingAgendaScrollDateRef.current
+      if (target && scrollAgendaToDate(target)) {
+        pendingAgendaScrollDateRef.current = ''
+      }
+    }, [agendaDatesKey, scheduleUi.sideTab])
+
     const agendaFilteredBlocks = filterScheduleBlocks(
       allBlocks,
       Object.assign({}, baseFilters, { visibleDates: agendaDates }),
@@ -411,28 +452,65 @@ export function createWorkspaceScheduleView(deps = {}) {
     const totalHours = endHour - startHour
     const gridHeightPx = totalHours * SCHEDULE_PX_PER_HOUR
 
-    const selectedBlock = selectedBlockId ? allBlocks.find((b) => b.id === selectedBlockId) || null : null
+    // Re-bind selectedBlock cleanly across raw->phase or gapMinutes id changes (Important #3)
+    const anchor = selectedBlockAnchorRef.current
+    const selectedBlock = selectedBlockId
+      ? allBlocks.find((b) => b.id === selectedBlockId) ||
+        (anchor &&
+          allBlocks.find(
+            (b) =>
+              b.sessionId === anchor.sessionId &&
+              b.endSeq >= anchor.startSeq &&
+              b.startSeq <= anchor.endSeq,
+          )) ||
+        null
+      : null
+    const effectiveSelectedId = selectedBlock ? selectedBlock.id : ''
+
+    // Register Escape handler in strict priority order (uses live effectiveSelectedId so dangling id never swallows Esc)
+    currentEscapeHandler = () => {
+      if (optionsOpen || sortOpen || swatchOpenFor) {
+        setOptionsOpen(false)
+        setSortOpen(false)
+        setSwatchOpenFor('')
+        return true
+      }
+      if (effectiveSelectedId) {
+        dismissDetailPopover()
+        return true
+      }
+      return false
+    }
 
     // Open directional detail popover & fetch on-demand turn details
-    const openBlockDetail = (block, ev) => {
+    const openBlockDetail = (block, ev, overrideRect = null) => {
       if (!block) return
       const tsNow = nowFn()
-      if (
-        lastBlockClickRef.current.id === block.id &&
-        tsNow - lastBlockClickRef.current.ts < DOUBLE_CLICK_MS &&
-        !block.isSidechat &&
-        !block.isSubagent &&
-        onJumpToSessionTurn
-      ) {
+      if (lastBlockClickRef.current.id === block.id && tsNow - lastBlockClickRef.current.ts < DOUBLE_CLICK_MS) {
         lastBlockClickRef.current = { id: '', ts: 0 }
-        onJumpToSessionTurn({
-          workspacePath: block.workspacePath,
-          sessionId: block.sessionId,
-          targetTurn: block.firstTurn || 1,
-          targetSeq: block.firstSeq || block.startSeq || 0,
-          expandToFull: false,
-        })
-        return
+        if (block.isSidechat && onOpenSidechat) {
+          onOpenSidechat({
+            sessionId: block.sessionId,
+            parentSessionId: (block.forkInfo && block.forkInfo.parentSessionId) || '',
+            workspacePath: block.workspacePath,
+            title: block.sessionTitle || block.title,
+          })
+          return
+        }
+        if (block.isSubagent && onOpenSubagent) {
+          onOpenSubagent(block.sessionId)
+          return
+        }
+        if (onJumpToSessionTurn) {
+          onJumpToSessionTurn({
+            workspacePath: block.workspacePath,
+            sessionId: block.sessionId,
+            targetTurn: block.firstTurn || 1,
+            targetSeq: block.firstSeq || block.startSeq || 0,
+            expandToFull: false,
+          })
+          return
+        }
       }
       lastBlockClickRef.current = { id: block.id, ts: tsNow }
 
@@ -446,11 +524,22 @@ export function createWorkspaceScheduleView(deps = {}) {
           ? stageRef.current.getBoundingClientRect()
           : { left: 0, top: 0, width: 1000, height: 680 }
       const targetRect =
-        ev && ev.currentTarget && typeof ev.currentTarget.getBoundingClientRect === 'function'
+        overrideRect ||
+        (ev && ev.currentTarget && typeof ev.currentTarget.getBoundingClientRect === 'function'
           ? ev.currentTarget.getBoundingClientRect()
-          : { left: stageRect.left + 120, right: stageRect.left + 320, top: stageRect.top + 120, bottom: stageRect.top + 180 }
+          : { left: stageRect.left + 120, right: stageRect.left + 320, top: stageRect.top + 120, bottom: stageRect.top + 180 })
 
-      const pos = computePopoverPosition(targetRect, stageRect, ev && typeof ev.clientX === 'number' ? ev.clientX : null)
+      const pos = computePopoverPosition(
+        targetRect,
+        stageRect,
+        overrideRect ? null : ev && typeof ev.clientX === 'number' ? ev.clientX : null,
+      )
+      if (orgPollTimerRef.current) {
+        clearTimeout(orgPollTimerRef.current)
+        orgPollTimerRef.current = null
+      }
+      orgReqSeqRef.current += 1
+      selectedBlockAnchorRef.current = { sessionId: block.sessionId, startSeq: block.startSeq, endSeq: block.endSeq }
       setSelectedBlockId(block.id)
       setPopoverPos(pos)
       setPopoverDragged(false)
@@ -485,13 +574,15 @@ export function createWorkspaceScheduleView(deps = {}) {
         })
     }
 
-    // Pointer drag for anchored detail popover (auto-hides caret on drag)
+    // Pointer drag for anchored detail popover (auto-hides caret, suppresses release click, full cleanup)
     const handlePopoverDragStart = (ev) => {
       if (!ev || ev.button !== 0 || !popoverPos || typeof window === 'undefined') return
+      if (typeof popDragCleanupRef.current === 'function') popDragCleanupRef.current()
       const startX = ev.clientX
       const startY = ev.clientY
       const origLeft = popoverPos.left
       const origTop = popoverPos.top
+      let dragMoved = false
       const stageRect =
         stageRef.current && typeof stageRef.current.getBoundingClientRect === 'function'
           ? stageRef.current.getBoundingClientRect()
@@ -500,22 +591,41 @@ export function createWorkspaceScheduleView(deps = {}) {
       const onMove = (moveEv) => {
         const dx = moveEv.clientX - startX
         const dy = moveEv.clientY - startY
-        if (Math.abs(dx) > 3 || Math.abs(dy) > 3) setPopoverDragged(true)
+        if (Math.abs(dx) > 3 || Math.abs(dy) > 3) {
+          dragMoved = true
+          setPopoverDragged(true)
+        }
         const nextLeft = Math.max(8, Math.min(stageRect.width - 120, origLeft + dx))
         const nextTop = Math.max(8, Math.min(stageRect.height - 80, origTop + dy))
         setPopoverPos((prev) => (prev ? Object.assign({}, prev, { left: nextLeft, top: nextTop }) : prev))
       }
-      const onUp = () => {
+      const cleanup = () => {
         window.removeEventListener('pointermove', onMove)
         window.removeEventListener('pointerup', onUp)
+        window.removeEventListener('pointercancel', onUp)
+        window.removeEventListener('blur', onUp)
+        if (popDragCleanupRef.current === cleanup) popDragCleanupRef.current = null
       }
+      const onUp = () => {
+        if (dragMoved) suppressStageClickUntilRef.current = nowFn() + 260
+        cleanup()
+      }
+      popDragCleanupRef.current = cleanup
       window.addEventListener('pointermove', onMove)
       window.addEventListener('pointerup', onUp)
+      window.addEventListener('pointercancel', onUp)
+      window.addEventListener('blur', onUp)
     }
 
-    // On-demand chaptering inside detail popover (allowTailCap for archived, scope:'range' for old >50-turn blocks)
+    // On-demand chaptering inside detail popover (guarded with monotonic orgReqSeqRef)
     const handleOrganizePhases = (block, detail) => {
       if (!rpc || !block || block.isSidechat || block.isSubagent) return
+      const orgSeq = orgReqSeqRef.current + 1
+      orgReqSeqRef.current = orgSeq
+      if (orgPollTimerRef.current) {
+        clearTimeout(orgPollTimerRef.current)
+        orgPollTimerRef.current = null
+      }
       const totalTurns = Number(detail && detail.session && detail.session.totalTurns) || 0
       const useRange = totalTurns > 50 && block.firstTurn > 0 && block.firstTurn <= totalTurns - 20
       const payload = {
@@ -528,6 +638,7 @@ export function createWorkspaceScheduleView(deps = {}) {
       setOrganizeJob({ status: 'running', stageLabel: '正在分析对话章节…', message: '', error: '' })
       Promise.resolve(rpc('aiPhaseOrganizeHistory', payload))
         .then((res) => {
+          if (orgSeq !== orgReqSeqRef.current) return
           const job = res && res.job ? res.job : null
           if (!res || res.ok === false) {
             setOrganizeJob({ status: 'error', error: (res && res.error) || '章节划分启动失败' })
@@ -539,8 +650,10 @@ export function createWorkspaceScheduleView(deps = {}) {
             return
           }
           const pollStatus = () => {
+            if (orgSeq !== orgReqSeqRef.current) return
             Promise.resolve(rpc('aiPhaseOrganizeStatus', { sessionId: block.sessionId }))
               .then((st) => {
+                if (orgSeq !== orgReqSeqRef.current) return
                 const j = st && st.job ? st.job : null
                 if (!j) return
                 setOrganizeJob(j)
@@ -555,6 +668,7 @@ export function createWorkspaceScheduleView(deps = {}) {
           orgPollTimerRef.current = setTimeout(pollStatus, 800)
         })
         .catch((err) => {
+          if (orgSeq !== orgReqSeqRef.current) return
           setOrganizeJob({ status: 'error', error: String((err && err.message) || err) })
         })
     }
@@ -581,6 +695,7 @@ export function createWorkspaceScheduleView(deps = {}) {
       }
       const ym = isoYearMonth(topIso)
       if (ym.year !== miniYear || ym.month0 !== miniMonth) {
+        pendingAgendaScrollDateRef.current = topIso
         setMiniYear(ym.year)
         setMiniMonth(ym.month0)
       }
@@ -589,7 +704,7 @@ export function createWorkspaceScheduleView(deps = {}) {
     // Manual right-grid scroll auto-closes detail popover (guarded against programmatic scroll)
     const handleGridScroll = () => {
       if (nowFn() < programmaticGridScrollUntilRef.current) return
-      if (selectedBlockId) dismissDetailPopover()
+      if (effectiveSelectedId) dismissDetailPopover()
     }
 
     // Net duration tooltip (parallel overlap ONLY in tooltip, never inline!)
@@ -606,8 +721,11 @@ export function createWorkspaceScheduleView(deps = {}) {
       visibleDates.includes(todayIso) && nowMinutes >= startHour * 60 && nowMinutes <= endHour * 60
     const nowTopPx = ((nowMinutes - startHour * 60) / 60) * SCHEDULE_PX_PER_HOUR
 
-    // Sidebar collapse
-    const sideCollapsed = scheduleUi.sideCollapsed === true
+    // Sidebar collapse: null follows stage width (<760px auto-collapses, Important #5)
+    const sideCollapsed =
+      scheduleUi.sideCollapsed === null
+        ? stageWidth > 0 && stageWidth < AUTO_COLLAPSE_STAGE_PX
+        : scheduleUi.sideCollapsed === true
 
     const sidebarEl = renderScheduleSidebar({
       h,
@@ -620,7 +738,7 @@ export function createWorkspaceScheduleView(deps = {}) {
       monthPips: effectiveData.monthPips || {},
       agendaDates,
       agendaBlocksByDate,
-      selectedBlockId,
+      selectedBlockId: effectiveSelectedId,
       workspaces,
       activeWorkspaceIds,
       wsDurationById,
@@ -631,6 +749,7 @@ export function createWorkspaceScheduleView(deps = {}) {
       scheduleUi,
       sortOpen,
       swatchOpenFor,
+      swatchAnchorTop,
       agendaScrollRef,
       onMiniPrev: () => {
         if (miniMonth === 0) {
@@ -655,9 +774,26 @@ export function createWorkspaceScheduleView(deps = {}) {
         if (!visibleDates.includes(block.date)) {
           setAnchorDate(scheduleUi.span === '3day' ? get3DayBucketEnd(block.date, todayIso) : block.date)
         }
-        openBlockDetail(block, ev)
+        // Scroll grid to target block (guarded against auto-close) and anchor popover to grid card if present
+        const gridEl = calScrollRef.current
+        let gridRect = null
+        if (gridEl) {
+          const blockTopPx = ((Math.max(startHour * 60, block.startMin) - startHour * 60) / 60) * SCHEDULE_PX_PER_HOUR
+          programmaticGridScrollUntilRef.current = nowFn() + 450
+          if (typeof gridEl.scrollTop === 'number') gridEl.scrollTop = Math.max(0, blockTopPx - 80)
+          if (typeof gridEl.querySelector === 'function') {
+            const cardEl = gridEl.querySelector(`[data-fm-sched-block-id="${block.id}"]`)
+            if (cardEl && typeof cardEl.getBoundingClientRect === 'function') {
+              gridRect = cardEl.getBoundingClientRect()
+            }
+          }
+        }
+        openBlockDetail(block, ev, gridRect)
       },
-      onSetSideTab: (tab) => patchUi({ sideTab: tab }),
+      onSetSideTab: (tab) => {
+        if (tab === 'agenda') pendingAgendaScrollDateRef.current = focusedDate
+        patchUi({ sideTab: tab })
+      },
       onToggleWsSection: () => patchUi({ wsSectionCollapsed: !scheduleUi.wsSectionCollapsed }),
       onTogglePhaseSection: () => patchUi({ phaseSectionCollapsed: !scheduleUi.phaseSectionCollapsed }),
       onToggleSortOpen: () => {
@@ -693,10 +829,26 @@ export function createWorkspaceScheduleView(deps = {}) {
         setVisibleWorkspaces(next)
         if (onFocusWorkspace) onFocusWorkspace(ws)
       },
-      onToggleSwatchFor: (wsId) => {
+      onToggleSwatchFor: (wsId, ev) => {
         setSortOpen(false)
         setOptionsOpen(false)
-        setSwatchOpenFor((prev) => (prev === wsId ? '' : wsId))
+        if (swatchOpenFor === wsId) {
+          setSwatchOpenFor('')
+          return
+        }
+        if (
+          ev &&
+          ev.currentTarget &&
+          typeof ev.currentTarget.getBoundingClientRect === 'function' &&
+          stageRef.current &&
+          typeof stageRef.current.getBoundingClientRect === 'function'
+        ) {
+          const btnR = ev.currentTarget.getBoundingClientRect()
+          const stR = stageRef.current.getBoundingClientRect()
+          const relY = btnR.bottom - stR.top + 4
+          setSwatchAnchorTop(Math.max(12, Math.min(Math.max(40, stR.height - 96), relY)))
+        }
+        setSwatchOpenFor(wsId)
       },
       onPickWorkspaceSwatch: (wsId, swatchKey) => {
         const nextMap = Object.assign({}, scheduleUi.wsColorMap || {}, { [wsId]: swatchKey })
@@ -1023,15 +1175,20 @@ export function createWorkspaceScheduleView(deps = {}) {
       }),
     )
 
-    // Hourly labels + shared half-hour dashed lines (z-index: 1, strictly behind cards)
+    // Hourly labels + shared half-hour dashed lines (aligned with .fm-sched-grid-body padding-top: 10px)
     const hourLabels = []
     const halfLines = []
     for (let hr = startHour; hr <= endHour; hr += 1) {
       const topPx = (hr - startHour) * SCHEDULE_PX_PER_HOUR
+      const nearNow = showNowLine && Math.abs(topPx - nowTopPx) < 13
       hourLabels.push(
         h(
           'div',
-          { key: `h-${hr}`, className: 'fm-sched-hour-lbl', style: { top: `${topPx}px` } },
+          {
+            key: `h-${hr}`,
+            className: 'fm-sched-hour-lbl',
+            style: nearNow ? { top: `${topPx}px`, opacity: 0.16 } : { top: `${topPx}px` },
+          },
           `${String(hr).padStart(2, '0')}:00`,
         ),
       )
@@ -1040,16 +1197,22 @@ export function createWorkspaceScheduleView(deps = {}) {
           h('div', {
             key: `half-${hr}`,
             className: 'fm-sched-half-line',
-            style: { top: `${topPx + SCHEDULE_PX_PER_HOUR / 2}px` },
+            style: { top: `${10 + topPx + SCHEDULE_PX_PER_HOUR / 2}px` },
           }),
         )
       }
     }
 
     const dayColumns = visibleDates.map((iso) => {
-      const dayBlocks = (blocksByDay.get(iso) || []).filter(
-        (b) => b.endMin > startHour * 60 && b.startMin < endHour * 60,
-      )
+      const dayBlocks = (blocksByDay.get(iso) || [])
+        .filter((b) => b.endMin > startHour * 60 && b.startMin < endHour * 60)
+        .map((b) => ({
+          ...b,
+          _origStartMin: b.startMin,
+          _origEndMin: b.endMin,
+          startMin: Math.max(startHour * 60, b.startMin),
+          endMin: Math.min(endHour * 60, b.endMin),
+        }))
       const packed = packDayBlocks(dayBlocks)
       const wd = formatWeekdayZh(iso)
       const isWeekend = wd === '周六' || wd === '周日'
@@ -1074,8 +1237,10 @@ export function createWorkspaceScheduleView(deps = {}) {
           ? h('div', { className: 'fm-sched-now-line', style: { top: `${nowTopPx}px` } })
           : null,
         packed.map((b) => {
-          const clampedStart = Math.max(startHour * 60, b.startMin)
-          const clampedEnd = Math.min(endHour * 60, b.endMin)
+          const clampedStart = b.startMin
+          const clampedEnd = b.endMin
+          const displayStart = b._origStartMin ?? b.startMin
+          const displayEnd = b._origEndMin ?? b.endMin
           const topPx = ((clampedStart - startHour * 60) / 60) * SCHEDULE_PX_PER_HOUR
           const rawH = ((clampedEnd - clampedStart) / 60) * SCHEDULE_PX_PER_HOUR
           const heightPx = Math.max(SCHEDULE_MIN_BLOCK_PX, Math.round(rawH - 2))
@@ -1095,8 +1260,8 @@ export function createWorkspaceScheduleView(deps = {}) {
           const cardCls = ['fm-sched-ev']
           if (heightPx <= 46) cardCls.push('is-compact')
           else if (heightPx < 74) cardCls.push('is-medium')
-          if (b.id === selectedBlockId) cardCls.push('is-selected')
-          if (hoveredGroupKey && b.groupKey === hoveredGroupKey && b.id !== selectedBlockId) cardCls.push('is-sibling')
+          if (b.id === effectiveSelectedId) cardCls.push('is-selected')
+          if (hoveredGroupKey && b.groupKey === hoveredGroupKey && b.id !== effectiveSelectedId) cardCls.push('is-sibling')
           if (b.isLive) cardCls.push('is-live')
 
           const badges = []
@@ -1138,7 +1303,10 @@ export function createWorkspaceScheduleView(deps = {}) {
               },
               onClick: (ev) => {
                 if (ev && ev.stopPropagation) ev.stopPropagation()
-                openBlockDetail(b, ev)
+                openBlockDetail(
+                  Object.assign({}, b, { startMin: displayStart, endMin: displayEnd }),
+                  ev,
+                )
               },
               onMouseEnter: () => {
                 if (b.partTotal > 1) setHoveredGroupKey(b.groupKey)
@@ -1157,8 +1325,8 @@ export function createWorkspaceScheduleView(deps = {}) {
                 h(
                   'span',
                   { className: 'fm-sched-ev-time' },
-                  formatMinuteHHMM(b.startMin),
-                  h('span', { className: 'fm-sched-ev-time-end' }, `–${formatMinuteHHMM(b.endMin)}`),
+                  formatMinuteHHMM(displayStart),
+                  h('span', { className: 'fm-sched-ev-time-end' }, `–${formatMinuteHHMM(displayEnd)}`),
                 ),
                 h('span', { className: 'fm-sched-ev-ws', style: { color: wsColorCss } }, b.workspaceName),
               ),
@@ -1195,14 +1363,38 @@ export function createWorkspaceScheduleView(deps = {}) {
       ),
     )
 
+    const activeDetailMatch =
+      detailState.blockId &&
+      (detailState.blockId === effectiveSelectedId ||
+        (selectedBlock && detailState.data && detailState.data.session && detailState.data.session.id === selectedBlock.sessionId))
+
+    const patchDetailArchived = (nextArchived) => {
+      setDetailState((prev) => {
+        if (!prev || !prev.data || !prev.data.session) return prev
+        return Object.assign({}, prev, {
+          data: Object.assign({}, prev.data, {
+            session: Object.assign({}, prev.data.session, { archived: nextArchived }),
+          }),
+        })
+      })
+      setScheduleData((prev) => {
+        if (!prev || !Array.isArray(prev.blocks) || !selectedBlock) return prev
+        return Object.assign({}, prev, {
+          blocks: prev.blocks.map((b) =>
+            b.sessionId === selectedBlock.sessionId ? Object.assign({}, b, { archived: nextArchived }) : b,
+          ),
+        })
+      })
+    }
+
     const popoverEl = renderSchedulePopover({
       h,
       block: selectedBlock,
       pos: popoverPos,
       dragged: popoverDragged,
-      detail: detailState.blockId === selectedBlockId ? detailState.data : null,
-      detailLoading: detailState.blockId === selectedBlockId && detailState.loading,
-      detailError: detailState.blockId === selectedBlockId ? detailState.error : '',
+      detail: activeDetailMatch ? detailState.data : null,
+      detailLoading: activeDetailMatch && detailState.loading,
+      detailError: activeDetailMatch ? detailState.error : '',
       organizeJob,
       wsColorMap: scheduleUi.wsColorMap || {},
       onStartDrag: handlePopoverDragStart,
@@ -1254,6 +1446,7 @@ export function createWorkspaceScheduleView(deps = {}) {
       },
       onArchiveSession: (sid) => {
         if (!onArchiveSession) return
+        patchDetailArchived(true)
         Promise.resolve(onArchiveSession(sid)).finally(() => {
           setLocalRefreshSeq((n) => n + 1)
           if (onRefreshWorkspaces) onRefreshWorkspaces()
@@ -1261,6 +1454,7 @@ export function createWorkspaceScheduleView(deps = {}) {
       },
       onUnarchiveSession: (sid) => {
         if (!onUnarchiveSession) return
+        patchDetailArchived(false)
         Promise.resolve(onUnarchiveSession(sid)).finally(() => {
           setLocalRefreshSeq((n) => n + 1)
           if (onRefreshWorkspaces) onRefreshWorkspaces()
@@ -1275,10 +1469,11 @@ export function createWorkspaceScheduleView(deps = {}) {
         className: 'fm-sched-stage',
         'data-fm-wm-schedule': '1',
         onClick: () => {
+          if (nowFn() < suppressStageClickUntilRef.current) return
           if (optionsOpen) setOptionsOpen(false)
           if (sortOpen) setSortOpen(false)
           if (swatchOpenFor) setSwatchOpenFor('')
-          if (selectedBlockId) dismissDetailPopover()
+          if (effectiveSelectedId) dismissDetailPopover()
         },
       },
       sidebarEl,
