@@ -890,6 +890,184 @@ try {
       }
     },
   )
+
+  await run(
+    'extractTurnsFromEventRecords tracks endTs across tool/assistant/abnormal turn-end and optional includeInFlight tail',
+    async () => {
+      const records = [
+        {
+          seq: 1,
+          type: 'user/message',
+          time: 1700000000000,
+          data: { source: { kind: 'user' }, content: [{ type: 'text', text: '排查编译错误' }] },
+        },
+        {
+          seq: 2,
+          type: 'tool/call',
+          time: 1700000010000,
+          data: { callId: 'tc-1', name: 'bash', arguments: '{"command":"npm test"}' },
+        },
+        {
+          seq: 3,
+          type: 'tool/result',
+          time: 1700000045000,
+          data: { callId: 'tc-1', output: 'PASS' },
+        },
+        {
+          seq: 4,
+          type: 'assistant/message',
+          time: 1700000060000,
+          data: { turn: 1, message: { role: 'assistant', content: [{ type: 'text', text: '编译错误已修复。' }] } },
+        },
+        // Trailing in-flight turn: user prompt + tool call + abnormal turn/end without visible assistant text
+        {
+          seq: 5,
+          type: 'user/message',
+          time: 1700000120000,
+          data: { source: { kind: 'user' }, content: [{ type: 'text', text: '继续运行全量测试' }] },
+        },
+        {
+          seq: 6,
+          type: 'tool/call',
+          time: 1700000150000,
+          data: { callId: 'tc-2', name: 'bash', arguments: '{"command":"npm run test:fast"}' },
+        },
+        {
+          seq: 7,
+          type: 'turn/end',
+          time: 1700000180000,
+          data: { reason: { kind: 'aborted' } },
+        },
+      ]
+
+      // Default mode (includeInFlight=false): drops trailing unanswered prompt, preserves endTs >= ts
+      const defaultTurns = extractTurnsFromEventRecords(records)
+      assert.equal(defaultTurns.length, 1)
+      assert.equal(defaultTurns[0].ts, 1700000000000)
+      assert.equal(defaultTurns[0].endTs, 1700000060000)
+      assert.equal(defaultTurns[0].isInFlight, false)
+
+      // Schedule mode (includeInFlight=true): keeps trailing in-flight turn with isInFlight=true & endTs from abnormal turn/end
+      const withInFlight = extractTurnsFromEventRecords(records, { includeInFlight: true })
+      assert.equal(withInFlight.length, 2)
+      assert.equal(withInFlight[0].endTs, 1700000060000)
+      assert.equal(withInFlight[0].isInFlight, false)
+      assert.equal(withInFlight[1].turn, 2)
+      assert.equal(withInFlight[1].ts, 1700000120000)
+      assert.equal(withInFlight[1].endTs, 1700000180000)
+      assert.equal(withInFlight[1].isInFlight, true)
+      assert.equal(withInFlight[1].fullText, '')
+      assert.equal(withInFlight[1].userText, '继续运行全量测试')
+    },
+  )
+
+  await run(
+    'startOrganizeHistory allows tail-cap & 1-turn closure only when allowTailCap=true (archived sessions)',
+    async () => {
+      const dir = path.join(root, 'allow-tail-cap')
+      const dataDir = path.join(root, 'allow-tail-cap-data')
+      const store = createAiTurnSummaryStore({ getSummaryDir: async () => dir })
+      const singleTurnEvents = [
+        {
+          seq: 1,
+          type: 'user/message',
+          time: 1700000000000,
+          data: { source: { kind: 'user' }, content: [{ type: 'text', text: '修复登录页样式错位' }] },
+        },
+        {
+          seq: 2,
+          type: 'assistant/message',
+          time: 1700000030000,
+          data: { turn: 1, message: { role: 'assistant', content: [{ type: 'text', text: '已修复登录页样式。' }] } },
+        },
+      ]
+      let agentRuns = 0
+      const fakeController = {
+        async modelCatalog() {
+          return {
+            default: { provider: 'deepseek', model: 'deepseek-flash-4.1' },
+            groups: [{ id: 'deepseek', models: [{ id: 'deepseek-flash-4.1', name: 'DeepSeek Flash 4.1' }] }],
+          }
+        },
+        async create() {
+          agentRuns += 1
+          return { sessionId: `agent-cap-${agentRuns}` }
+        },
+        async selectModel() {},
+        async prompt() {
+          return { ok: true }
+        },
+        async state() {
+          return { running: false }
+        },
+        async events(req) {
+          const sid = req && req.address ? req.address.sessionId : ''
+          if (sid === 's-single') return { records: singleTurnEvents, hasMore: false }
+          return {
+            records: [
+              {
+                seq: 1,
+                type: 'assistant/message',
+                data: {
+                  message: {
+                    role: 'assistant',
+                    content: [
+                      {
+                        type: 'text',
+                        text: JSON.stringify({
+                          phases: [
+                            {
+                              startTurn: 1,
+                              endTurn: 1,
+                              phaseType: 'polish',
+                              title18: '修复登录页样式错位',
+                              status: 'done',
+                              oneLine36: '完成单轮归档会话样式修复',
+                              recap200: '单轮归档会话已闭合为完整章节。',
+                            },
+                          ],
+                        }),
+                      },
+                    ],
+                  },
+                },
+              },
+            ],
+            hasMore: false,
+          }
+        },
+      }
+      const svc = createAiPhaseService({
+        store,
+        dataDir,
+        sessionController: fakeController,
+        agentPollMs: 5,
+        agentHardTimeoutMs: 5000,
+      })
+      try {
+        // Default allowTailCap=false keeps <2 short-circuit (0 agent runs, 0 phases)
+        await svc.startOrganizeHistory({ sessionId: 's-single', scope: 'all' })
+        const jobDefault = await waitJobDone(svc, 's-single')
+        assert.equal(jobDefault.status, 'done')
+        assert.equal(jobDefault.addedCount, 0)
+        assert.equal(agentRuns, 0)
+
+        // allowTailCap=true (archived session) closes 1-turn session into a phase
+        await svc.startOrganizeHistory({ sessionId: 's-single', scope: 'all', allowTailCap: true })
+        const jobCapped = await waitJobDone(svc, 's-single')
+        assert.equal(jobCapped.status, 'done')
+        assert.equal(agentRuns, 1)
+        const stored = await store.getSessionPhases({ sessionId: 's-single' })
+        assert.equal(stored.phases.length, 1)
+        assert.equal(stored.phases[0].startTurn, 1)
+        assert.equal(stored.phases[0].endTurn, 1)
+        assert.equal(stored.phases[0].title18, '修复登录页样式错位')
+      } finally {
+        svc.dispose()
+        await store.close()
+      }
+    },
+  )
 } finally {
   await fsp.rm(root, { recursive: true, force: true }).catch(() => {})
 }
