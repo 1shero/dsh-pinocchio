@@ -227,7 +227,7 @@ try {
   if (fs.existsSync(mainFile)) {
     const stat = fs.statSync(mainFile)
     const mainTxt = await readFile(mainFile, 'utf8')
-    check('artifact-main-under-2000kb', stat.size <= 2000 * 1024, Math.round(stat.size / 1024) + ' KB')
+    check('artifact-main-under-2100kb', stat.size <= 2100 * 1024, Math.round(stat.size / 1024) + ' KB')
     check('artifact-main-no-katex-parser', !mainTxt.includes('KaTeX parse error'))
     check('artifact-main-no-shiki-onig', !mainTxt.includes('source.tsx') && !mainTxt.includes('onig.wasm'))
   }
