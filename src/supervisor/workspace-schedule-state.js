@@ -27,6 +27,7 @@ const VALID_WS_SWATCHES = Object.freeze({
 })
 
 const MAX_WS_COLOR_ENTRIES = 200
+const MAX_HIDDEN_WS_ENTRIES = 200
 
 export const DEFAULT_WORKSPACE_SCHEDULE_UI = Object.freeze({
   surfaceMode: 'workspaces',
@@ -49,7 +50,22 @@ export const DEFAULT_WORKSPACE_SCHEDULE_UI = Object.freeze({
   wsSortDir: 'desc',
   wsShowAll: false,
   wsColorMap: Object.freeze({}),
+  hiddenWorkspaceIds: Object.freeze([]),
 })
+
+function sanitizeHiddenWorkspaceIds(raw) {
+  if (!Array.isArray(raw)) return []
+  const out = []
+  const seen = new Set()
+  for (const item of raw) {
+    if (out.length >= MAX_HIDDEN_WS_ENTRIES) break
+    const clean = String(item || '').trim()
+    if (!clean || seen.has(clean)) continue
+    seen.add(clean)
+    out.push(clean)
+  }
+  return out
+}
 
 function sanitizeWsColorMap(raw) {
   const out = {}
@@ -99,6 +115,7 @@ export function sanitizeWorkspaceScheduleUi(raw) {
     wsSortDir: Object.hasOwn(VALID_SORT_DIRS, src.wsSortDir) ? VALID_SORT_DIRS[src.wsSortDir] : 'desc',
     wsShowAll: src.wsShowAll === true,
     wsColorMap: sanitizeWsColorMap(src.wsColorMap),
+    hiddenWorkspaceIds: sanitizeHiddenWorkspaceIds(src.hiddenWorkspaceIds),
   }
 }
 

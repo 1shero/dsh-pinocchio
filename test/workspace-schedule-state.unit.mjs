@@ -75,6 +75,7 @@ await run('DEFAULT_WORKSPACE_SCHEDULE_UI matches Spec §6.5 verbatim and round-t
   assert.equal(DEFAULT_WORKSPACE_SCHEDULE_UI.wsShowAll, false)
   assert.equal(DEFAULT_WORKSPACE_SCHEDULE_UI.wsSortKey, 'updatedAt')
   assert.equal(DEFAULT_WORKSPACE_SCHEDULE_UI.wsSortDir, 'desc')
+  assert.deepEqual(DEFAULT_WORKSPACE_SCHEDULE_UI.hiddenWorkspaceIds, [])
 
   // Rejects bogus values and enforces 200-entry cap & valid swatch whitelist on wsColorMap
   const hugeMap = {}
@@ -95,6 +96,7 @@ await run('DEFAULT_WORKSPACE_SCHEDULE_UI matches Spec §6.5 verbatim and round-t
     wsSortDir: 'sideways',
     wsShowAll: true,
     wsColorMap: hugeMap,
+    hiddenWorkspaceIds: [' ws-a ', '', 'ws-b', 'ws-a', null],
   })
   assert.equal(clean.surfaceMode, 'workspaces')
   assert.deepEqual(clean.leftCollapsedByMode, { workspaces: true, schedule: false })
@@ -110,18 +112,32 @@ await run('DEFAULT_WORKSPACE_SCHEDULE_UI matches Spec §6.5 verbatim and round-t
   assert.equal(clean.wsShowAll, true)
   assert.equal(Object.keys(clean.wsColorMap).length, 120)
   assert.ok(Object.values(clean.wsColorMap).every((v) => v === 'teal'))
+  assert.deepEqual(clean.hiddenWorkspaceIds, ['ws-a', 'ws-b'])
+  assert.deepEqual(sanitizeWorkspaceScheduleUi({ hiddenWorkspaceIds: 'not-an-array' }).hiddenWorkspaceIds, [])
 
   // Cap at 200 when >200 valid entries exist
   const valid250 = {}
-  for (let i = 0; i < 250; i += 1) valid250[`w-${i}`] = 'ochre'
+  const hidden250 = []
+  for (let i = 0; i < 250; i += 1) {
+    valid250[`w-${i}`] = 'ochre'
+    hidden250.push(`w-${i}`)
+  }
   assert.equal(Object.keys(sanitizeWorkspaceScheduleUi({ wsColorMap: valid250 }).wsColorMap).length, 200)
+  assert.equal(sanitizeWorkspaceScheduleUi({ hiddenWorkspaceIds: hidden250 }).hiddenWorkspaceIds.length, 200)
 
   const storage = makeMemoryStorage()
-  saveWorkspaceScheduleUi(storage, { ...clean, surfaceMode: 'schedule', span: 'week', colorMode: 'workspace' })
+  saveWorkspaceScheduleUi(storage, {
+    ...clean,
+    surfaceMode: 'schedule',
+    span: 'week',
+    colorMode: 'workspace',
+    hiddenWorkspaceIds: ['w2', 'w3'],
+  })
   const loaded = loadWorkspaceScheduleUi(storage)
   assert.equal(loaded.surfaceMode, 'schedule')
   assert.equal(loaded.span, 'week')
   assert.equal(loaded.colorMode, 'workspace')
+  assert.deepEqual(loaded.hiddenWorkspaceIds, ['w2', 'w3'])
 })
 
 await run('Review Focus #4: fixed 3-day buckets anchored to todayIso across scrolling & navigation', async () => {

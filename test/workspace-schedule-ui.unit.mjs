@@ -1500,6 +1500,92 @@ await run(
   },
 )
 
+await run(
+  'Workspace filter selection persists through scheduleUi.hiddenWorkspaceIds (toggle/solo/toggle-all/remount) and omits filter dot badge',
+  async () => {
+    const fakeReact = createFakeReact()
+    let ui = Object.assign({}, DEFAULT_WORKSPACE_SCHEDULE_UI, { sideTab: 'filter', wsShowAll: false })
+    const view = createWorkspaceScheduleView({
+      h,
+      React: fakeReact.api,
+      rpc: null,
+      now: () => Date.parse('2026-12-13T15:54:00+08:00'),
+    })
+    const renderNow = () => {
+      fakeReact.reset()
+      return expandTree(
+        view.WorkspaceScheduleView({
+          snapshot: { scheduleFixture: sampleFixture },
+          theme: 'light',
+          scheduleUi: ui,
+          onUpdateScheduleUi: (next) => {
+            ui = next
+          },
+        }),
+        new Map(),
+      )
+    }
+
+    // 1. Uncheck workspace w2 -> persists in ui.hiddenWorkspaceIds & hides w2 block on grid
+    let tree = renderNow()
+    const w2Row = walk(tree).find((n) => n.props['data-fm-sched-ws-id'] === 'w2')
+    assert.ok(w2Row)
+    const w2Chk = walk(w2Row).find((n) => n.props.role === 'checkbox')
+    assert.equal(w2Chk.props['aria-checked'], 'true')
+    w2Chk.props.onClick()
+    assert.deepEqual(ui.hiddenWorkspaceIds, ['w2'])
+
+    // 2. Remount fresh WorkspaceScheduleView instance with persisted ui -> w2 remains unchecked, w2 block hidden, and NO filter dot badge on [筛选]
+    fakeReact.dispose()
+    const fakeReactRemount = createFakeReact()
+    const viewRemount = createWorkspaceScheduleView({
+      h,
+      React: fakeReactRemount.api,
+      rpc: null,
+      now: () => Date.parse('2026-12-13T15:54:00+08:00'),
+    })
+    const renderRemount = () => {
+      fakeReactRemount.reset()
+      return expandTree(
+        viewRemount.WorkspaceScheduleView({
+          snapshot: { scheduleFixture: sampleFixture },
+          theme: 'light',
+          scheduleUi: ui,
+          onUpdateScheduleUi: (next) => {
+            ui = next
+          },
+        }),
+        new Map(),
+      )
+    }
+    tree = renderRemount()
+    const nodesRemount = walk(tree)
+    const w2RowAfter = nodesRemount.find((n) => n.props['data-fm-sched-ws-id'] === 'w2')
+    assert.equal(
+      walk(w2RowAfter).find((n) => n.props.role === 'checkbox').props['aria-checked'],
+      'false',
+      'unchecked workspace must stay unchecked after remount',
+    )
+    assert.equal(
+      nodesRemount.some((n) => n.props['data-fm-sched-block-id'] === 'b-overlap-arch'),
+      false,
+      'blocks belonging to persistently hidden workspace w2 must remain filtered out',
+    )
+    assert.equal(
+      nodesRemount.some((n) => hasClass(n, 'fm-sched-filter-dot')),
+      false,
+      'active filter must NOT render corner/dot badge on [筛选] dock button',
+    )
+
+    // 3. Clicking 仅看 on w2 updates persisted hiddenWorkspaceIds to hide w1 & w3 while showing w2
+    const w2SoloBtn = walk(w2RowAfter).find((n) => n.props['data-fm-sched-action'] === 'ws-solo')
+    w2SoloBtn.props.onClick({ stopPropagation: () => {} })
+    assert.deepEqual(ui.hiddenWorkspaceIds.slice().sort(), ['w1', 'w3'])
+
+    fakeReactRemount.dispose()
+  },
+)
+
 if (failures.length > 0) {
   console.error(`workspace-schedule-ui.unit.mjs FAILED (${passed} passed, ${failures.length} failed):`)
   for (const f of failures) console.error(' -', f)

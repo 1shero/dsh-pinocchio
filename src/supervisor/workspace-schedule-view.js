@@ -124,7 +124,6 @@ export function createWorkspaceScheduleView(deps = {}) {
     const [miniMonth, setMiniMonth] = React.useState(todayYM.month0)
     const [queryDraft, setQueryDraft] = React.useState('')
     const [query, setQuery] = React.useState('')
-    const [visibleWorkspaces, setVisibleWorkspaces] = React.useState({})
     const [visiblePhases, setVisiblePhases] = React.useState({})
     const [optionsOpen, setOptionsOpen] = React.useState(false)
     const [sortOpen, setSortOpen] = React.useState(false)
@@ -199,6 +198,14 @@ export function createWorkspaceScheduleView(deps = {}) {
     const effectiveData = snapshot.scheduleFixture ? snapshot.scheduleFixture : scheduleData
     const visibleDates = getVisibleDates(anchorDate, scheduleUi.span, todayIso)
     const visibleDatesKey = visibleDates.join(',')
+    const hiddenWorkspaceIds = Array.isArray(scheduleUi.hiddenWorkspaceIds) ? scheduleUi.hiddenWorkspaceIds : []
+    const visibleWorkspaces = React.useMemo(() => {
+      const map = {}
+      for (const wid of hiddenWorkspaceIds) {
+        if (wid) map[wid] = false
+      }
+      return map
+    }, [scheduleUi.hiddenWorkspaceIds])
 
     const patchUi = (partial) => {
       onUpdateScheduleUi(Object.assign({}, scheduleUi, partial))
@@ -529,12 +536,6 @@ export function createWorkspaceScheduleView(deps = {}) {
         }
       }
     }, [agendaLayoutKey, scheduleUi.sideTab])
-
-    // Has any active filter (shows blue dot on [筛选] dock button)
-    const hasActiveFilters =
-      Boolean(query.trim()) ||
-      Object.values(visibleWorkspaces).some((v) => v === false) ||
-      Object.values(visiblePhases).some((v) => v === false)
 
     // Night activity detection (blocks outside 08:00-20:00 when !showNight)
     const nightBlocks = windowBlocks.filter((b) => b.startMin < DAY_START_NORMAL || b.endMin > DAY_END_NORMAL)
@@ -951,7 +952,6 @@ export function createWorkspaceScheduleView(deps = {}) {
       phaseCountsByType,
       visibleWorkspaces,
       visiblePhases,
-      hasActiveFilters,
       scheduleUi,
       sortOpen,
       swatchOpenFor,
@@ -1008,22 +1008,26 @@ export function createWorkspaceScheduleView(deps = {}) {
       },
       onToggleWsShowAll: () => patchUi({ wsShowAll: !scheduleUi.wsShowAll }),
       onToggleAllWorkspaces: (checked, list) => {
-        setVisibleWorkspaces((prev) => {
-          const next = Object.assign({}, prev)
-          for (const w of list) next[w.id] = checked
-          return next
-        })
+        const hiddenSet = new Set(hiddenWorkspaceIds)
+        for (const w of list) {
+          if (checked) hiddenSet.delete(w.id)
+          else hiddenSet.add(w.id)
+        }
+        patchUi({ hiddenWorkspaceIds: Array.from(hiddenSet) })
       },
       onToggleWorkspace: (wsId) => {
-        setVisibleWorkspaces((prev) => {
-          const cur = Object.hasOwn(prev, wsId) ? prev[wsId] !== false : true
-          return Object.assign({}, prev, { [wsId]: !cur })
-        })
+        const hiddenSet = new Set(hiddenWorkspaceIds)
+        if (hiddenSet.has(wsId)) hiddenSet.delete(wsId)
+        else hiddenSet.add(wsId)
+        patchUi({ hiddenWorkspaceIds: Array.from(hiddenSet) })
       },
       onSoloWorkspace: (ws) => {
-        const next = {}
-        for (const w of workspaces) next[w.id] = w.id === ws.id
-        setVisibleWorkspaces(next)
+        const hiddenSet = new Set(hiddenWorkspaceIds)
+        for (const w of workspaces) {
+          if (w.id === ws.id) hiddenSet.delete(w.id)
+          else hiddenSet.add(w.id)
+        }
+        patchUi({ hiddenWorkspaceIds: Array.from(hiddenSet) })
         if (onFocusWorkspace) onFocusWorkspace(ws)
       },
       onToggleSwatchFor: (wsId, ev) => {

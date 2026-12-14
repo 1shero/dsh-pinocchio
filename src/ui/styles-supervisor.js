@@ -819,7 +819,6 @@ export const SUPERVISOR_CSS = [
   '.fm-sched-dock button{height:26px;padding:0 14px;border:none;border-radius:999px;background:transparent;color:var(--fm-sched-ink-2);font-size:11.5px;font-weight:550;display:inline-flex;align-items:center;gap:5px;cursor:default}',
   '.fm-sched-dock button:hover{color:var(--fm-sched-ink-1)}',
   '.fm-sched-dock button.on{background:var(--fm-sched-pill-thumb);color:var(--fm-sched-ink-1);font-weight:650;box-shadow:0 1px 4px rgba(0,0,0,.16),var(--fm-sched-pill-hi)}',
-  '.fm-sched-filter-dot{width:6px;height:6px;border-radius:50%;background:var(--fm-sched-accent);display:inline-block}',
   // Main Calendar Area & 3-Group Toolbar
   '.fm-sched-cal-main{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;position:relative}',
   '.fm-sched-bar{min-height:46px;flex:0 0 auto;padding:7px 14px;border-bottom:1px solid var(--fm-sched-rule-soft);display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:10px}',

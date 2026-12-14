@@ -6,7 +6,7 @@
  * - Scroll-linked Agenda List with hidden scrollbar, flush opaque sticky date headers & compact left-bar rows;
  * - Full-height Filter Pane with monochrome sort icon, active-only default (`显示全部` toggle),
  *   custom rounded color checkboxes, 8-swatch circular picker & collapsible Phase section;
- * - Floating bottom glass dock `[ 清单 | 筛选 ]` with active-filter indicator dot.
+ * - Floating bottom glass dock `[ 清单 | 筛选 ]`.
  */
 import {
   SCHEDULE_PHASE_TYPES,
@@ -91,7 +91,6 @@ export function renderScheduleSidebar({
   phaseCountsByType,
   visibleWorkspaces,
   visiblePhases,
-  hasActiveFilters,
   scheduleUi,
   sortOpen,
   swatchOpenFor,
@@ -555,7 +554,6 @@ export function renderScheduleSidebar({
           onClick: () => onSetSideTab('filter'),
         },
         '筛选',
-        hasActiveFilters ? h('span', { className: 'fm-sched-filter-dot' }) : null,
       ),
     ),
   )
