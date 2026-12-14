@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { DEFAULT_WORKSPACE_SCHEDULE_UI } from '../src/supervisor/workspace-schedule-state.js'
 import { createWorkspaceScheduleView } from '../src/supervisor/workspace-schedule-view.js'
 import { createWorkspaceManager } from '../src/supervisor/workspace-manager.js'
+import { useSlidingThumb } from '../src/supervisor/workspace-schedule-kit.js'
 import { SUPERVISOR_CSS } from '../src/ui/styles-supervisor.js'
 import { LIGHT_THEME_CSS } from '../src/ui/styles-light.js'
 
@@ -1830,6 +1831,125 @@ await run(
       .filter((line) => line.includes('.fm-sched-'))
     for (const line of schedLines) {
       assert.equal(/cursor\s*:\s*pointer/i.test(line), false, `cursor:pointer forbidden in schedule CSS: ${line}`)
+    }
+  },
+)
+
+await run(
+  'useSlidingThumb preserves CSS transition on activeKey switch under spec-compliant ResizeObserver (no pre-paint snap cancellation)',
+  async () => {
+    const prevRO = globalThis.ResizeObserver
+    let roCount = 0
+    let lastRoCb = null
+    class SpecResizeObserver {
+      constructor(cb) {
+        this.cb = cb
+        this.active = true
+        roCount += 1
+        lastRoCb = cb
+      }
+      observe() {
+        // Per W3C ResizeObserver spec, observing a target notifies immediately before first paint.
+        if (this.active) this.cb()
+      }
+      disconnect() {
+        this.active = false
+      }
+    }
+    globalThis.ResizeObserver = SpecResizeObserver
+
+    try {
+      const refs = []
+      const effects = []
+      let rIdx = 0
+      let eIdx = 0
+      const depsReact = {
+        useRef(init) {
+          const i = rIdx++
+          if (!(i in refs)) refs[i] = { current: init }
+          return refs[i]
+        },
+        useLayoutEffect(fn, deps) {
+          const i = eIdx++
+          const prev = effects[i]
+          const changed =
+            !prev || !deps || !prev.deps || deps.length !== prev.deps.length || deps.some((d, k) => d !== prev.deps[k])
+          if (changed) {
+            if (prev && typeof prev.cleanup === 'function') prev.cleanup()
+            effects[i] = { deps, cleanup: fn() }
+          }
+        },
+      }
+      const renderHook = (activeKey, layoutDep = '') => {
+        rIdx = 0
+        eIdx = 0
+        useSlidingThumb(depsReact, segRef, thumbRef, activeKey, layoutDep)
+      }
+
+      const transitionLog = []
+      let currentTransition = ''
+      const fakeThumb = {
+        offsetWidth: 40,
+        style: {
+          width: '',
+          transform: '',
+          opacity: '',
+          get transition() {
+            return currentTransition
+          },
+          set transition(val) {
+            currentTransition = val
+            transitionLog.push(val)
+          },
+        },
+      }
+      let activeRect = { offsetLeft: 2, offsetWidth: 44 }
+      const classSet = new Set()
+      const fakeSeg = {
+        classList: { add: (c) => classSet.add(c) },
+        querySelector: () => activeRect,
+      }
+      const segRef = { current: fakeSeg }
+      const thumbRef = { current: fakeThumb }
+
+      // 1. Initial mount snaps without fly-in (transition: none allowed on initial mount)
+      renderHook('3day')
+      assert.ok(classSet.has('has-thumb'))
+      assert.equal(fakeThumb.style.transform, 'translate3d(2px,0,0)')
+      assert.equal(fakeThumb.style.width, '44px')
+      assert.equal(roCount, 1, 'initial mount attaches exactly one ResizeObserver')
+
+      // 2. Switching activeKey must animate smoothly: ResizeObserver must NOT be re-created or snap transition to none!
+      transitionLog.length = 0
+      activeRect = { offsetLeft: 48, offsetWidth: 62 }
+      renderHook('week')
+      assert.equal(roCount, 1, 'switching activeKey must NOT recreate ResizeObserver')
+      assert.equal(
+        transitionLog.includes('none'),
+        false,
+        `activeKey switch must NEVER set transition='none' (kills CSS glide); saw: ${JSON.stringify(transitionLog)}`,
+      )
+      assert.equal(fakeThumb.style.transform, 'translate3d(48px,0,0)')
+      assert.equal(fakeThumb.style.width, '62px')
+
+      // 3. Even if font-weight bolding triggers a 1px ResizeObserver reflow during the glide window, transition stays intact
+      transitionLog.length = 0
+      activeRect = { offsetLeft: 49, offsetWidth: 63 }
+      lastRoCb()
+      assert.equal(
+        transitionLog.includes('none'),
+        false,
+        'in-flight ResizeObserver notification must NOT snap-cancel the active glide',
+      )
+      assert.equal(fakeThumb.style.transform, 'translate3d(49px,0,0)')
+      assert.equal(fakeThumb.style.width, '63px')
+
+      for (const eff of effects) {
+        if (eff && typeof eff.cleanup === 'function') eff.cleanup()
+      }
+    } finally {
+      if (prevRO === undefined) delete globalThis.ResizeObserver
+      else globalThis.ResizeObserver = prevRO
     }
   },
 )

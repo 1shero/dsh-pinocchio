@@ -129,51 +129,90 @@ export function useSlidingThumb(React, containerRef, thumbRef, activeKey, layout
   const useIsoLayoutEffect = typeof React.useLayoutEffect === 'function' ? React.useLayoutEffect : React.useEffect
   const positionedRef = React.useRef(false)
   const lastKeyRef = React.useRef(activeKey)
+  const lastGeoRef = React.useRef({ left: -1, width: -1 })
+  const animatingUntilRef = React.useRef(0)
 
+  const syncThumb = (animate) => {
+    const seg = containerRef && containerRef.current
+    const thumb = thumbRef && thumbRef.current
+    if (!seg || !thumb || typeof seg.querySelector !== 'function') return false
+    const active = seg.querySelector('button.on')
+    if (!active || !(active.offsetWidth > 0)) return false
+    const left = active.offsetLeft
+    const width = active.offsetWidth
+    if (positionedRef.current && lastGeoRef.current.left === left && lastGeoRef.current.width === width) {
+      if (seg.classList && typeof seg.classList.add === 'function') seg.classList.add('has-thumb')
+      return true
+    }
+    if (!animate) {
+      thumb.style.transition = 'none'
+      thumb.style.width = `${width}px`
+      thumb.style.transform = `translate3d(${left}px,0,0)`
+      thumb.style.opacity = '1'
+      if (seg.classList && typeof seg.classList.add === 'function') seg.classList.add('has-thumb')
+      // Flush layout once so clearing inline transition does not animate from initial position.
+      void thumb.offsetWidth
+      thumb.style.transition = ''
+    } else {
+      thumb.style.transition = ''
+      thumb.style.width = `${width}px`
+      thumb.style.transform = `translate3d(${left}px,0,0)`
+      thumb.style.opacity = '1'
+      if (seg.classList && typeof seg.classList.add === 'function') seg.classList.add('has-thumb')
+    }
+    lastGeoRef.current = { left, width }
+    positionedRef.current = true
+    return true
+  }
+
+  // Effect 1: measure & glide on `activeKey` changes (never recreates ResizeObserver on key switch).
   useIsoLayoutEffect(() => {
     const seg = containerRef && containerRef.current
     const thumb = thumbRef && thumbRef.current
     if (!seg || !thumb) {
       positionedRef.current = false
+      lastGeoRef.current = { left: -1, width: -1 }
+      animatingUntilRef.current = 0
       return undefined
     }
-
-    const sync = (animate) => {
-      if (!seg || !thumb || typeof seg.querySelector !== 'function') return
-      const active = seg.querySelector('button.on')
-      if (!active || !(active.offsetWidth > 0)) return
-      const left = active.offsetLeft
-      const width = active.offsetWidth
-      if (!animate) {
-        thumb.style.transition = 'none'
-        thumb.style.width = `${width}px`
-        thumb.style.transform = `translate3d(${left}px,0,0)`
-        thumb.style.opacity = '1'
-        if (seg.classList && typeof seg.classList.add === 'function') seg.classList.add('has-thumb')
-        // Flush layout once so clearing inline transition does not animate from initial position.
-        void thumb.offsetWidth
-        thumb.style.transition = ''
-      } else {
-        thumb.style.transition = ''
-        thumb.style.width = `${width}px`
-        thumb.style.transform = `translate3d(${left}px,0,0)`
-        thumb.style.opacity = '1'
-        if (seg.classList && typeof seg.classList.add === 'function') seg.classList.add('has-thumb')
-      }
-      positionedRef.current = true
-    }
-
     const shouldAnimate = positionedRef.current && lastKeyRef.current !== activeKey
     lastKeyRef.current = activeKey
-    sync(shouldAnimate)
+    if (shouldAnimate) {
+      animatingUntilRef.current = Date.now() + 260
+    }
+    syncThumb(shouldAnimate)
+    return undefined
+  }, [activeKey, layoutDep])
 
+  // Effect 2: persistent ResizeObserver bound only to mount / `layoutDep` so W3C spec's immediate
+  // pre-paint observe() callback never fires `transition: none` and cancels an activeKey slide.
+  useIsoLayoutEffect(() => {
+    const seg = containerRef && containerRef.current
+    if (!seg) return undefined
+    let skippedInitial = false
+    const onResize = () => {
+      if (!positionedRef.current) {
+        syncThumb(false)
+        return
+      }
+      if (!skippedInitial) {
+        skippedInitial = true
+        return
+      }
+      // Preserve in-flight transition if font-weight bolding shifts container width during a switch.
+      syncThumb(Date.now() < animatingUntilRef.current)
+    }
     if (typeof ResizeObserver === 'function') {
-      const ro = new ResizeObserver(() => sync(false))
+      const ro = new ResizeObserver(onResize)
       ro.observe(seg)
       return () => ro.disconnect()
     }
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener('resize', onResize)
+      return () => window.removeEventListener('resize', onResize)
+    }
     return undefined
-  }, [activeKey, layoutDep])
+  }, [layoutDep])
 }
 
 export function animToggleClass(prefix, animState) {
