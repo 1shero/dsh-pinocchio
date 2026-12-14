@@ -73,6 +73,10 @@
 - **自动生成工作区/会话简报与子智能体诊断**：自动抽取最近轮次生成「**近期主线 / 已达成 / 待继续**」简报，并为子智能体提炼 3 行状态（**任务目标 / 已完成步骤 / 当前动作与卡点**），配合实时脉冲灯阵快速定位阻塞、等待与异常。
 - **统一审批收件箱与跨区调度**：所有等待审批、计划确认与提问统一汇聚并支持原地确认（绝不越权自动批准）；支持跨工作区拖拽迁移会话、目录移动自动联动与孤儿会话清理，并内置可跨工作区/会话/子智能体引用的 **AI 总管对话（注：Chat 对话与长期记忆部分目前仍处于原型阶段）**。
 
+<p align="center">
+  <img src="docs/assets/demo-workspace-schedule.png" alt="全工作区工作日程：左侧迷你月历与跨月滚动清单、右侧日/三天/周分钟级时间网格、多章复合时间块与 Fork 共享定向详情浮窗" width="100%" />
+</p>
+
 > 体验与文档：[在线试玩工作区总管](https://1shero.github.io/dsh-pinocchio/demo/workspace-manager.html)（本地 [`workspace-manager.html`](docs/demo/workspace-manager.html)） · [在线试玩工作日程](https://1shero.github.io/dsh-pinocchio/demo/workspace-schedule.html)（本地 [`workspace-schedule.html`](docs/demo/workspace-schedule.html)） · [工作区总管与 AI 总管手册](docs/wiki/modules/workspace-manager.md)
 
 ---
