@@ -156,12 +156,14 @@ export function createWorkspaceScheduleView(deps = {}) {
           },
     )
     const [loading, setLoading] = React.useState(false)
+    const [loadError, setLoadError] = React.useState('')
 
     // Refs (zero module-level mutable state)
     const stageRef = React.useRef(null)
     const calScrollRef = React.useRef(null)
     const agendaScrollRef = React.useRef(null)
     const reqSeqRef = React.useRef(0)
+    const inFlightFetchRef = React.useRef(false)
     const detailReqSeqRef = React.useRef(0)
     const orgReqSeqRef = React.useRef(0)
     const selectedBlockAnchorRef = React.useRef(null)
@@ -239,6 +241,7 @@ export function createWorkspaceScheduleView(deps = {}) {
         if (disposed) return
         const seq = reqSeqRef.current + 1
         reqSeqRef.current = seq
+        inFlightFetchRef.current = true
         setLoading(true)
         Promise.resolve(
           rpc('workspaceSchedule', {
@@ -256,8 +259,10 @@ export function createWorkspaceScheduleView(deps = {}) {
           }),
         )
           .then((res) => {
+            if (seq === reqSeqRef.current) inFlightFetchRef.current = false
             if (disposed || seq !== reqSeqRef.current) return
             setLoading(false)
+            setLoadError('')
             if (res && typeof res === 'object') {
               setScheduleData(res)
               const curSynced = Number(res.syncedCount) || 0
@@ -276,8 +281,12 @@ export function createWorkspaceScheduleView(deps = {}) {
               }
             }
           })
-          .catch(() => {
-            if (!disposed && seq === reqSeqRef.current) setLoading(false)
+          .catch((err) => {
+            if (seq === reqSeqRef.current) inFlightFetchRef.current = false
+            if (!disposed && seq === reqSeqRef.current) {
+              setLoading(false)
+              setLoadError(String((err && err.message) || err || '加载日程失败').slice(0, 160))
+            }
           })
       }
 
@@ -287,12 +296,14 @@ export function createWorkspaceScheduleView(deps = {}) {
         typeof setInterval === 'function'
           ? setInterval(() => {
               if (typeof document !== 'undefined' && document.hidden) return
+              if (inFlightFetchRef.current) return
               fetchOnce()
             }, POLL_INTERVAL_MS)
           : null
 
       return () => {
         disposed = true
+        inFlightFetchRef.current = false
         if (partialTimerRef.current) {
           clearTimeout(partialTimerRef.current)
           partialTimerRef.current = null
@@ -1477,7 +1488,32 @@ export function createWorkspaceScheduleView(deps = {}) {
         },
       },
       sidebarEl,
-      h('div', { className: 'fm-sched-cal-main' }, toolbarEl, nightBannerEl, gridScrollEl),
+      h(
+        'div',
+        { className: 'fm-sched-cal-main' },
+        toolbarEl,
+        loadError
+          ? h(
+              'div',
+              { className: 'fm-sched-err-bar', role: 'alert' },
+              h('span', { className: 'fm-sched-err-text' }, `日程加载失败：${loadError}`),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'fm-sched-err-retry',
+                  onClick: () => {
+                    setLoadError('')
+                    setLocalRefreshSeq((n) => n + 1)
+                  },
+                },
+                '重试',
+              ),
+            )
+          : null,
+        nightBannerEl,
+        gridScrollEl,
+      ),
       popoverEl,
     )
   }

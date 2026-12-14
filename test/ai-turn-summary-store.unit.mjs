@@ -409,6 +409,27 @@ try {
       await store.reset()
       const afterResetMetas = await store.getScheduleSessionMetas(['sched-s1', 'sched-s2'])
       assert.equal(afterResetMetas.size, 0)
+
+      // Batch write replaces multiple sessions atomically in one transaction
+      await store.replaceScheduleSessionsBatch([
+        {
+          sessionId: 'batch-1',
+          workspaceKey: 'd:/demo',
+          asOfSeq: 12,
+          hasInFlight: false,
+          turns: [{ seq: 12, startSeq: 1, endSeq: 12, turn: 1, startTs: 1700010000000, endTs: 1700010600000, userPreview: 'b1', replyPreview: 'r1', fileCount: 0, files: [] }],
+        },
+        {
+          sessionId: 'batch-2',
+          workspaceKey: 'd:/demo',
+          asOfSeq: 24,
+          hasInFlight: true,
+          turns: [{ seq: 24, startSeq: 1, endSeq: 24, turn: 1, startTs: 1700020000000, endTs: 1700020600000, userPreview: 'b2', replyPreview: 'r2', fileCount: 1, files: ['a.js'], isInFlight: true }],
+        },
+      ])
+      const batchMetas = await store.getScheduleSessionMetas(['batch-1', 'batch-2'])
+      assert.equal(batchMetas.get('batch-1')?.asOfSeq, 12)
+      assert.equal(batchMetas.get('batch-2')?.hasInFlight, true)
     } finally {
       await store.close()
     }

@@ -519,8 +519,113 @@ try {
 
       const callsAfterFirst = eventsCalls
       await svc.getSchedule(req)
-      // s-abort must hit SQLite cache (only s-corrupt retried, so delta === 1 not 2)
-      assert.equal(eventsCalls - callsAfterFirst, 1, 'idle aborted session must hit SQLite cache on subsequent polls')
+      // s-abort must hit SQLite cache (and s-corrupt is cooled down, so 0 extra events calls; certainly never re-scans s-abort)
+      assert.equal(eventsCalls - callsAfterFirst, 0, 'idle aborted session must hit SQLite cache & failing session must respect cooldown')
+    } finally {
+      await store.close()
+    }
+  })
+
+  await run('Regression: ctrl.events & ctrl.list receive valid AbortSignal (throwIfAborted), overlapping calls dedupe per-session & cap global concurrency <= 2, budget stops on errors', async () => {
+    const store = createAiTurnSummaryStore({ getSummaryDir: async () => path.join(root, 'signal-and-dedupe') })
+    try {
+      let nowMs = tsCn('2026-12-13T18:00:00')
+      const scanCounts = new Map()
+      let activeEvents = 0
+      let peakActiveEvents = 0
+      const signalErrors = []
+
+      const fakeCtrl = {
+        async list(_req, signal) {
+          signal.throwIfAborted()
+          return [
+            { sessionId: 'sig-1', cwd: 'D:\\proj-a', createdAt: tsCn('2026-12-13T09:00:00'), updatedAt: tsCn('2026-12-13T09:10:00'), running: false, projections: { asOfSeq: 10, values: { title: 'S1' } } },
+            { sessionId: 'sig-2', cwd: 'D:\\proj-a', createdAt: tsCn('2026-12-13T10:00:00'), updatedAt: tsCn('2026-12-13T10:10:00'), running: false, projections: { asOfSeq: 10, values: { title: 'S2' } } },
+            { sessionId: 'sig-3', cwd: 'D:\\proj-a', createdAt: tsCn('2026-12-13T11:00:00'), updatedAt: tsCn('2026-12-13T11:10:00'), running: false, projections: { asOfSeq: 10, values: { title: 'S3' } } },
+            { sessionId: 'sig-4', cwd: 'D:\\proj-a', createdAt: tsCn('2026-12-13T12:00:00'), updatedAt: tsCn('2026-12-13T12:10:00'), running: false, projections: { asOfSeq: 10, values: { title: 'S4' } } },
+          ]
+        },
+        async events(req, signal) {
+          // Real DSH Host calls signal.throwIfAborted() unconditionally!
+          signal.throwIfAborted()
+          const sid = req.address.sessionId
+          scanCounts.set(sid, (scanCounts.get(sid) || 0) + 1)
+          activeEvents += 1
+          if (activeEvents > peakActiveEvents) peakActiveEvents = activeEvents
+          try {
+            await new Promise((r) => setTimeout(r, 18))
+            return {
+              records: [
+                { seq: 1, type: 'user/message', time: tsCn('2026-12-13T10:00:00'), data: { source: { kind: 'user' }, content: [{ type: 'text', text: `任务 ${sid}` }] } },
+                { seq: 10, type: 'assistant/message', time: tsCn('2026-12-13T10:08:00'), data: { turn: 1, message: { role: 'assistant', content: [{ type: 'text', text: `完成 ${sid}` }] } } },
+              ],
+              hasMore: false,
+            }
+          } finally {
+            activeEvents -= 1
+          }
+        },
+      }
+
+      const svc = createWorkspaceScheduleService({
+        sessionController: () => fakeCtrl,
+        workspaceViews: () => [{ id: 'ws-a', path: 'D:\\proj-a', title: 'proj-a', sessionIds: ['sig-1', 'sig-2', 'sig-3', 'sig-4'] }],
+        turnSummaryStore: store,
+        now: () => nowMs,
+        onLog: (ev) => {
+          if (ev && ev.event === 'schedule-scan-error') signalErrors.push(ev.message)
+        },
+      })
+
+      const req = {
+        rangeStartMs: tsCn('2026-12-13T00:00:00'),
+        rangeEndMs: tsCn('2026-12-13T23:59:59'),
+        monthStartMs: tsCn('2026-12-01T00:00:00'),
+        monthEndMs: tsCn('2026-12-31T23:59:59'),
+        tzOffsetMin: TZ_CN,
+        budgetMs: 4000,
+      }
+
+      // Fire 3 overlapping getSchedule() RPCs concurrently (simulates rapid clicks + poll)
+      const [a, b, c] = await Promise.all([svc.getSchedule(req), svc.getSchedule(req), svc.getSchedule(req)])
+      assert.deepEqual(signalErrors, [], 'ctrl.events must pass a real AbortSignal so throwIfAborted never throws')
+      assert.ok(a.blocks.length === 4 && b.blocks.length === 4 && c.blocks.length === 4, 'all 4 sessions must produce blocks')
+      assert.ok(peakActiveEvents <= 2, `global concurrent ctrl.events must stay <= 2, got ${peakActiveEvents}`)
+      for (const sid of ['sig-1', 'sig-2', 'sig-3', 'sig-4']) {
+        assert.equal(scanCounts.get(sid), 1, `session ${sid} must be scanned once across overlapping RPCs, got ${scanCounts.get(sid)}`)
+      }
+
+      // getScheduleDetail must also pass a valid AbortSignal to ctrl.events & ctrl.list
+      const det = await svc.getScheduleDetail({ sessionId: 'sig-1', startSeq: 1, endSeq: 10 })
+      assert.equal(det.ok, true)
+      assert.equal(det.turns.length, 1)
+
+      // Error-budget check: when sessions fail, budgetMs must still stop after attemptedCount > 0 (never bypass budget!)
+      let errCalls = 0
+      const failCtrl = {
+        async list(_r, signal) {
+          signal.throwIfAborted()
+          return [
+            { sessionId: 'err-1', cwd: 'D:\\proj-a', createdAt: tsCn('2026-12-13T09:00:00'), updatedAt: tsCn('2026-12-13T09:05:00'), running: false, projections: { asOfSeq: 2, values: {} } },
+            { sessionId: 'err-2', cwd: 'D:\\proj-a', createdAt: tsCn('2026-12-13T09:10:00'), updatedAt: tsCn('2026-12-13T09:15:00'), running: false, projections: { asOfSeq: 2, values: {} } },
+            { sessionId: 'err-3', cwd: 'D:\\proj-a', createdAt: tsCn('2026-12-13T09:20:00'), updatedAt: tsCn('2026-12-13T09:25:00'), running: false, projections: { asOfSeq: 2, values: {} } },
+          ]
+        },
+        async events(_r, signal) {
+          signal.throwIfAborted()
+          errCalls += 1
+          nowMs += 200
+          throw new Error('upstream-busy')
+        },
+      }
+      const failSvc = createWorkspaceScheduleService({
+        sessionController: () => failCtrl,
+        workspaceViews: () => [{ id: 'ws-a', path: 'D:\\proj-a', title: 'proj-a', sessionIds: ['err-1', 'err-2', 'err-3'] }],
+        turnSummaryStore: store,
+        now: () => nowMs,
+      })
+      await failSvc.getSchedule({ ...req, budgetMs: 30 })
+      assert.equal(errCalls, 1, `budgetMs must bound error scans via attemptedCount, got ${errCalls} calls`)
     } finally {
       await store.close()
     }
