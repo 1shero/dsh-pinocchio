@@ -37,6 +37,7 @@ import {
 import { DEFAULT_WORKSPACE_SCHEDULE_UI } from './workspace-schedule-state.js'
 import { renderScheduleSidebar } from './workspace-schedule-sidebar.js'
 import { renderSchedulePopover } from './workspace-schedule-popover.js'
+import { animToggleClass, renderScheduleIcon, useSlidingThumb } from './workspace-schedule-kit.js'
 
 const PHASE_LABEL_MAP = Object.freeze(
   SCHEDULE_PHASE_TYPES.reduce((acc, item) => {
@@ -66,24 +67,6 @@ function isoYearMonth(iso) {
     return { year: d.getFullYear(), month0: d.getMonth() }
   }
   return { year: Number(m[1]), month0: Number(m[2]) - 1 }
-}
-
-function renderSidebarToggleIcon(h) {
-  return h(
-    'svg',
-    { width: 14, height: 14, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': 'true' },
-    h('rect', { x: 2, y: 3, width: 12, height: 10, rx: 2, stroke: 'currentColor', strokeWidth: 1.4 }),
-    h('line', { x1: 6, y1: 3, x2: 6, y2: 13, stroke: 'currentColor', strokeWidth: 1.4 }),
-  )
-}
-
-function renderSearchIcon(h) {
-  return h(
-    'svg',
-    { width: 12, height: 12, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': 'true' },
-    h('circle', { cx: 7, cy: 7, r: 4.5, stroke: 'currentColor', strokeWidth: 1.5 }),
-    h('path', { d: 'M10.5 10.5L14 14', stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round' }),
-  )
 }
 
 export function createWorkspaceScheduleView(deps = {}) {
@@ -133,6 +116,8 @@ export function createWorkspaceScheduleView(deps = {}) {
     const [unlockedScrollIds, setUnlockedScrollIds] = React.useState({})
     const [hoveredChapterTip, setHoveredChapterTip] = React.useState(null)
     const [stageWidth, setStageWidth] = React.useState(0)
+    const [gridAnim, setGridAnim] = React.useState({ dir: '', seq: 0 })
+    const [miniAnim, setMiniAnim] = React.useState({ dir: '', seq: 0 })
 
     // Detail popover state
     const [selectedBlockId, setSelectedBlockId] = React.useState('')
@@ -166,6 +151,14 @@ export function createWorkspaceScheduleView(deps = {}) {
     const stageRef = React.useRef(null)
     const calScrollRef = React.useRef(null)
     const agendaScrollRef = React.useRef(null)
+    const spanSegRef = React.useRef(null)
+    const spanThumbRef = React.useRef(null)
+    const colorSegRef = React.useRef(null)
+    const colorThumbRef = React.useRef(null)
+    const dockSegRef = React.useRef(null)
+    const dockThumbRef = React.useRef(null)
+    const gapSegRef = React.useRef(null)
+    const gapThumbRef = React.useRef(null)
     const chapterTipRef = React.useRef(null)
     const chapterTipPosRef = React.useRef({ left: 0, top: 0 })
     const reqSeqRef = React.useRef(0)
@@ -206,6 +199,27 @@ export function createWorkspaceScheduleView(deps = {}) {
       }
       return map
     }, [scheduleUi.hiddenWorkspaceIds])
+
+    // Sidebar collapse: null follows stage width (<760px auto-collapses, Important #5)
+    const sideCollapsed =
+      scheduleUi.sideCollapsed === null
+        ? stageWidth > 0 && stageWidth < AUTO_COLLAPSE_STAGE_PX
+        : scheduleUi.sideCollapsed === true
+
+    useSlidingThumb(React, spanSegRef, spanThumbRef, scheduleUi.span || '3day')
+    useSlidingThumb(React, colorSegRef, colorThumbRef, scheduleUi.colorMode || 'phase')
+    useSlidingThumb(React, dockSegRef, dockThumbRef, scheduleUi.sideTab || 'agenda', sideCollapsed ? 'c' : 'o')
+    useSlidingThumb(React, gapSegRef, gapThumbRef, String(scheduleUi.gapMinutes || 30), optionsOpen ? 'open' : 'closed')
+
+    const triggerGridAnim = (dir) => {
+      if (!dir) return
+      setGridAnim((prev) => ({ dir, seq: (prev ? prev.seq : 0) + 1 }))
+    }
+
+    const triggerMiniAnim = (dir) => {
+      if (!dir) return
+      setMiniAnim((prev) => ({ dir, seq: (prev ? prev.seq : 0) + 1 }))
+    }
 
     const patchUi = (partial) => {
       onUpdateScheduleUi(Object.assign({}, scheduleUi, partial))
@@ -411,17 +425,27 @@ export function createWorkspaceScheduleView(deps = {}) {
         monthKey: `${nextYear}-${nextMonth}`,
         settleOnNextLayout: false,
       }
+      triggerMiniAnim(delta > 0 ? 'next' : 'prev')
       setMiniYear(nextYear)
       setMiniMonth(nextMonth)
     }
 
     // Focus a date (from mini-month, toolbar nav, or day header)
-    const navigateToDate = (iso, { syncAgenda = true } = {}) => {
+    const navigateToDate = (iso, { syncAgenda = true, fadeIfSameWindow = false } = {}) => {
       dismissDetailPopover()
+      if (!visibleDates.includes(iso)) {
+        const lastVisible = visibleDates[visibleDates.length - 1] || ''
+        triggerGridAnim(iso > lastVisible ? 'next' : 'prev')
+      } else if (fadeIfSameWindow) {
+        triggerGridAnim('fade')
+      }
       setFocusedDate(iso)
       setAnchorDate(scheduleUi.span === '3day' ? get3DayBucketEnd(iso, todayIso) : iso)
       const ym = isoYearMonth(iso)
-      const willChangeMonth = ym.year !== miniYear || ym.month0 !== miniMonth
+      const curTotal = miniYear * 12 + miniMonth
+      const nextTotal = ym.year * 12 + ym.month0
+      const willChangeMonth = nextTotal !== curTotal
+      if (willChangeMonth) triggerMiniAnim(nextTotal > curTotal ? 'next' : 'prev')
       setMiniYear(ym.year)
       setMiniMonth(ym.month0)
       if (syncAgenda) requestAgendaScroll(iso, { willChangeMonth })
@@ -434,10 +458,14 @@ export function createWorkspaceScheduleView(deps = {}) {
       const nextDates = getVisibleDates(nextAnchor, scheduleUi.span, todayIso)
       const nextFocus = dir > 0 ? nextDates[0] : nextDates[nextDates.length - 1]
       dismissDetailPopover()
+      triggerGridAnim(dir > 0 ? 'next' : 'prev')
       setAnchorDate(nextAnchor)
       setFocusedDate(nextFocus)
       const ym = isoYearMonth(nextFocus)
-      const willChangeMonth = ym.year !== miniYear || ym.month0 !== miniMonth
+      const curTotal = miniYear * 12 + miniMonth
+      const nextTotal = ym.year * 12 + ym.month0
+      const willChangeMonth = nextTotal !== curTotal
+      if (willChangeMonth) triggerMiniAnim(nextTotal > curTotal ? 'next' : 'prev')
       setMiniYear(ym.year)
       setMiniMonth(ym.month0)
       requestAgendaScroll(nextFocus, { willChangeMonth })
@@ -897,12 +925,15 @@ export function createWorkspaceScheduleView(deps = {}) {
       dismissDetailPopover()
       if (topIso !== focusedDate) setFocusedDate(topIso)
       if (!visibleDates.includes(topIso)) {
+        const lastVisible = visibleDates[visibleDates.length - 1] || ''
+        triggerGridAnim(topIso > lastVisible ? 'next' : 'prev')
         const nextAnchor = scheduleUi.span === '3day' ? get3DayBucketEnd(topIso, todayIso) : topIso
         setAnchorDate(nextAnchor)
       }
       if (monthChanged) {
         const subOffset = topGroup ? Math.max(0, rawScrollTop - topGroup.offsetTop) : 0
         pendingAgendaScrollRef.current = { iso: topIso, subOffset, guardMs: 80 }
+        triggerMiniAnim(ym.year * 12 + ym.month0 > miniYear * 12 + miniMonth ? 'next' : 'prev')
         setMiniYear(ym.year)
         setMiniMonth(ym.month0)
       }
@@ -928,17 +959,12 @@ export function createWorkspaceScheduleView(deps = {}) {
     const showNowLine = visibleDates.includes(todayIso) && nowMinutes >= startHour * 60 && nowMinutes <= endHour * 60
     const nowTopPx = ((nowMinutes - startHour * 60) / 60) * SCHEDULE_PX_PER_HOUR
 
-    // Sidebar collapse: null follows stage width (<760px auto-collapses, Important #5)
-    const sideCollapsed =
-      scheduleUi.sideCollapsed === null
-        ? stageWidth > 0 && stageWidth < AUTO_COLLAPSE_STAGE_PX
-        : scheduleUi.sideCollapsed === true
-
     const sidebarEl = renderScheduleSidebar({
       h,
       collapsed: sideCollapsed,
       miniYear,
       miniMonth,
+      miniAnim,
       todayIso,
       focusedDate,
       visibleDates,
@@ -957,6 +983,8 @@ export function createWorkspaceScheduleView(deps = {}) {
       swatchOpenFor,
       swatchAnchorTop,
       agendaScrollRef,
+      dockSegRef,
+      dockThumbRef,
       onMiniPrev: () => stepMiniMonth(-1),
       onMiniNext: () => stepMiniMonth(1),
       onSelectMiniDate: (iso) => navigateToDate(iso, { syncAgenda: true }),
@@ -965,6 +993,8 @@ export function createWorkspaceScheduleView(deps = {}) {
         stickyAgendaTargetRef.current = null
         setFocusedDate(block.date)
         if (!visibleDates.includes(block.date)) {
+          const lastVisible = visibleDates[visibleDates.length - 1] || ''
+          triggerGridAnim(block.date > lastVisible ? 'next' : 'prev')
           setAnchorDate(scheduleUi.span === '3day' ? get3DayBucketEnd(block.date, todayIso) : block.date)
         }
         // Sync-scroll right grid to highlight the target block (guarded against auto-close),
@@ -1079,9 +1109,10 @@ export function createWorkspaceScheduleView(deps = {}) {
             className: `fm-sched-icon-btn${sideCollapsed ? '' : ' on'}`,
             'data-fm-sched-action': 'toggle-side',
             title: sideCollapsed ? '展开日历侧栏' : '收起日历侧栏',
+            'aria-label': sideCollapsed ? '展开日历侧栏' : '收起日历侧栏',
             onClick: () => patchUi({ sideCollapsed: !sideCollapsed }),
           },
-          renderSidebarToggleIcon(h),
+          renderScheduleIcon(h, 'sidebar', 14),
         ),
         h(
           'div',
@@ -1092,17 +1123,18 @@ export function createWorkspaceScheduleView(deps = {}) {
               type: 'button',
               className: 'fm-sched-nav-arrow',
               'data-fm-sched-action': 'nav-prev',
+              title: '上一周期',
               'aria-label': '上一周期',
               onClick: () => stepRange(-1),
             },
-            '‹',
+            renderScheduleIcon(h, 'prev', 13),
           ),
           h(
             'button',
             {
               type: 'button',
               'data-fm-sched-action': 'nav-today',
-              onClick: () => navigateToDate(todayIso, { syncAgenda: true }),
+              onClick: () => navigateToDate(todayIso, { syncAgenda: true, fadeIfSameWindow: true }),
             },
             '今天',
           ),
@@ -1112,10 +1144,11 @@ export function createWorkspaceScheduleView(deps = {}) {
               type: 'button',
               className: 'fm-sched-nav-arrow',
               'data-fm-sched-action': 'nav-next',
+              title: '下一周期',
               'aria-label': '下一周期',
               onClick: () => stepRange(1),
             },
-            '›',
+            renderScheduleIcon(h, 'next', 13),
           ),
         ),
         h('div', { className: 'fm-sched-range-title' }, formatRangeTitle(visibleDates)),
@@ -1141,7 +1174,8 @@ export function createWorkspaceScheduleView(deps = {}) {
         { className: 'fm-sched-bar-center' },
         h(
           'div',
-          { className: 'fm-sched-glass-seg' },
+          { ref: spanSegRef, className: 'fm-sched-glass-seg' },
+          h('span', { ref: spanThumbRef, className: 'fm-sched-seg-thumb', 'aria-hidden': 'true' }),
           [
             { key: 'day', label: '日' },
             { key: '3day', label: '三天' },
@@ -1156,6 +1190,7 @@ export function createWorkspaceScheduleView(deps = {}) {
                 'data-fm-sched-span': item.key,
                 onClick: () => {
                   dismissDetailPopover()
+                  if (item.key !== scheduleUi.span) triggerGridAnim('fade')
                   const nextAnchor = item.key === '3day' ? get3DayBucketEnd(focusedDate, todayIso) : focusedDate
                   setAnchorDate(nextAnchor)
                   patchUi({ span: item.key })
@@ -1173,7 +1208,7 @@ export function createWorkspaceScheduleView(deps = {}) {
         h(
           'div',
           { className: 'fm-sched-search-wrap' },
-          renderSearchIcon(h),
+          renderScheduleIcon(h, 'search', 12),
           h('input', {
             type: 'search',
             className: 'fm-sched-search',
@@ -1202,7 +1237,8 @@ export function createWorkspaceScheduleView(deps = {}) {
         ),
         h(
           'div',
-          { className: 'fm-sched-glass-seg compact' },
+          { ref: colorSegRef, className: 'fm-sched-glass-seg compact' },
+          h('span', { ref: colorThumbRef, className: 'fm-sched-seg-thumb', 'aria-hidden': 'true' }),
           [
             { key: 'phase', label: '阶段色' },
             { key: 'workspace', label: '工作区' },
@@ -1227,8 +1263,10 @@ export function createWorkspaceScheduleView(deps = {}) {
             'button',
             {
               type: 'button',
-              className: `fm-sched-btn${optionsOpen ? ' on' : ''}`,
+              className: `fm-sched-icon-btn${optionsOpen ? ' on' : ''}`,
               'data-fm-sched-action': 'options',
+              title: '选项',
+              'aria-label': '选项',
               onClick: (ev) => {
                 if (ev && ev.stopPropagation) ev.stopPropagation()
                 setSortOpen(false)
@@ -1236,7 +1274,7 @@ export function createWorkspaceScheduleView(deps = {}) {
                 setOptionsOpen((v) => !v)
               },
             },
-            '选项',
+            renderScheduleIcon(h, 'sliders', 13),
           ),
           optionsOpen
             ? h(
@@ -1251,7 +1289,8 @@ export function createWorkspaceScheduleView(deps = {}) {
                   h('div', { className: 'fm-sched-opts-title' }, '静默分段间隔'),
                   h(
                     'div',
-                    { className: 'fm-sched-glass-seg compact' },
+                    { ref: gapSegRef, className: 'fm-sched-glass-seg compact' },
+                    h('span', { ref: gapThumbRef, className: 'fm-sched-seg-thumb', 'aria-hidden': 'true' }),
                     [15, 30, 60].map((g) =>
                       h(
                         'button',
@@ -1772,6 +1811,7 @@ export function createWorkspaceScheduleView(deps = {}) {
       )
     })
 
+    const gridAnimCls = animToggleClass('is-slide', gridAnim)
     const gridScrollEl = h(
       'div',
       {
@@ -1782,7 +1822,10 @@ export function createWorkspaceScheduleView(deps = {}) {
       colHeadersEl,
       h(
         'div',
-        { className: 'fm-sched-grid-body', style: { gridTemplateColumns: gridTemplateCols } },
+        {
+          className: `fm-sched-grid-body${gridAnimCls ? ` ${gridAnimCls}` : ''}`,
+          style: { gridTemplateColumns: gridTemplateCols },
+        },
         halfLines,
         h(
           'div',

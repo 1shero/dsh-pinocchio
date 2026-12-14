@@ -38,6 +38,7 @@ import { createSupervisorPanel } from './workspace-supervisor-panel.js'
 import { mergeSupervisorRefs, normalizeSupervisorRef } from './workspace-supervisor-model.js'
 import { createWorkspaceScheduleView } from './workspace-schedule-view.js'
 import { loadWorkspaceScheduleUi, saveWorkspaceScheduleUi } from './workspace-schedule-state.js'
+import { renderScheduleIcon, useSlidingThumb } from './workspace-schedule-kit.js'
 
 /**
  * Frozen child-slot prop shape (also asserted by the Node smoke test).
@@ -403,6 +404,7 @@ export function createWorkspaceManager(deps) {
     const [scheduleFocusedWsId, setScheduleFocusedWsId] = React.useState(null)
     const [collapsedTwoColRatio, setCollapsedTwoColRatio] = React.useState(null)
     const [scheduleLeftWidth, setScheduleLeftWidth] = React.useState(null)
+    const [draggingSplit, setDraggingSplit] = React.useState(false)
     const [widths, setWidths] = React.useState([0, 0, 0])
     const [selectedIds, setSelectedIds] = React.useState(initialView.selectedIds)
     const [anchorId, setAnchorId] = React.useState(initialView.selectedId)
@@ -437,6 +439,9 @@ export function createWorkspaceManager(deps) {
     const leftCollapsed = Boolean(scheduleUi.leftCollapsedByMode && scheduleUi.leftCollapsedByMode[surfaceMode])
     const surfaceModeRef = React.useRef(surfaceMode)
     surfaceModeRef.current = surfaceMode
+    const surfaceSegRef = React.useRef(null)
+    const surfaceThumbRef = React.useRef(null)
+    useSlidingThumb(React, surfaceSegRef, surfaceThumbRef, surfaceMode)
 
     const updateScheduleUi = (nextUi) => {
       const saved = saveWorkspaceScheduleUi(storage, nextUi)
@@ -543,6 +548,7 @@ export function createWorkspaceManager(deps) {
       event.preventDefault()
       event.stopPropagation()
       clearSplitDrag()
+      setDraggingSplit(true)
       const startX = Number(event.clientX) || 0
 
       // Separate transient splitter drags for collapsed 2-col and schedule modes so
@@ -562,6 +568,7 @@ export function createWorkspaceManager(deps) {
         }
         const cleanup = () => {
           if (dragRef.current === active) dragRef.current = null
+          setDraggingSplit(false)
           window.removeEventListener('pointermove', onMove, true)
           window.removeEventListener('pointerup', onUp, true)
           window.removeEventListener('pointercancel', onUp, true)
@@ -588,6 +595,7 @@ export function createWorkspaceManager(deps) {
         }
         const cleanup = () => {
           if (dragRef.current === active) dragRef.current = null
+          setDraggingSplit(false)
           window.removeEventListener('pointermove', onMove, true)
           window.removeEventListener('pointerup', onUp, true)
           window.removeEventListener('pointercancel', onUp, true)
@@ -611,6 +619,7 @@ export function createWorkspaceManager(deps) {
       }
       const cleanup = () => {
         if (dragRef.current === active) dragRef.current = null
+        setDraggingSplit(false)
         window.removeEventListener('pointermove', onMove, true)
         window.removeEventListener('pointerup', onUp, true)
         window.removeEventListener('pointercancel', onUp, true)
@@ -1041,6 +1050,7 @@ export function createWorkspaceManager(deps) {
       h(
         'div',
         {
+          key: 'fm-wm-col-' + id,
           className: 'fm-wm-col fm-wm-col-' + id,
           'data-fm-wm-col': id,
           style,
@@ -1048,15 +1058,16 @@ export function createWorkspaceManager(deps) {
         children,
       )
 
-    const splitter = (index) =>
+    const splitter = (index, collapsed = false) =>
       h('div', {
         key: 'fm-wm-split-' + index,
-        className: 'fm-wm-split',
+        className: collapsed ? 'fm-wm-split is-collapsed' : 'fm-wm-split',
         role: 'separator',
         'aria-orientation': 'vertical',
-        title: '拖动调整三栏宽度',
+        'aria-hidden': collapsed ? 'true' : undefined,
+        title: collapsed ? undefined : '拖动调整三栏宽度',
         'data-fm-wm-split': String(index),
-        onPointerDown: (event) => startSplit(index, event),
+        onPointerDown: collapsed ? undefined : (event) => startSplit(index, event),
       })
 
     const widthStyle = (index) => ({
@@ -1149,26 +1160,51 @@ export function createWorkspaceManager(deps) {
           })
         : null
 
+    const expandedLeftPx =
+      surfaceMode === 'schedule' && scheduleLeftWidth !== null
+        ? scheduleLeftWidth
+        : widths[0] > 0
+          ? widths[0]
+          : COLUMN_MINS[0]
+    const hasMeasuredLeft = (surfaceMode === 'schedule' && scheduleLeftWidth !== null) || widths[0] > 0
+    const leftInnerStyle = hasMeasuredLeft ? { width: Math.max(COLUMN_MINS[0] - 20, expandedLeftPx - 20) + 'px' } : null
+    const renderLeftColumn = (expandedStyle) =>
+      h(
+        'div',
+        {
+          key: 'fm-wm-col-left',
+          className: leftCollapsed ? 'fm-wm-col fm-wm-col-left is-collapsed' : 'fm-wm-col fm-wm-col-left',
+          'data-fm-wm-col': leftCollapsed ? undefined : 'left',
+          'aria-hidden': leftCollapsed ? 'true' : undefined,
+          style: leftCollapsed ? { width: '0px', minWidth: '0px', flexBasis: '0px' } : expandedStyle,
+        },
+        h('div', { className: 'fm-wm-col-left-inner', style: leftInnerStyle }, leftContent),
+      )
+
     let bodyColumns = null
     if (surfaceMode === 'schedule') {
       const schedLeftStyle =
         scheduleLeftWidth !== null
           ? { width: scheduleLeftWidth + 'px', minWidth: COLUMN_MINS[0] + 'px' }
           : widthStyle(0)
-      bodyColumns = leftCollapsed
-        ? [column('schedule', { flex: '1 1 auto', minWidth: '0px' }, scheduleElement)]
-        : [
-            column('left', schedLeftStyle, leftContent),
-            splitter(0),
-            column('schedule', { flex: '1 1 auto', minWidth: '480px' }, scheduleElement),
-          ]
+      bodyColumns = [
+        renderLeftColumn(schedLeftStyle),
+        splitter(0, leftCollapsed),
+        column('schedule', { flex: '1 1 auto', minWidth: leftCollapsed ? '0px' : '480px' }, scheduleElement),
+      ]
     } else if (leftCollapsed) {
       const [cStyle, rStyle] = collapsedTwoColStyles()
-      bodyColumns = [column('center', cStyle, centerContent), splitter(1), column('right', rStyle, previewElement)]
+      bodyColumns = [
+        renderLeftColumn(widthStyle(0)),
+        splitter(0, true),
+        column('center', cStyle, centerContent),
+        splitter(1),
+        column('right', rStyle, previewElement),
+      ]
     } else {
       bodyColumns = [
-        column('left', widthStyle(0), leftContent),
-        splitter(0),
+        renderLeftColumn(widthStyle(0)),
+        splitter(0, false),
         column('center', widthStyle(1), centerContent),
         splitter(1),
         column('right', widthStyle(2), previewElement),
@@ -1211,7 +1247,8 @@ export function createWorkspaceManager(deps) {
               : '收起 AI 总管',
             onClick: toggleLeftSupervisor,
           },
-          leftCollapsed ? '展开 AI 总管' : 'AI 总管',
+          renderScheduleIcon(h, 'sidebar', 13),
+          h('span', null, leftCollapsed ? '展开 AI 总管' : 'AI 总管'),
           leftCollapsed && pendingCount > 0
             ? h('span', { className: 'fm-wm-pending-badge' }, String(pendingCount))
             : null,
@@ -1219,7 +1256,8 @@ export function createWorkspaceManager(deps) {
         h('span', { className: 'fm-spacer' }),
         h(
           'div',
-          { className: 'fm-wm-surface-seg', role: 'tablist', 'aria-label': '视图切换' },
+          { ref: surfaceSegRef, className: 'fm-wm-surface-seg', role: 'tablist', 'aria-label': '视图切换' },
+          h('span', { ref: surfaceThumbRef, className: 'fm-sched-seg-thumb', 'aria-hidden': 'true' }),
           h(
             'button',
             {
@@ -1230,7 +1268,8 @@ export function createWorkspaceManager(deps) {
               'data-fm-wm-surface': 'workspaces',
               onClick: () => switchSurfaceMode('workspaces'),
             },
-            '工作区',
+            renderScheduleIcon(h, 'grid', 12),
+            h('span', null, '工作区'),
           ),
           h(
             'button',
@@ -1242,7 +1281,8 @@ export function createWorkspaceManager(deps) {
               'data-fm-wm-surface': 'schedule',
               onClick: () => switchSurfaceMode('schedule'),
             },
-            '工作日程',
+            renderScheduleIcon(h, 'calendar', 12),
+            h('span', null, '工作日程'),
           ),
         ),
         h('span', { className: 'fm-spacer' }),
@@ -1272,7 +1312,7 @@ export function createWorkspaceManager(deps) {
           '✕',
         ),
       ),
-      h('div', { className: 'fm-wm-body' }, bodyColumns),
+      h('div', { className: draggingSplit ? 'fm-wm-body is-dragging-split' : 'fm-wm-body' }, bodyColumns),
     )
   }
 

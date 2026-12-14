@@ -1586,6 +1586,254 @@ await run(
   },
 )
 
+await run(
+  'Polish parity: circular buttons, unified SVG icons, 4 sliding glass thumbs, directional grid & mini-month flip animations, smooth left-sup collapse, dark-glass contrast & typography inheritance',
+  async () => {
+    // 1. Shell & Schedule icon + sliding thumb + smooth left collapse checks
+    const shellReact = createFakeReact()
+    const storeMem = {}
+    const storage = {
+      getItem: (k) => (Object.hasOwn(storeMem, k) ? storeMem[k] : null),
+      setItem: (k, v) => {
+        storeMem[k] = String(v)
+      },
+    }
+    const wm = createWorkspaceManager({
+      h,
+      React: shellReact.api,
+      closeWorkspaceManager: () => {},
+      focusOrOpenPath: () => {},
+      rpc: null,
+      storage,
+    })
+    const snap = {
+      info: { workspaceManager: true, workspaceMetrics: true },
+      workspaces: [{ id: 'w1', path: 'D:\\a', title: 'A', sessionIds: ['s1'] }],
+      sessions: [{ sessionId: 's1', cwd: 'D:\\a', running: false, updatedAt: 10 }],
+      scheduleFixture: sampleFixture,
+    }
+    const renderShell = () => {
+      shellReact.reset()
+      return wm.WorkspaceManager({ snapshot: snap, renderSlot: (n, p, opts) => opts.fallback })
+    }
+
+    let shellTree = renderShell()
+    let shellNodes = walk(shellTree)
+    // Topbar left toggle has sidebar SVG, surface seg has grid + calendar SVG + sliding thumb
+    const leftToggle = shellNodes.find((n) => n.props['data-fm-wm-action'] === 'toggle-left-sup')
+    assert.ok(
+      walk(leftToggle).some((n) => n.props['data-fm-sched-icon'] === 'sidebar'),
+      'topbar AI supervisor toggle must include sidebar SVG icon',
+    )
+    const surfaceSeg = shellNodes.find((n) => hasClass(n, 'fm-wm-surface-seg'))
+    assert.ok(
+      walk(surfaceSeg).some((n) => hasClass(n, 'fm-sched-seg-thumb')),
+      'topbar surface switch must include sliding glass thumb',
+    )
+    assert.ok(walk(surfaceSeg).some((n) => n.props['data-fm-sched-icon'] === 'grid'))
+    assert.ok(walk(surfaceSeg).some((n) => n.props['data-fm-sched-icon'] === 'calendar'))
+
+    // Collapsing left AI supervisor in workspaces mode keeps animated .fm-wm-col-left.is-collapsed mounted while omitting data-fm-wm-col
+    leftToggle.props.onClick()
+    shellTree = renderShell()
+    shellNodes = walk(shellTree)
+    assert.deepEqual(
+      shellNodes.filter((n) => n.props['data-fm-wm-col']).map((n) => n.props['data-fm-wm-col']),
+      ['center', 'right'],
+    )
+    assert.ok(
+      shellNodes.some((n) => hasClass(n, 'fm-wm-col-left') && hasClass(n, 'is-collapsed')),
+      'collapsed left AI supervisor must stay mounted with .is-collapsed for spring transition',
+    )
+    assert.ok(
+      shellNodes.some((n) => hasClass(n, 'fm-wm-split') && hasClass(n, 'is-collapsed')),
+      'first splitter must animate closed with .is-collapsed',
+    )
+    shellReact.dispose()
+
+    // 2. Schedule view: circular options/sidebar buttons, SVG arrows, 3 sliding thumbs, directional grid & mini-month replay classes
+    const viewReact = createFakeReact()
+    let ui = Object.assign({}, DEFAULT_WORKSPACE_SCHEDULE_UI, { span: '3day', sideTab: 'agenda' })
+    const view = createWorkspaceScheduleView({
+      h,
+      React: viewReact.api,
+      rpc: null,
+      now: () => Date.parse('2026-12-13T15:54:00+08:00'),
+    })
+    const renderView = () => {
+      viewReact.reset()
+      return expandTree(
+        view.WorkspaceScheduleView({
+          snapshot: { scheduleFixture: sampleFixture },
+          theme: 'glass',
+          scheduleUi: ui,
+          onUpdateScheduleUi: (next) => {
+            ui = next
+          },
+        }),
+        new Map(),
+      )
+    }
+
+    let tree = renderView()
+    let nodes = walk(tree)
+    const optsBtn = nodes.find((n) => n.props['data-fm-sched-action'] === 'options')
+    assert.ok(hasClass(optsBtn, 'fm-sched-icon-btn'), 'options trigger must use circular .fm-sched-icon-btn')
+    assert.equal(textOf(optsBtn).trim(), '', 'options trigger must be pure SVG icon button without text')
+    assert.ok(walk(optsBtn).some((n) => n.props['data-fm-sched-icon'] === 'sliders'))
+    assert.equal(optsBtn.props.title, '选项')
+
+    const navPrev = nodes.find((n) => n.props['data-fm-sched-action'] === 'nav-prev')
+    const navNext = nodes.find((n) => n.props['data-fm-sched-action'] === 'nav-next')
+    assert.ok(walk(navPrev).some((n) => n.props['data-fm-sched-icon'] === 'prev'))
+    assert.ok(walk(navNext).some((n) => n.props['data-fm-sched-icon'] === 'next'))
+
+    const miniPrev = nodes.find((n) => n.props['data-fm-sched-action'] === 'mini-prev')
+    const miniNext = nodes.find((n) => n.props['data-fm-sched-action'] === 'mini-next')
+    assert.ok(hasClass(miniPrev, 'fm-sched-mini-nav-btn') && hasClass(miniNext, 'fm-sched-mini-nav-btn'))
+    assert.ok(walk(miniPrev).some((n) => n.props['data-fm-sched-icon'] === 'prev'))
+    assert.ok(walk(miniNext).some((n) => n.props['data-fm-sched-icon'] === 'next'))
+
+    const dockNode = nodes.find((n) => hasClass(n, 'fm-sched-dock'))
+    assert.ok(walk(dockNode).some((n) => hasClass(n, 'fm-sched-seg-thumb')))
+    assert.ok(walk(dockNode).some((n) => n.props['data-fm-sched-icon'] === 'list'))
+    assert.ok(walk(dockNode).some((n) => n.props['data-fm-sched-icon'] === 'filter'))
+    assert.equal(
+      nodes.filter((n) => hasClass(n, 'fm-sched-seg-thumb')).length,
+      3,
+      'schedule view must render sliding thumbs for span, colorMode, and dock (options closed)',
+    )
+
+    // Verify real DOM-measured sliding thumb positioning & initial no-transition vs animated switch
+    const spanSegNode = nodes.find((n) => hasClass(n, 'fm-sched-glass-seg'))
+    const spanThumbNode = walk(spanSegNode).find((n) => hasClass(n, 'fm-sched-seg-thumb'))
+    const classSet = new Set()
+    const fakeThumb = { style: { transition: '', width: '', transform: '', opacity: '' }, offsetWidth: 42 }
+    const fakeSeg = {
+      classList: { add: (c) => classSet.add(c) },
+      querySelector: () =>
+        ui.span === 'week' ? { offsetLeft: 86, offsetWidth: 34 } : { offsetLeft: 40, offsetWidth: 44 },
+    }
+    spanSegNode.props.ref.current = fakeSeg
+    spanThumbNode.props.ref.current = fakeThumb
+    tree = renderView()
+    assert.ok(classSet.has('has-thumb'), 'sliding thumb hook must add .has-thumb after measuring active button')
+    assert.equal(fakeThumb.style.transform, 'translate3d(40px,0,0)')
+    assert.equal(fakeThumb.style.width, '44px')
+
+    // Consecutive next flips alternate -b / -a so CSS animation always replays
+    walk(tree)
+      .find((n) => n.props['data-fm-sched-action'] === 'nav-next')
+      .props.onClick()
+    tree = renderView()
+    const gridAfterNext1 = walk(tree).find((n) => hasClass(n, 'fm-sched-grid-body'))
+    assert.ok(hasClass(gridAfterNext1, 'is-slide-next-b'), '1st nav-next must apply is-slide-next-b')
+
+    walk(tree)
+      .find((n) => n.props['data-fm-sched-action'] === 'nav-next')
+      .props.onClick()
+    tree = renderView()
+    const gridAfterNext2 = walk(tree).find((n) => hasClass(n, 'fm-sched-grid-body'))
+    assert.ok(hasClass(gridAfterNext2, 'is-slide-next-a'), '2nd nav-next must alternate to is-slide-next-a for replay')
+
+    walk(tree)
+      .find((n) => n.props['data-fm-sched-action'] === 'nav-prev')
+      .props.onClick()
+    tree = renderView()
+    assert.ok(
+      hasClass(
+        walk(tree).find((n) => hasClass(n, 'fm-sched-grid-body')),
+        'is-slide-prev-b',
+      ),
+    )
+
+    // Span switch applies slide-fade & glides sliding thumb to new button
+    walk(tree)
+      .find((n) => n.props['data-fm-sched-span'] === 'week')
+      .props.onClick()
+    tree = renderView()
+    assert.ok(
+      hasClass(
+        walk(tree).find((n) => hasClass(n, 'fm-sched-grid-body')),
+        'is-slide-fade-a',
+      ),
+    )
+    assert.equal(fakeThumb.style.transform, 'translate3d(86px,0,0)')
+    assert.equal(fakeThumb.style.width, '34px')
+
+    // Mini-month prev/next applies directional flip classes on grid & month title
+    walk(tree)
+      .find((n) => n.props['data-fm-sched-action'] === 'mini-next')
+      .props.onClick()
+    tree = renderView()
+    assert.ok(
+      hasClass(
+        walk(tree).find((n) => hasClass(n, 'fm-sched-mini-grid')),
+        'is-mini-next-b',
+      ),
+    )
+    assert.ok(
+      hasClass(
+        walk(tree).find((n) => hasClass(n, 'fm-sched-mini-month')),
+        'is-mini-next-b',
+      ),
+    )
+    walk(tree)
+      .find((n) => n.props['data-fm-sched-action'] === 'mini-prev')
+      .props.onClick()
+    tree = renderView()
+    assert.ok(
+      hasClass(
+        walk(tree).find((n) => hasClass(n, 'fm-sched-mini-grid')),
+        'is-mini-prev-a',
+      ),
+    )
+    viewReact.dispose()
+
+    // 3. CSS guards: smoked dark glass (no brightness 1.18), untouched light glass, font inheritance, circular icon btn, keyframes, zero cursor:pointer
+    const darkGlassBefore = SUPERVISOR_CSS.match(/\.fm-wm\[data-fm-wm-theme="glass"\]::before\{[^}]*\}/)
+    assert.ok(darkGlassBefore, 'must define dark glass ::before')
+    assert.equal(
+      darkGlassBefore[0].includes('brightness(1.18)'),
+      false,
+      'dark glass must not brighten bright wallpapers',
+    )
+    assert.ok(darkGlassBefore[0].includes('brightness(0.76)'), 'dark glass must apply smoked dimming filter')
+    const lightGlassBefore = LIGHT_THEME_CSS.match(/\.fm-wm\[data-fm-wm-theme="glass"\]::before\{[^}]*\}/)
+    assert.ok(lightGlassBefore && lightGlassBefore[0].includes('brightness(1.04)'), 'light glass must remain airy')
+
+    assert.ok(
+      SUPERVISOR_CSS.includes(
+        '.fm-sched-stage button,.fm-sched-stage input,.fm-sched-stage select{font-family:inherit',
+      ),
+      'schedule controls must inherit stage font-family so mini-month digits match UI typography',
+    )
+    assert.ok(
+      /\.fm-sched-icon-btn\{[^}]*border-radius:999px/.test(SUPERVISOR_CSS),
+      'toolbar icon buttons must be true circular 999px pills',
+    )
+    for (const kf of [
+      'fm-sched-grid-next-a',
+      'fm-sched-grid-prev-a',
+      'fm-sched-grid-fade-a',
+      'fm-sched-mini-next-a',
+      'fm-sched-mini-prev-a',
+      'fm-sched-pane-in',
+      'fm-sched-pop-in',
+      'fm-sched-detail-in',
+      'fm-sched-live-pulse',
+    ]) {
+      assert.ok(SUPERVISOR_CSS.includes(`@keyframes ${kf}`), `missing keyframe ${kf}`)
+    }
+    const schedLines = SUPERVISOR_CSS.split('\n')
+      .concat(LIGHT_THEME_CSS.split('\n'))
+      .filter((line) => line.includes('.fm-sched-'))
+    for (const line of schedLines) {
+      assert.equal(/cursor\s*:\s*pointer/i.test(line), false, `cursor:pointer forbidden in schedule CSS: ${line}`)
+    }
+  },
+)
+
 if (failures.length > 0) {
   console.error(`workspace-schedule-ui.unit.mjs FAILED (${passed} passed, ${failures.length} failed):`)
   for (const f of failures) console.error(' -', f)

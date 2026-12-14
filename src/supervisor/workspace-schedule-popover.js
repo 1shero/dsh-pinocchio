@@ -15,6 +15,7 @@ import {
   formatMinuteHHMM,
   resolveWsSwatchKey,
 } from './workspace-schedule-model.js'
+import { renderScheduleIcon } from './workspace-schedule-kit.js'
 
 const PHASE_LABEL_MAP = Object.freeze(
   SCHEDULE_PHASE_TYPES.reduce((acc, item) => {
@@ -134,6 +135,7 @@ export function renderSchedulePopover({
   return h(
     'div',
     {
+      key: block.id,
       className: `fm-sched-detail-pop${caretCls ? ` ${caretCls}` : ''}`,
       style: {
         left: `${Math.round(pos.left)}px`,
@@ -219,6 +221,7 @@ export function renderSchedulePopover({
                     disabled: isOrganizing,
                     onClick: () => onOrganizePhases(block, detail),
                   },
+                  renderScheduleIcon(h, 'spark', 12),
                   isOrganizing
                     ? (organizeJob && organizeJob.stageLabel) || '正在划分章节…'
                     : block.kind === 'phase'
@@ -316,6 +319,7 @@ export function renderSchedulePopover({
             'data-fm-sched-action': 'open-primary',
             onClick: () => onOpenPrimary(block, detail),
           },
+          renderScheduleIcon(h, 'jump', 12),
           primaryLabel,
         ),
         h(
@@ -326,6 +330,7 @@ export function renderSchedulePopover({
             'data-fm-sched-action': 'attach-ref',
             onClick: () => onAttachRef(block),
           },
+          renderScheduleIcon(h, 'quote', 12),
           '引用',
         ),
         !isSubagent
@@ -338,6 +343,7 @@ export function renderSchedulePopover({
                   'data-fm-sched-action': 'unarchive-session',
                   onClick: () => onUnarchiveSession(block.sessionId),
                 },
+                renderScheduleIcon(h, 'archive', 12),
                 '取消归档',
               )
             : h(
@@ -348,6 +354,7 @@ export function renderSchedulePopover({
                   'data-fm-sched-action': 'archive-session',
                   onClick: () => onArchiveSession(block.sessionId),
                 },
+                renderScheduleIcon(h, 'archive', 12),
                 '归档',
               )
           : null,

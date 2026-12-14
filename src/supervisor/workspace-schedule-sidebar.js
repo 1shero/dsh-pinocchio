@@ -20,6 +20,7 @@ import {
   resolveWsSwatchKey,
   sortScheduleWorkspaces,
 } from './workspace-schedule-model.js'
+import { animToggleClass, renderScheduleIcon } from './workspace-schedule-kit.js'
 
 const MINI_WEEKDAYS = Object.freeze(['一', '二', '三', '四', '五', '六', '日'])
 const SORT_OPTIONS = Object.freeze([
@@ -27,33 +28,6 @@ const SORT_OPTIONS = Object.freeze([
   Object.freeze({ key: 'createdAt', label: '创建时间' }),
   Object.freeze({ key: 'name', label: '名称' }),
 ])
-
-function renderCheckIcon(h) {
-  return h(
-    'svg',
-    { width: 9, height: 9, viewBox: '0 0 12 12', fill: 'none', 'aria-hidden': 'true' },
-    h('path', {
-      d: 'M2.2 6.3L4.8 8.9L9.8 3.2',
-      stroke: 'currentColor',
-      strokeWidth: 2,
-      strokeLinecap: 'round',
-      strokeLinejoin: 'round',
-    }),
-  )
-}
-
-function renderSortIcon(h) {
-  return h(
-    'svg',
-    { width: 13, height: 13, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': 'true' },
-    h('path', {
-      d: 'M3 4.5h10M5 8h6M7 11.5h2',
-      stroke: 'currentColor',
-      strokeWidth: 1.5,
-      strokeLinecap: 'round',
-    }),
-  )
-}
 
 function pipColorCss(pip, colorMode, wsById, wsColorMap) {
   if (colorMode === 'workspace') {
@@ -78,6 +52,7 @@ export function renderScheduleSidebar({
   collapsed,
   miniYear,
   miniMonth,
+  miniAnim,
   todayIso,
   focusedDate,
   visibleDates,
@@ -96,6 +71,8 @@ export function renderScheduleSidebar({
   swatchOpenFor,
   swatchAnchorTop,
   agendaScrollRef,
+  dockSegRef,
+  dockThumbRef,
   onMiniPrev,
   onMiniNext,
   onSelectMiniDate,
@@ -177,6 +154,8 @@ export function renderScheduleSidebar({
     )
   })
 
+  const miniAnimCls = animToggleClass('is-mini', miniAnim)
+
   const miniSection = h(
     'div',
     { className: 'fm-sched-mini' },
@@ -185,7 +164,7 @@ export function renderScheduleSidebar({
       { className: 'fm-sched-mini-head' },
       h(
         'div',
-        { className: 'fm-sched-mini-month' },
+        { className: `fm-sched-mini-month${miniAnimCls ? ` ${miniAnimCls}` : ''}` },
         h('span', null, `${miniMonth + 1}月`),
         h('span', { className: 'fm-sched-mini-year' }, String(miniYear)),
       ),
@@ -196,29 +175,31 @@ export function renderScheduleSidebar({
           'button',
           {
             type: 'button',
-            className: 'fm-sched-side-icon-btn',
+            className: 'fm-sched-mini-nav-btn',
             'data-fm-sched-action': 'mini-prev',
+            title: '上个月',
             'aria-label': '上个月',
             onClick: onMiniPrev,
           },
-          '‹',
+          renderScheduleIcon(h, 'prev', 13),
         ),
         h(
           'button',
           {
             type: 'button',
-            className: 'fm-sched-side-icon-btn',
+            className: 'fm-sched-mini-nav-btn',
             'data-fm-sched-action': 'mini-next',
+            title: '下个月',
             'aria-label': '下个月',
             onClick: onMiniNext,
           },
-          '›',
+          renderScheduleIcon(h, 'next', 13),
         ),
       ),
     ),
     h(
       'div',
-      { className: 'fm-sched-mini-grid' },
+      { className: `fm-sched-mini-grid${miniAnimCls ? ` ${miniAnimCls}` : ''}` },
       MINI_WEEKDAYS.map((wd) => h('div', { key: wd, className: 'fm-sched-mini-wd' }, wd)),
       miniDays,
     ),
@@ -292,6 +273,7 @@ export function renderScheduleSidebar({
     bodyContent = h(
       'div',
       {
+        key: 'pane-agenda',
         ref: agendaScrollRef,
         className: 'fm-sched-agenda-scroll fm-sched-pane-enter',
         onScroll: onAgendaScroll,
@@ -349,7 +331,7 @@ export function renderScheduleSidebar({
                   role: 'checkbox',
                   onClick: () => onToggleWorkspace(w.id),
                 },
-                checked ? renderCheckIcon(h) : null,
+                checked ? renderScheduleIcon(h, 'check', 9) : null,
               ),
               h('button', {
                 type: 'button',
@@ -390,7 +372,7 @@ export function renderScheduleSidebar({
 
     bodyContent = h(
       'div',
-      { className: 'fm-sched-filter-pane fm-sched-pane-enter' },
+      { key: 'pane-filter', className: 'fm-sched-filter-pane fm-sched-pane-enter' },
       // Workspaces Section
       h(
         'div',
@@ -428,7 +410,7 @@ export function renderScheduleSidebar({
                     onToggleSortOpen()
                   },
                 },
-                renderSortIcon(h),
+                renderScheduleIcon(h, 'sort', 12),
               ),
               sortOpen
                 ? h(
@@ -517,7 +499,7 @@ export function renderScheduleSidebar({
                       className: `fm-sched-check${checked ? ' is-checked' : ''}`,
                       style: { '--fm-sched-chk': `var(${pt.colorVar})` },
                     },
-                    checked ? renderCheckIcon(h) : null,
+                    checked ? renderScheduleIcon(h, 'check', 9) : null,
                   ),
                   h('span', { className: 'fm-sched-ws-name' }, pt.label),
                   h('span', { className: 'fm-sched-ws-dur' }, count > 0 ? String(count) : ''),
@@ -534,7 +516,8 @@ export function renderScheduleSidebar({
     { className: 'fm-sched-dock-wrap' },
     h(
       'div',
-      { className: 'fm-sched-dock' },
+      { ref: dockSegRef, className: 'fm-sched-dock' },
+      h('span', { ref: dockThumbRef, className: 'fm-sched-seg-thumb', 'aria-hidden': 'true' }),
       h(
         'button',
         {
@@ -543,7 +526,8 @@ export function renderScheduleSidebar({
           'data-fm-sched-side-tab': 'agenda',
           onClick: () => onSetSideTab('agenda'),
         },
-        '清单',
+        renderScheduleIcon(h, 'list', 12),
+        h('span', null, '清单'),
       ),
       h(
         'button',
@@ -553,7 +537,8 @@ export function renderScheduleSidebar({
           'data-fm-sched-side-tab': 'filter',
           onClick: () => onSetSideTab('filter'),
         },
-        '筛选',
+        renderScheduleIcon(h, 'filter', 12),
+        h('span', null, '筛选'),
       ),
     ),
   )
@@ -583,7 +568,7 @@ export function renderScheduleSidebar({
                 title: sw.label,
                 onClick: () => onPickWorkspaceSwatch(swatchTargetWs.id, sw.key),
               },
-              sw.key === swatchActiveKey ? renderCheckIcon(h) : null,
+              sw.key === swatchActiveKey ? renderScheduleIcon(h, 'check', 10) : null,
             ),
           ),
         ),
