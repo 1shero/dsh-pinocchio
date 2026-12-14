@@ -56,7 +56,16 @@ import {
   isReducedMotionActive,
   reclaimTailCushionOnScroll,
 } from './collapse-anchor.js'
-import { bindWaterfallStickyHeader, playWaterfallExpandFlip, runCollapseAnchorLock } from './phase-sticky-collapse.js'
+import {
+  bindWaterfallStickyHeader,
+  captureWaterfallFlipSnapshot,
+  layoutRelBottom,
+  layoutRelTop,
+  playWaterfallExpandFlip,
+  playWaterfallJumpArrival,
+  runCollapseAnchorLock,
+  runExpandAnchorLock,
+} from './phase-sticky-collapse.js'
 import {
   bindPhaseUnitHandlers,
   buildLoadedTurnAnchors,
@@ -519,7 +528,16 @@ export function createAiUnitView(deps) {
     const [smoothPinKey, setSmoothPinKey] = React.useState('')
     const smoothPinTimerRef = React.useRef(null)
     const smoothGlideStopRef = React.useRef(null)
+    const jumpArrivalCancelRef = React.useRef(null)
+    const smoothGlidingRef = React.useRef(false)
     const cancelSmoothGlide = (releasePin = false) => {
+      const wasGliding = smoothGlidingRef.current
+      smoothGlidingRef.current = false
+      if (typeof jumpArrivalCancelRef.current === 'function') {
+        const stopArrival = jumpArrivalCancelRef.current
+        jumpArrivalCancelRef.current = null
+        stopArrival()
+      }
       if (typeof smoothGlideStopRef.current === 'function') {
         const stop = smoothGlideStopRef.current
         smoothGlideStopRef.current = null
@@ -530,6 +548,10 @@ export function createAiUnitView(deps) {
         smoothPinTimerRef.current = null
       }
       if (releasePin) setSmoothPinKey('')
+      if (wasGliding && releasePin) {
+        if (typeof flowUpdateRef.current === 'function') flowUpdateRef.current()
+        if (typeof syncStickyRef.current === 'function') syncStickyRef.current()
+      }
     }
     React.useEffect(() => () => cancelSmoothGlide(false), [])
     const [changedMetaTick, bumpChangedMetaTick] = React.useState(0)
@@ -571,6 +593,50 @@ export function createAiUnitView(deps) {
     const [tailCushionPx, setTailCushionPxState] = React.useState(0)
     const collapseAnchorRef = React.useRef(null)
     const [collapseAnchorTick, bumpCollapseAnchorTick] = React.useState(0)
+    const expandAnchorRef = React.useRef(null)
+    const [expandAnchorTick, bumpExpandAnchorTick] = React.useState(0)
+    const mountedRangeRef = React.useRef({ start: 0, end: 0 })
+    const syncReadingAnchorRef = React.useRef(null)
+    const decoratedFlowRowByKeyRef = React.useRef(new Map())
+    const answerHashCacheRef = React.useRef({ sessionId: null, map: new Map() })
+    if (answerHashCacheRef.current.sessionId !== sessionId) {
+      answerHashCacheRef.current = { sessionId, map: new Map() }
+    }
+    const answerHashCache = answerHashCacheRef.current.map
+    const spineHandlersRef = React.useRef(null)
+    const stableSpineHandlers = useMemoSafe(
+      () => ({
+        onHoverChange: (next) => spineHandlersRef.current && spineHandlersRef.current.onHoverChange(next),
+        onOpenDrawer: () => spineHandlersRef.current && spineHandlersRef.current.onOpenDrawer(),
+        onJumpChapter: (ph) => spineHandlersRef.current && spineHandlersRef.current.onJumpChapter(ph),
+        onJumpOngoing: () => spineHandlersRef.current && spineHandlersRef.current.onJumpOngoing(),
+      }),
+      [],
+    )
+    const timelineHandlersRef = React.useRef(null)
+    const stableTimelineHandlers = useMemoSafe(
+      () => ({
+        onIncrementalCheck: () => timelineHandlersRef.current && timelineHandlersRef.current.onIncrementalCheck(),
+        onOpenOrganize: () => timelineHandlersRef.current && timelineHandlersRef.current.onOpenOrganize(),
+        onCancelOrganize: () => timelineHandlersRef.current && timelineHandlersRef.current.onCancelOrganize(),
+        onOpenResegment: () => timelineHandlersRef.current && timelineHandlersRef.current.onOpenResegment(),
+        onPhaseContextMenu: (d) => timelineHandlersRef.current && timelineHandlersRef.current.onPhaseContextMenu(d),
+        onShowPhaseRationale: (d) => timelineHandlersRef.current && timelineHandlersRef.current.onShowPhaseRationale(d),
+        onLoadEarlierChapter: (ph) =>
+          timelineHandlersRef.current && timelineHandlersRef.current.onLoadEarlierChapter(ph),
+        onSelectChapter: (ph) => timelineHandlersRef.current && timelineHandlersRef.current.onSelectChapter(ph),
+        onCommitEdit: (p) => timelineHandlersRef.current && timelineHandlersRef.current.onCommitEdit(p),
+        onLoadEarlier: () => timelineHandlersRef.current && timelineHandlersRef.current.onLoadEarlier(),
+        onResumeHistorySync: () => timelineHandlersRef.current && timelineHandlersRef.current.onResumeHistorySync(),
+        onSelectTurnDrawer: (t) => timelineHandlersRef.current && timelineHandlersRef.current.onSelectTurn(t, true),
+        onSelectTurnFull: (t) => timelineHandlersRef.current && timelineHandlersRef.current.onSelectTurn(t, false),
+        onToggleAutoCloseOnJump: (n) =>
+          timelineHandlersRef.current && timelineHandlersRef.current.onToggleAutoCloseOnJump(n),
+        onEditModeChange: (e) => timelineHandlersRef.current && timelineHandlersRef.current.onEditModeChange(e),
+        onClose: () => timelineHandlersRef.current && timelineHandlersRef.current.onClose(),
+      }),
+      [],
+    )
     const lastCollapseLockAtRef = React.useRef(0)
     const prevTailRowLenRef = React.useRef(rows.length)
     const applyTailCushionPx = (px) => {
@@ -615,21 +681,11 @@ export function createAiUnitView(deps) {
         )
         compactDiag.captureFlowSnapshot(flowNodes.get(win.id), meta)
       }
-      snap('pre-commit')
-      if (typeof requestAnimationFrame === 'function') {
-        const raf1 = requestAnimationFrame(() => {
-          snap('raf-1')
-          const raf2 = requestAnimationFrame(() => {
-            snap('raf-2')
-          })
-          compactDiagWatchdogRef.current.push({ kind: 'raf', id: raf2 })
-        })
-        compactDiagWatchdogRef.current.push({ kind: 'raf', id: raf1 })
-      }
+      // Run post-animation verification after the 240ms GPU transition settles
+      // so watchdog DOM/getComputedStyle probes never force layout mid-animation.
       if (typeof setTimeout === 'function') {
-        const t1 = setTimeout(() => snap('post-160ms'), 160)
-        const t2 = setTimeout(() => snap('post-420ms'), 420)
-        compactDiagWatchdogRef.current.push({ kind: 'timer', id: t1 }, { kind: 'timer', id: t2 })
+        const t2 = setTimeout(() => snap('post-420ms'), 380)
+        compactDiagWatchdogRef.current.push({ kind: 'timer', id: t2 })
       }
     }
     const [compressToast, setCompressToast] = React.useState(null)
@@ -724,6 +780,7 @@ export function createAiUnitView(deps) {
         cancelSmoothGlide(true)
         applyTailCushionPx(0)
         collapseAnchorRef.current = null
+        expandAnchorRef.current = null
         if (diagToastTimerRef.current) {
           clearTimeout(diagToastTimerRef.current)
           diagToastTimerRef.current = null
@@ -866,6 +923,7 @@ export function createAiUnitView(deps) {
           ? captureRetractVeilSlice(flow, ownerPhaseId ? { phaseId: ownerPhaseId } : { rowKeys })
           : null
       waterfallFlipRef.current = null
+      expandAnchorRef.current = null
       clearAnchorGuard()
       if (pendingJumpRef.current && pendingJumpRef.current.rowKey) {
         updatePendingJump({
@@ -913,6 +971,81 @@ export function createAiUnitView(deps) {
         })
       }
       bumpCollapseAnchorTick((t) => t + 1)
+    }
+    const prepareExpandAnchor = (opts = {}) => {
+      const targetRowKey = String(opts.targetRowKey || '')
+      if (!targetRowKey) return
+      const sourceRowKey = String(opts.sourceRowKey || targetRowKey)
+      const kind = opts.kind === 'phase' ? 'phase' : 'message'
+      const mode = opts.mode || (kind === 'phase' ? 'expand' : 'message')
+      const phaseId = opts.phaseId ? String(opts.phaseId) : ''
+      const flow = flowNodes.get(win.id)
+      let stickySafeTop = 12
+      if (kind !== 'phase' && stickyStateRef.current && stickyStateRef.current.phaseId && stickySlotRef.current) {
+        const slotEl = stickySlotRef.current
+        const slotVisible = !slotEl.style || slotEl.style.display !== 'none'
+        const barEl = slotVisible ? slotEl.firstElementChild : null
+        const barH = barEl && barEl.offsetHeight ? barEl.offsetHeight : 38
+        if (slotVisible) stickySafeTop = 6 + barH + 8
+      }
+      let fr = null
+      let origTop = null
+      if (flow && typeof flow.getBoundingClientRect === 'function') {
+        fr = flow.getBoundingClientRect()
+        if (typeof flow.querySelector === 'function') {
+          const esc = sourceRowKey.replace(/\\/g, '\\\\').replace(/"/g, '\\"')
+          const srcEl = flow.querySelector(`.fm-ai-vitem[data-row-key="${esc}"]`)
+          if (srcEl && !srcEl.hidden && typeof srcEl.getBoundingClientRect === 'function') {
+            const sr = srcEl.getBoundingClientRect()
+            if (sr && sr.height > 0) origTop = sr.top - fr.top
+          }
+        }
+      }
+      const snap = captureWaterfallFlipSnapshot(flow, mode, phaseId)
+      collapseAnchorRef.current = null
+      waterfallFlipRef.current = null
+      clearAnchorGuard()
+      if (pendingJumpRef.current && pendingJumpRef.current.rowKey) {
+        updatePendingJump({
+          rowKey: '',
+          targetTop: 0,
+          align: 'center',
+          smooth: false,
+          token: pendingJumpRef.current.token + 1,
+          attempts: 0,
+        })
+      }
+      if (setFlowPinned) setFlowPinned(win.id, false, { holdMs: 1200 })
+      initialBottomRef.current.settled = true
+      initialBottomRef.current.restoredSaved = true
+      hasSavedUnpinnedScrollRef.current = true
+      cancelSmoothGlide(false)
+      setSmoothPinKey(targetRowKey)
+      expandAnchorRef.current = {
+        targetRowKey,
+        sourceRowKey,
+        kind,
+        mode,
+        phaseId,
+        revealRowKeys: Array.isArray(opts.revealRowKeys) ? opts.revealRowKeys.filter(Boolean) : null,
+        origTop,
+        stickySafeTop,
+        before: snap ? snap.before : null,
+        flowH: fr && fr.height ? fr.height : flow && flow.clientHeight ? flow.clientHeight : 600,
+        highlight: opts.highlight === true,
+      }
+      if (compactDiag) {
+        compactDiag.mark('prepare-expand-anchor', {
+          targetRowKey,
+          sourceRowKey,
+          kind,
+          mode,
+          origTop,
+          stickySafeTop,
+          flowH: expandAnchorRef.current.flowH,
+        })
+      }
+      bumpExpandAnchorTick((t) => t + 1)
     }
     const prevCompactModesRef = React.useRef({ sessionId: null, modes: new Map() })
     const jumpTimerRef = React.useRef(null)
@@ -1241,7 +1374,7 @@ export function createAiUnitView(deps) {
         }
         const update = () => {
           frameRef.current = 0
-          if (drawerSplitDraggingRef.current || drawerAnimatingRef.current) return
+          if (drawerSplitDraggingRef.current || drawerAnimatingRef.current || smoothGlidingRef.current) return
           const hasPendingJump = Boolean(pendingJumpRef.current && pendingJumpRef.current.rowKey)
           const pendingPrepend = getPagingAnchor ? getPagingAnchor(win.id) : null
           const hasPendingUnpinnedPrepend = Boolean(
@@ -1634,10 +1767,19 @@ export function createAiUnitView(deps) {
           break
         }
       }
-      if (!anchorEl || anchorEl.hidden || anchorEl.getBoundingClientRect().height <= 0) return false
-      const delta = Number.isFinite(guard.offset)
-        ? anchorEl.getBoundingClientRect().top - flow.getBoundingClientRect().top - guard.offset
-        : anchorEl.getBoundingClientRect().top - guard.top
+      if (!anchorEl || anchorEl.hidden) return false
+      const anchorH =
+        Number(anchorEl.offsetHeight) ||
+        (typeof anchorEl.getBoundingClientRect === 'function' ? anchorEl.getBoundingClientRect().height : 0)
+      if (anchorH <= 0) return false
+      let delta = 0
+      if (Number.isFinite(guard.offset)) {
+        const relTop = layoutRelTop(anchorEl, flow)
+        if (relTop === null) return false
+        delta = relTop - guard.offset
+      } else {
+        delta = anchorEl.getBoundingClientRect().top - guard.top
+      }
       if (Math.abs(delta) <= 0.5) return false
       if (setFlowPinned) setFlowPinned(win.id, false, { holdMs: 1200 })
       if (guard.allowTailCushion) {
@@ -1666,7 +1808,7 @@ export function createAiUnitView(deps) {
         for (const item of flow.querySelectorAll('.fm-ai-vitem[data-row-key]')) {
           if (item.hidden) continue
           const key = item.getAttribute('data-row-key')
-          const height = item.getBoundingClientRect().height
+          const height = Number(item.offsetHeight) || item.getBoundingClientRect().height
           if (!key || height < 1) continue
           const previous = map.get(key)
           if (!previous || Math.abs(previous - height) > 1) {
@@ -1826,40 +1968,43 @@ export function createAiUnitView(deps) {
           }
         }
         enforceAnchorGuard(flow)
-        const nextTop = flow.scrollTop
-        const nextHeight = flow.clientHeight
-        const nextScrollHeight = flow.scrollHeight
-        const nextWidth = computeReadingColumnWidth(flow.clientWidth, flowHorizPadRef.current)
-        const prevInfo = scrollInfoRef.current
-        const sameTopNow =
-          prevInfo && (prevInfo.top === nextTop || (nextTop > 0 && Math.abs(prevInfo.top - nextTop) <= 1))
-        const sameScrollNow = Boolean(
-          prevInfo &&
-          sameTopNow &&
-          Math.abs(prevInfo.height - nextHeight) <= 1 &&
-          Math.abs(prevInfo.scrollHeight - nextScrollHeight) <= 1 &&
-          (nextWidth <= 0 || prevInfo.width === nextWidth),
-        )
-        if (!sameScrollNow) {
-          const nextInfo = {
-            top: nextTop,
-            height: nextHeight,
-            scrollHeight: nextScrollHeight,
-            width: nextWidth > 0 ? nextWidth : prevInfo ? prevInfo.width : 0,
-          }
-          scrollInfoRef.current = nextInfo
-          setScrollInfo((previous) => {
-            const sameTop = previous.top === nextTop || (nextTop > 0 && Math.abs(previous.top - nextTop) <= 1)
-            if (
-              sameTop &&
-              Math.abs(previous.height - nextHeight) <= 1 &&
-              Math.abs(previous.scrollHeight - nextScrollHeight) <= 1 &&
-              (nextWidth <= 0 || previous.width === nextWidth)
-            ) {
-              return previous
+        const pendingPrePaintAnchor = Boolean(collapseAnchorRef.current || expandAnchorRef.current)
+        if (!pendingPrePaintAnchor && !hasPendingJump) {
+          const nextTop = flow.scrollTop
+          const nextHeight = flow.clientHeight
+          const nextScrollHeight = flow.scrollHeight
+          const nextWidth = computeReadingColumnWidth(flow.clientWidth, flowHorizPadRef.current)
+          const prevInfo = scrollInfoRef.current
+          const sameTopNow =
+            prevInfo && (prevInfo.top === nextTop || (nextTop > 0 && Math.abs(prevInfo.top - nextTop) <= 1))
+          const sameScrollNow = Boolean(
+            prevInfo &&
+            sameTopNow &&
+            Math.abs(prevInfo.height - nextHeight) <= 1 &&
+            Math.abs(prevInfo.scrollHeight - nextScrollHeight) <= 1 &&
+            (nextWidth <= 0 || prevInfo.width === nextWidth),
+          )
+          if (!sameScrollNow) {
+            const nextInfo = {
+              top: nextTop,
+              height: nextHeight,
+              scrollHeight: nextScrollHeight,
+              width: nextWidth > 0 ? nextWidth : prevInfo ? prevInfo.width : 0,
             }
-            return nextInfo
-          })
+            scrollInfoRef.current = nextInfo
+            setScrollInfo((previous) => {
+              const sameTop = previous.top === nextTop || (nextTop > 0 && Math.abs(previous.top - nextTop) <= 1)
+              if (
+                sameTop &&
+                Math.abs(previous.height - nextHeight) <= 1 &&
+                Math.abs(previous.scrollHeight - nextScrollHeight) <= 1 &&
+                (nextWidth <= 0 || previous.width === nextWidth)
+              ) {
+                return previous
+              }
+              return nextInfo
+            })
+          }
         }
         if (changed || justSettled) {
           const burst = measureBurstRef.current
@@ -2293,6 +2438,12 @@ export function createAiUnitView(deps) {
           return
         }
         applyTailCushionPx(0)
+        prepareExpandAnchor({
+          targetRowKey,
+          sourceRowKey: targetRowKey,
+          kind: 'message',
+          mode: 'message',
+        })
         if (turnSummaryClient && typeof turnSummaryClient.setUserMessageExpanded === 'function') {
           turnSummaryClient.setUserMessageExpanded(sessionId, seq)
         } else {
@@ -2306,14 +2457,13 @@ export function createAiUnitView(deps) {
             return { sessionId, expanded: nextExp, folded: nextFold, forced: nextForced }
           })
         }
-        scrollToRowKey(targetRowKey, { align: 'start', smooth: true, highlight: false })
       },
       onToggleCompact: (payload) => {
         if (!payload || !sessionId) return
         const seq = Number(payload.seq) || 0
         const text = normalizeTurnText(payload.text)
         if (seq <= 0 || (!text && !payload.expandOnly)) return
-        const hash = text ? turnAnswerHash(text) : ''
+        const hash = text ? turnAnswerHash(text, answerHashCache) : ''
         const entry = hash && turnSummaryClient ? turnSummaryClient.getEntry(sessionId, seq, hash) : null
         const hasCache = Boolean(entry && entry.status === 'ready' && entry.summary200)
         if (compactDiag) {
@@ -2349,6 +2499,12 @@ export function createAiUnitView(deps) {
               scheduleCompactDiagWatchdog('user-expand', targetRowKey)
             }
             applyTailCushionPx(0)
+            prepareExpandAnchor({
+              targetRowKey,
+              sourceRowKey: targetRowKey,
+              kind: 'message',
+              mode: 'message',
+            })
             if (turnSummaryClient && typeof turnSummaryClient.setUserMessageExpanded === 'function') {
               turnSummaryClient.setUserMessageExpanded(sessionId, seq)
             } else {
@@ -2362,7 +2518,6 @@ export function createAiUnitView(deps) {
                 return { sessionId, expanded: nextExp, folded: nextFold, forced: nextForced }
               })
             }
-            scrollToRowKey(targetRowKey, { align: 'start', smooth: true, highlight: false })
             return
           }
           const hasClickY = typeof payload.clientY === 'number' && Number.isFinite(payload.clientY)
@@ -2444,6 +2599,16 @@ export function createAiUnitView(deps) {
             scheduleCompactDiagWatchdog('assistant-expand', expandStartKey)
           }
           applyTailCushionPx(0)
+          prepareExpandAnchor({
+            targetRowKey: expandStartKey,
+            sourceRowKey: compactAnchorKey,
+            revealRowKeys:
+              matchingTail && Array.isArray(matchingTail.memberKeys) && matchingTail.memberKeys.length > 0
+                ? matchingTail.memberKeys
+                : [expandStartKey],
+            kind: 'message',
+            mode: 'message',
+          })
           if (turnSummaryClient && typeof turnSummaryClient.setTurnExpanded === 'function') {
             turnSummaryClient.setTurnExpanded(sessionId, seq)
           } else {
@@ -2455,12 +2620,6 @@ export function createAiUnitView(deps) {
               return { sessionId, expanded: nextExpanded, forced: nextForced }
             })
           }
-          scrollToRowKey(expandStartKey, {
-            align: 'start',
-            smooth: true,
-            highlight: false,
-            expandedMemberKeys: matchingTail && Array.isArray(matchingTail.memberKeys) ? matchingTail.memberKeys : null,
-          })
           return
         }
 
@@ -2643,6 +2802,7 @@ export function createAiUnitView(deps) {
           expandedSeqs: effectiveFloatExpandedSeqs,
           forcedCompactSeqs: effectiveForcedSeqs,
           getSummary: getSummaryForSession,
+          hashCache: answerHashCache,
         }),
       [
         turnTails,
@@ -2681,7 +2841,7 @@ export function createAiUnitView(deps) {
         const previewInfo = truncateUserPreview(normalized, USER_AUTO_FOLD_CHARS)
         if (!previewInfo.truncated) continue
         const seq = Number(row.seq) || 0
-        const hash = seq > 0 ? turnAnswerHash(normalized) : ''
+        const hash = seq > 0 ? turnAnswerHash(normalized, answerHashCache) : ''
         if (seq > 0 && hash) {
           hydrateList.push({ seq, answerHash: hash, text: normalized, rowKey: row.key })
         }
@@ -2857,6 +3017,7 @@ export function createAiUnitView(deps) {
           changedMeta: changedMetaRef.current.map,
           phases: effectivePhaseChaptersEnabled ? sessionPhases : null,
           hasEarlierHistory: convHasEarlierHint,
+          hashCache: answerHashCache,
         }),
       [
         derivedRows,
@@ -2972,7 +3133,9 @@ export function createAiUnitView(deps) {
       hasSavedUnpinnedScroll && !initialBottomRef.current.restoredSaved && savedScrollAtRender.anchorKey
         ? String(savedScrollAtRender.anchorKey)
         : ''
+    const pendingPrePaintAnchor = collapseAnchorRef.current || expandAnchorRef.current
     const activePinRowKey =
+      (pendingPrePaintAnchor ? pendingPrePaintAnchor.targetRowKey : '') ||
       smoothPinKey ||
       (pendingJumpActive ? pendingJumpRef.current.rowKey : '') ||
       savedAnchorKey ||
@@ -3246,6 +3409,7 @@ export function createAiUnitView(deps) {
         buildPhaseTurnInputs,
         effectiveLoadEarlier,
         requestEarlier,
+        prepareExpandAnchor,
       ],
       setters: [
         setCollapsedPhasesState,
@@ -3289,6 +3453,15 @@ export function createAiUnitView(deps) {
       phaseTick,
     ])
     decoratedFlowRowsRef.current = decoratedFlowRows
+    const decoratedFlowRowByKey = useMemoSafe(() => {
+      const map = new Map()
+      for (let i = 0; i < decoratedFlowRows.length; i += 1) {
+        const r = decoratedFlowRows[i]
+        if (r && r.key) map.set(r.key, r)
+      }
+      return map
+    }, [decoratedFlowRows])
+    decoratedFlowRowByKeyRef.current = decoratedFlowRowByKey
     // Center the virtual window directly on the saved session-switch anchor,
     // the bottom (when pinned), or the prepended paging anchor BEFORE paint so
     // session switching and background `loadEarlier` never mount the wrong range
@@ -3340,7 +3513,37 @@ export function createAiUnitView(deps) {
         targetTop: 0,
       }
     }
-    if (pendingJumpVirtualTop === null && !(hasSavedUnpinnedScroll && !initialBottomRef.current.restoredSaved)) {
+    if (pendingPrePaintAnchor && pendingPrePaintAnchor.targetRowKey) {
+      const anchorPos = rowOffsetByKey({
+        rows: decoratedFlowRows,
+        rowKey: pendingPrePaintAnchor.targetRowKey,
+        heights: heightsRef.current.map,
+        isRowHidden: isRowHiddenCombined,
+        estimateHeight: estimateRowHeightForCompact,
+      })
+      if (anchorPos) {
+        const estRelTop =
+          typeof pendingPrePaintAnchor.hdrRelTop === 'number' && Number.isFinite(pendingPrePaintAnchor.hdrRelTop)
+            ? pendingPrePaintAnchor.hdrRelTop
+            : typeof pendingPrePaintAnchor.origTop === 'number' && Number.isFinite(pendingPrePaintAnchor.origTop)
+              ? Math.max(12, Math.min(viewport * 0.35, pendingPrePaintAnchor.origTop))
+              : Number(pendingPrePaintAnchor.stickySafeTop) || 12
+        windowScrollTop = Math.max(0, Math.round(anchorPos.top - estRelTop))
+      }
+    } else if (pendingJumpActive && pendingJumpRef.current.stage === 'await-row' && pendingJumpRef.current.rowKey) {
+      // As soon as an awaited row arrives from earlier history paging, center Render 1
+      // directly on it instead of letting `pinRowKey` bridge from the old bottom scrollTop.
+      const awaitedPos = rowOffsetByKey({
+        rows: decoratedFlowRows,
+        rowKey: pendingJumpRef.current.rowKey,
+        heights: heightsRef.current.map,
+        isRowHidden: isRowHiddenCombined,
+        estimateHeight: estimateRowHeightForCompact,
+      })
+      if (awaitedPos) {
+        windowScrollTop = Math.max(0, Math.round(awaitedPos.top - 12))
+      }
+    } else if (pendingJumpVirtualTop === null && !(hasSavedUnpinnedScroll && !initialBottomRef.current.restoredSaved)) {
       if (bottomPinnedForWindow) {
         windowScrollTop = Number.MAX_SAFE_INTEGER
       } else if (sessionPagingAnchor && sessionPagingAnchor.key && !sessionPagingAnchor.applied) {
@@ -3394,6 +3597,7 @@ export function createAiUnitView(deps) {
       pinRowKey: activePinRowKey,
       forceFull: pagingFull,
     })
+    mountedRangeRef.current = rowWindow.mounted
     const mountedRows = decoratedFlowRows.slice(rowWindow.mounted.start, rowWindow.mounted.end)
     compactDiagMetaRef.current = {
       sessionId,
@@ -3528,21 +3732,20 @@ export function createAiUnitView(deps) {
       }, [effectivePhaseChaptersEnabled, sessionId])
 
       const syncReadingAnchor = () => {
-        if (!bookmarkDrawerEnabled) return
+        if (!bookmarkDrawerEnabled || smoothGlidingRef.current) return
         const flow = flowNodes.get(win.id)
         if (!flow || typeof flow.querySelectorAll !== 'function' || typeof flow.getBoundingClientRect !== 'function') {
           return
         }
-        const fr = flow.getBoundingClientRect()
         const slotEl = stickySlotRef.current
         const stickyH =
           slotEl &&
           slotEl.style &&
           slotEl.style.display !== 'none' &&
           typeof slotEl.getBoundingClientRect === 'function'
-            ? Math.max(0, Math.round(slotEl.getBoundingClientRect().height || 0))
+            ? Math.max(0, Math.round(Number(slotEl.offsetHeight) || slotEl.getBoundingClientRect().height || 0))
             : 0
-        const scanTop = fr.top + stickyH + 8
+        const scanRelTop = stickyH + 8
         const scrollH = Number(flow.scrollHeight) || 0
         const clientH = Number(flow.clientHeight) || 0
         const hasScrollMetrics = scrollH > 0 && clientH > 0
@@ -3550,17 +3753,17 @@ export function createAiUnitView(deps) {
         const nearBottom =
           hasScrollMetrics && (maxScrollTop <= 24 || (Number(flow.scrollTop) || 0) >= maxScrollTop - 24)
         const atBottom = hasScrollMetrics ? nearBottom : Boolean(isFlowPinned && isFlowPinned(win.id))
-        const rowByKey = new Map()
-        for (const r of decoratedFlowRowsRef.current || []) {
-          if (r && r.key) rowByKey.set(r.key, r)
-        }
+        const rowByKey = decoratedFlowRowByKeyRef.current
         const visibleRows = []
         const items = flow.querySelectorAll('.fm-ai-vitem[data-row-key]')
         for (let i = 0; i < items.length; i += 1) {
           const el = items[i]
-          if (!el || el.hidden || typeof el.getBoundingClientRect !== 'function') continue
-          const rect = el.getBoundingClientRect()
-          if (rect.height <= 0 || rect.bottom <= scanTop) continue
+          if (!el || el.hidden) continue
+          const botRel = layoutRelBottom(el, flow)
+          const h =
+            Number(el.offsetHeight) ||
+            (typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect().height : 0)
+          if (botRel === null || h <= 0 || botRel <= scanRelTop) continue
           const rk = el.getAttribute('data-row-key') || ''
           const rowObj = rowByKey.get(rk) || null
           const ownerPhaseId =
@@ -3592,8 +3795,12 @@ export function createAiUnitView(deps) {
         )
       }
 
+      syncReadingAnchorRef.current = bookmarkDrawerEnabled ? syncReadingAnchor : null
+
       // Seamless rounded-top sticky chapter bar + dynamic clip-path zero-bleed in Waterfall,
       // piggybacking Scrollspy anchor sync on the exact same rAF pass when bookmark drawer is active.
+      // Structural binding only tears down when chapter rows/layout change — scroll & mounted-window
+      // shifts reuse the live ResizeObserver + scroll listener without per-frame observer churn.
       const stickyEffectSafe = useLayoutEffectSafe || useEffectSafe
       stickyEffectSafe(
         () =>
@@ -3602,12 +3809,16 @@ export function createAiUnitView(deps) {
             effectivePhaseChaptersEnabled,
             fullscreenTimeline,
             decoratedFlowRows,
-            rowWindow.mounted,
+            mountedRangeRef,
             [stickySlotRef, stickyStateRef, stickyMountedRef, syncStickyRef],
             setStickyPhase,
             {
               baseLeftPx: bookmarkDrawerEnabled ? drawerLayout.flowBaseLeftPx : 10,
-              onSync: bookmarkDrawerEnabled ? syncReadingAnchor : null,
+              onSync: bookmarkDrawerEnabled
+                ? () => {
+                    if (typeof syncReadingAnchorRef.current === 'function') syncReadingAnchorRef.current()
+                  }
+                : null,
             },
           ),
         [
@@ -3617,14 +3828,17 @@ export function createAiUnitView(deps) {
           drawerLayout.flowBaseLeftPx,
           sessionId,
           decoratedFlowRows,
-          rowWindow.mounted.start,
-          rowWindow.mounted.end,
-          scrollInfo.top,
-          scrollInfo.height,
-          stickyPhase && stickyPhase.phase && stickyPhase.phase.phaseId,
-          Boolean(stickyPhase && stickyPhase.isAlt),
         ],
       )
+      stickyEffectSafe(() => {
+        if (pendingJumpRef.current && pendingJumpRef.current.rowKey) return
+        if (typeof syncStickyRef.current === 'function') syncStickyRef.current()
+      }, [
+        rowWindow.mounted.start,
+        rowWindow.mounted.end,
+        stickyPhase && stickyPhase.phase && stickyPhase.phase.phaseId,
+        Boolean(stickyPhase && stickyPhase.isAlt),
+      ])
 
       // Release closing `fill: 'forwards'` WAAPI override once presence timer hides the closed drawer.
       useEffectSafe(() => {
@@ -4021,6 +4235,8 @@ export function createAiUnitView(deps) {
         options && typeof options.keepTimelineOpen === 'boolean' ? !options.keepTimelineOpen : !bookmarkDrawerEnabled
       if (shouldCloseTimeline) setTimelineMode(false)
       clearAnchorGuard()
+      collapseAnchorRef.current = null
+      expandAnchorRef.current = null
       if (setPagingAnchorKey) setPagingAnchorKey(win.id, '')
       cancelSmoothGlide(false)
       if (setFlowPinned) setFlowPinned(win.id, false, { holdMs: 1200 })
@@ -4072,7 +4288,9 @@ export function createAiUnitView(deps) {
       updatePendingJump({
         rowKey: targetKey,
         targetTop: plan.destTop,
-        prejumpTop: plan.prejumpTop,
+        // Center Render 1 directly on `plan.destTop` for far jumps (`mode === 'glide'`)
+        // instead of pre-warming 540px away so zero off-screen runway rows parse Markdown/Shiki.
+        prejumpTop: plan.mode === 'glide' ? plan.destTop : plan.prejumpTop,
         glideMode: plan.mode,
         direction: plan.direction,
         glidePx: plan.glidePx,
@@ -4158,6 +4376,48 @@ export function createAiUnitView(deps) {
           throw lockErr
         }
       }, [collapseAnchorTick])
+
+      // Scheme 2 pre-paint synchronous expand anchor-lock + 700ms anchor guard + pure GPU reveal/FLIP
+      // for expanding compacted/folded messages and collapsed phase chapters (zero scroll-glide loop).
+      useLayoutEffectSafe(() => {
+        const req = expandAnchorRef.current
+        if (!req) return
+        expandAnchorRef.current = null
+        const pinnedKey = req.targetRowKey
+        if (typeof setTimeout === 'function' && pinnedKey) {
+          if (smoothPinTimerRef.current) clearTimeout(smoothPinTimerRef.current)
+          smoothPinTimerRef.current = setTimeout(() => {
+            smoothPinTimerRef.current = null
+            setSmoothPinKey((cur) => (cur === pinnedKey ? '' : cur))
+          }, 280)
+        }
+        if (fullscreenTimeline) return
+        if (compactDiag) {
+          compactDiag.mark('expand-lock-start', {
+            pinnedKey,
+            kind: req.kind || 'message',
+            mode: req.mode || 'message',
+          })
+        }
+        try {
+          const lockResult = runExpandAnchorLock(req, flowNodes.get(win.id), sessionId, {
+            tailCushionPxRef,
+            applyCushion: applyTailCushionPx,
+            stickySlotRef,
+            syncStickyRef,
+            clearGuard: clearAnchorGuard,
+            armGuard: armAnchorGuard,
+            scrollMemory,
+            scrollKeyRef: flowScrollKeyRef,
+            setScrollInfo,
+            highlight: triggerJumpHighlight,
+          })
+          if (compactDiag) compactDiag.mark('expand-lock-done', lockResult || { ok: false, reason: 'empty' })
+        } catch (lockErr) {
+          if (compactDiag) compactDiag.recordError('expand-anchor-lock', lockErr, { pinnedKey })
+          throw lockErr
+        }
+      }, [expandAnchorTick])
 
       // Keep post-collapse anchor rock-steady when virtual window `mounted.start` or `spacer.top`
       // shifts on Render 2 / smoothPinKey release before the user scrolls.
@@ -4247,14 +4507,17 @@ export function createAiUnitView(deps) {
             const safeTop = isPhaseRow ? 12 : effectivePhaseChaptersEnabled ? Math.max(54, slotH + 14) : 12
             const measureAlignedTop = (el) => {
               const fRect = flow.getBoundingClientRect()
+              const relTop = layoutRelTop(el, flow)
               const tRect = el.getBoundingClientRect()
+              const targetTopAbs = relTop !== null ? fRect.top + relTop : tRect.top
+              const targetH = Number(el.offsetHeight) || tRect.height
               const maxNow = Math.max(0, (flow.scrollHeight || 0) - (flow.clientHeight || 0))
               return computeAlignedScrollTop({
                 currentTop: flow.scrollTop || 0,
                 flowTop: fRect.top,
                 flowHeight: fRect.height || flow.clientHeight || viewport,
-                targetTop: tRect.top,
-                targetHeight: tRect.height,
+                targetTop: targetTopAbs,
+                targetHeight: targetH,
                 align: alignMode,
                 safeTop,
                 maxScrollTop: maxNow,
@@ -4266,74 +4529,140 @@ export function createAiUnitView(deps) {
             if (isSmooth) {
               const pinnedKey = pending.rowKey
               const shouldHighlight = pending.highlight !== false
-              const startTop =
-                pending.glideMode === 'glide'
-                  ? Math.max(
-                      0,
-                      Math.min(maxScroll, Math.round(destTop - (pending.direction || 1) * (pending.glidePx || 280))),
-                    )
-                  : Math.max(0, Number(flow.scrollTop) || 0)
               if (pending.glideMode === 'glide') {
-                flow.scrollTop = startTop
+                // Far jump (BookmarkSpine tick / Timeline chapter / far turn):
+                // Scheme 2 pre-paint synchronous lock + 700ms anchor guard + pure GPU directional
+                // arrival glide (zero main-thread scrollTop loop, zero mid-glide scroll/re-render storms).
+                cancelSmoothGlide(false)
+                flow.scrollTop = destTop
+                if (tailCushionPxRef.current > 0) {
+                  const nextCushion = reclaimTailCushionOnScroll({
+                    scrollTop: destTop,
+                    scrollHeight: flow.scrollHeight || 0,
+                    clientHeight: flow.clientHeight || viewport,
+                    currentCushionPx: tailCushionPxRef.current,
+                  })
+                  if (nextCushion !== tailCushionPxRef.current) applyTailCushionPx(nextCushion)
+                }
+                if (typeof syncStickyRef.current === 'function') syncStickyRef.current()
+                const lockedRelTop = layoutRelTop(targetEl, flow)
+                if (lockedRelTop !== null) {
+                  clearAnchorGuard()
+                  armAnchorGuard(flow, sessionId, {
+                    key: pinnedKey,
+                    offset: lockedRelTop,
+                    allowTailCushion: false,
+                    expiresAt: Date.now() + 700,
+                  })
+                }
+                if (scrollMemory && flowScrollKeyRef.current) {
+                  scrollMemory.set(flowScrollKeyRef.current, { top: destTop, pinned: false })
+                }
+                const nextScrollH = flow.scrollHeight || 0
+                const prevInfo = scrollInfoRef.current
+                const nextInfo = {
+                  top: destTop,
+                  height: flow.clientHeight || (prevInfo ? prevInfo.height : viewport),
+                  scrollHeight: nextScrollH || (prevInfo ? prevInfo.scrollHeight : 0),
+                  width: prevInfo ? prevInfo.width : 0,
+                }
+                scrollInfoRef.current = nextInfo
                 setScrollInfo((prev) =>
-                  Object.assign({}, prev, { top: startTop, scrollHeight: flow.scrollHeight || prev.scrollHeight }),
+                  prev.top === nextInfo.top && prev.scrollHeight === nextInfo.scrollHeight
+                    ? prev
+                    : Object.assign({}, prev, { top: nextInfo.top, scrollHeight: nextInfo.scrollHeight }),
                 )
-              }
-              if (scrollMemory && flowScrollKeyRef.current) {
-                scrollMemory.set(flowScrollKeyRef.current, { top: destTop, pinned: false })
-              }
-              const canRaf =
-                typeof window !== 'undefined' &&
-                typeof window.requestAnimationFrame === 'function' &&
-                !isReducedMotionActive() &&
-                Math.abs(destTop - startTop) > 2
-              if (!canRaf) {
-                if (!isReducedMotionActive() && typeof flow.scrollTo === 'function') {
-                  try {
-                    flow.scrollTo({ top: destTop, behavior: 'smooth' })
-                  } catch {
+                if (typeof setTimeout === 'function' && pinnedKey) {
+                  smoothPinTimerRef.current = setTimeout(() => {
+                    smoothPinTimerRef.current = null
+                    setSmoothPinKey((cur) => (cur === pinnedKey ? '' : cur))
+                  }, 280)
+                } else {
+                  setSmoothPinKey((cur) => (cur === pinnedKey ? '' : cur))
+                }
+                if (shouldHighlight) triggerJumpHighlight(pinnedKey)
+                if (!isReducedMotionActive()) {
+                  jumpArrivalCancelRef.current = playWaterfallJumpArrival(flow, pending.direction || 1)
+                }
+              } else {
+                const startTop = Math.max(0, Number(flow.scrollTop) || 0)
+                if (scrollMemory && flowScrollKeyRef.current) {
+                  scrollMemory.set(flowScrollKeyRef.current, { top: destTop, pinned: false })
+                }
+                const canRaf =
+                  typeof window !== 'undefined' &&
+                  typeof window.requestAnimationFrame === 'function' &&
+                  !isReducedMotionActive() &&
+                  Math.abs(destTop - startTop) > 2
+                if (!canRaf) {
+                  if (!isReducedMotionActive() && typeof flow.scrollTo === 'function') {
+                    try {
+                      flow.scrollTo({ top: destTop, behavior: 'smooth' })
+                    } catch {
+                      flow.scrollTop = destTop
+                    }
+                  } else {
                     flow.scrollTop = destTop
                   }
+                  setScrollInfo((prev) =>
+                    prev.top === destTop && prev.scrollHeight === (flow.scrollHeight || prev.scrollHeight)
+                      ? prev
+                      : Object.assign({}, prev, { top: destTop, scrollHeight: flow.scrollHeight || prev.scrollHeight }),
+                  )
+                  setSmoothPinKey((cur) => (cur === pinnedKey ? '' : cur))
+                  if (shouldHighlight) triggerJumpHighlight(pinnedKey)
                 } else {
-                  flow.scrollTop = destTop
-                }
-                setScrollInfo((prev) =>
-                  Object.assign({}, prev, { top: destTop, scrollHeight: flow.scrollHeight || prev.scrollHeight }),
-                )
-                setSmoothPinKey((cur) => (cur === pinnedKey ? '' : cur))
-                if (shouldHighlight) triggerJumpHighlight(pinnedKey)
-              } else {
-                cancelSmoothGlide(false)
-                let stopRef = null
-                stopRef = startSmoothFlowGlide({
-                  flow,
-                  startTop,
-                  destTop,
-                  durationMs: pending.durationMs,
-                  resolveFinalTop: () => {
-                    const liveEl = flow.querySelector(`.fm-ai-vitem[data-row-key="${escaped}"]`)
-                    return liveEl && !liveEl.hidden && typeof liveEl.getBoundingClientRect === 'function'
-                      ? measureAlignedTop(liveEl)
-                      : destTop
-                  },
-                  onDone: (interrupted, finalTop) => {
-                    if (smoothGlideStopRef.current === stopRef) smoothGlideStopRef.current = null
-                    if (!interrupted) {
-                      if (scrollMemory && flowScrollKeyRef.current) {
-                        scrollMemory.set(flowScrollKeyRef.current, { top: finalTop, pinned: false })
+                  cancelSmoothGlide(false)
+                  smoothGlidingRef.current = true
+                  let stopRef = null
+                  stopRef = startSmoothFlowGlide({
+                    flow,
+                    startTop,
+                    destTop,
+                    durationMs: pending.durationMs,
+                    resolveFinalTop: () => {
+                      const liveEl = flow.querySelector(`.fm-ai-vitem[data-row-key="${escaped}"]`)
+                      return liveEl && !liveEl.hidden && typeof liveEl.getBoundingClientRect === 'function'
+                        ? measureAlignedTop(liveEl)
+                        : destTop
+                    },
+                    onDone: (interrupted, finalTop) => {
+                      smoothGlidingRef.current = false
+                      if (smoothGlideStopRef.current === stopRef) smoothGlideStopRef.current = null
+                      if (!interrupted) {
+                        if (typeof syncStickyRef.current === 'function') syncStickyRef.current()
+                        const liveEl = flow.querySelector(`.fm-ai-vitem[data-row-key="${escaped}"]`)
+                        const arrivedRelTop = liveEl && !liveEl.hidden ? layoutRelTop(liveEl, flow) : null
+                        if (arrivedRelTop !== null) {
+                          clearAnchorGuard()
+                          armAnchorGuard(flow, sessionId, {
+                            key: pinnedKey,
+                            offset: arrivedRelTop,
+                            allowTailCushion: false,
+                            expiresAt: Date.now() + 500,
+                          })
+                        }
+                        if (scrollMemory && flowScrollKeyRef.current) {
+                          scrollMemory.set(flowScrollKeyRef.current, { top: finalTop, pinned: false })
+                        }
+                        setScrollInfo((prev) =>
+                          prev.top === finalTop && prev.scrollHeight === (flow.scrollHeight || prev.scrollHeight)
+                            ? prev
+                            : Object.assign({}, prev, {
+                                top: finalTop,
+                                scrollHeight: flow.scrollHeight || prev.scrollHeight,
+                              }),
+                        )
+                        if (shouldHighlight) triggerJumpHighlight(pinnedKey)
+                      } else {
+                        if (typeof flowUpdateRef.current === 'function') flowUpdateRef.current()
+                        if (typeof syncStickyRef.current === 'function') syncStickyRef.current()
                       }
-                      setScrollInfo((prev) =>
-                        Object.assign({}, prev, {
-                          top: finalTop,
-                          scrollHeight: flow.scrollHeight || prev.scrollHeight,
-                        }),
-                      )
-                      if (shouldHighlight) triggerJumpHighlight(pinnedKey)
-                    }
-                    setSmoothPinKey((cur) => (cur === pinnedKey ? '' : cur))
-                  },
-                })
-                smoothGlideStopRef.current = stopRef
+                      setSmoothPinKey((cur) => (cur === pinnedKey ? '' : cur))
+                    },
+                  })
+                  smoothGlideStopRef.current = stopRef
+                }
               }
             } else {
               flow.scrollTop = destTop
@@ -4416,7 +4745,7 @@ export function createAiUnitView(deps) {
               updatePendingJump(
                 Object.assign({}, pending, {
                   targetTop: plan.destTop,
-                  prejumpTop: plan.prejumpTop,
+                  prejumpTop: plan.mode === 'glide' ? plan.destTop : plan.prejumpTop,
                   glideMode: plan.mode,
                   direction: plan.direction,
                   glidePx: plan.glidePx,
@@ -4810,6 +5139,12 @@ export function createAiUnitView(deps) {
         scrollMemory.set(flowScrollKeyRef.current, { top: 0, pinned: true })
       }
       if (scrollToEnd) scrollToEnd(win.id, true)
+    }
+    spineHandlersRef.current = {
+      onHoverChange: updateSpineCallout,
+      onOpenDrawer: () => setTimelineMode(true),
+      onJumpChapter: handleSpineJumpChapter,
+      onJumpOngoing: handleSpineJumpOngoing,
     }
     const onPanelKeyDown = (event) => {
       if (!event) return
@@ -5284,6 +5619,38 @@ export function createAiUnitView(deps) {
           })
         : null,
       (() => {
+        timelineHandlersRef.current = {
+          onIncrementalCheck: () => phaseCtrl.checkIncremental(),
+          onOpenOrganize: () => phaseCtrl.openOrganize('organize'),
+          onCancelOrganize: () => phaseClient && phaseClient.cancelOrganize(sessionId).catch(() => {}),
+          onOpenResegment: () => phaseCtrl.openOrganize('resegment'),
+          onPhaseContextMenu: (d) => rowHandlersRef.current.onPhaseContextMenu(d),
+          onShowPhaseRationale: (d) => rowHandlersRef.current.onShowPhaseRationale(d),
+          onLoadEarlierChapter: (ph) => phaseCtrl.jumpChapter(ph),
+          onSelectChapter: (ph) => phaseCtrl.jumpChapter(ph),
+          onCommitEdit: (plan) => phaseCtrl.commitEdit(plan),
+          onLoadEarlier: () => requestEarlier(),
+          onResumeHistorySync: () =>
+            setTimelineSyncState((prev) => ({
+              sessionId,
+              syncing: false,
+              capped: false,
+              failed: false,
+              retryToken: (prev.sessionId === sessionId ? prev.retryToken : 0) + 1,
+            })),
+          onSelectTurn: (turnItem, isDrawer) => {
+            if (turnItem && turnItem.anchorKey)
+              scrollToRowKey(turnItem.anchorKey, {
+                turn: Number(turnItem.turn) || 0,
+                seq: Number(turnItem.seq) || 0,
+                smooth: true,
+                keepTimelineOpen: isDrawer ? keepTimelineOnJump : false,
+              })
+          },
+          onToggleAutoCloseOnJump: (next) => setAutoCloseOnJump(Boolean(next)),
+          onEditModeChange: (editing) => setDrawerEditMode(Boolean(editing)),
+          onClose: () => setTimelineMode(false),
+        }
         const renderTimelineElement = (isDrawer) =>
           h(TimelineView, {
             key: 'tl:' + sessionId,
@@ -5300,46 +5667,34 @@ export function createAiUnitView(deps) {
             loadedMinSeq: Number.isFinite(loadedMinSeq) ? loadedMinSeq : 0,
             staleLegacyCount: staleLegacyPhaseCount,
             organizeJob: sessionOrganizeJob,
-            onIncrementalCheck: phaseClient && effectivePhaseChaptersEnabled ? phaseCtrl.checkIncremental : null,
-            onOpenOrganize: phaseClient ? () => phaseCtrl.openOrganize('organize') : null,
-            onCancelOrganize: phaseClient ? () => phaseClient.cancelOrganize(sessionId).catch(() => {}) : null,
-            onOpenResegment: phaseClient ? () => phaseCtrl.openOrganize('resegment') : null,
-            onPhaseContextMenu: effectivePhaseChaptersEnabled ? rowHandlersRef.current.onPhaseContextMenu : null,
-            onShowPhaseRationale: effectivePhaseChaptersEnabled ? rowHandlersRef.current.onShowPhaseRationale : null,
-            onLoadEarlierChapter: phaseCtrl.jumpChapter,
-            onSelectChapter: phaseCtrl.jumpChapter,
-            onCommitEdit: phaseCtrl.commitEdit,
-            onLoadEarlier: requestEarlier,
+            onIncrementalCheck:
+              phaseClient && effectivePhaseChaptersEnabled ? stableTimelineHandlers.onIncrementalCheck : null,
+            onOpenOrganize: phaseClient ? stableTimelineHandlers.onOpenOrganize : null,
+            onCancelOrganize: phaseClient ? stableTimelineHandlers.onCancelOrganize : null,
+            onOpenResegment: phaseClient ? stableTimelineHandlers.onOpenResegment : null,
+            onPhaseContextMenu: effectivePhaseChaptersEnabled ? stableTimelineHandlers.onPhaseContextMenu : null,
+            onShowPhaseRationale: effectivePhaseChaptersEnabled ? stableTimelineHandlers.onShowPhaseRationale : null,
+            onLoadEarlierChapter: stableTimelineHandlers.onLoadEarlierChapter,
+            onSelectChapter: stableTimelineHandlers.onSelectChapter,
+            onCommitEdit: stableTimelineHandlers.onCommitEdit,
+            onLoadEarlier: stableTimelineHandlers.onLoadEarlier,
             historySyncing: Boolean(timelineSyncState.sessionId === sessionId && timelineSyncState.syncing),
             historySyncCapped: Boolean(
               timelineSyncState.sessionId === sessionId && (timelineSyncState.capped || timelineSyncState.failed),
             ),
-            onResumeHistorySync: () =>
-              setTimelineSyncState((prev) => ({
-                sessionId,
-                syncing: false,
-                capped: false,
-                failed: false,
-                retryToken: (prev.sessionId === sessionId ? prev.retryToken : 0) + 1,
-              })),
-            onSelectTurn: (turnItem) => {
-              if (turnItem && turnItem.anchorKey)
-                scrollToRowKey(turnItem.anchorKey, {
-                  turn: Number(turnItem.turn) || 0,
-                  seq: Number(turnItem.seq) || 0,
-                  smooth: true,
-                  keepTimelineOpen: isDrawer ? keepTimelineOnJump : false,
-                })
-            },
+            onResumeHistorySync: stableTimelineHandlers.onResumeHistorySync,
+            onSelectTurn: isDrawer
+              ? stableTimelineHandlers.onSelectTurnDrawer
+              : stableTimelineHandlers.onSelectTurnFull,
             drawerMode: isDrawer,
             drawerOpen: isDrawer ? drawerLayout.visible : true,
             drawerLayout: isDrawer ? drawerLayout.mode : undefined,
             activePhaseId: isDrawer ? readingAnchor.activePhaseId : '',
             activeTurn: isDrawer ? readingAnchor.activeTurn : 0,
             autoCloseOnJump: isDrawer ? autoCloseOnJump : false,
-            onToggleAutoCloseOnJump: isDrawer ? (next) => setAutoCloseOnJump(Boolean(next)) : null,
-            onEditModeChange: isDrawer ? (editing) => setDrawerEditMode(Boolean(editing)) : null,
-            onClose: isDrawer ? () => setTimelineMode(false) : null,
+            onToggleAutoCloseOnJump: isDrawer ? stableTimelineHandlers.onToggleAutoCloseOnJump : null,
+            onEditModeChange: isDrawer ? stableTimelineHandlers.onEditModeChange : null,
+            onClose: isDrawer ? stableTimelineHandlers.onClose : null,
           })
 
         if (fullscreenTimeline) {
@@ -5597,7 +5952,7 @@ export function createAiUnitView(deps) {
                         : '',
                     )
                     if (rawBody) {
-                      const entry = getSummaryForSession(seqNum, turnAnswerHash(rawBody))
+                      const entry = getSummaryForSession(seqNum, turnAnswerHash(rawBody, answerHashCache))
                       const hasCache = Boolean(entry && entry.status === 'ready' && entry.summary200)
                       const active = Boolean(hasCache && effectiveForcedSeqs.has(seqNum))
                       rowProps.compactState = {
@@ -5888,11 +6243,11 @@ export function createAiUnitView(deps) {
                 hydratingPhaseId: spineHydratingId,
                 hoverState: setGlobalSpineCallout ? null : spineHoverState,
                 calloutHoisted: Boolean(setGlobalSpineCallout),
-                onHoverChange: updateSpineCallout,
+                onHoverChange: stableSpineHandlers.onHoverChange,
                 onPrewarmDrawer: prewarmOverlayChunk,
-                onOpenDrawer: () => setTimelineMode(true),
-                onJumpChapter: handleSpineJumpChapter,
-                onJumpOngoing: handleSpineJumpOngoing,
+                onOpenDrawer: stableSpineHandlers.onOpenDrawer,
+                onJumpChapter: stableSpineHandlers.onJumpChapter,
+                onJumpOngoing: stableSpineHandlers.onJumpOngoing,
               })
             : null,
           drawerLayout.showScrim

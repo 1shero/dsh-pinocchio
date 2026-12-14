@@ -156,6 +156,7 @@ export function bindPhaseUnitHandlers(rowHandlers, ctx) {
     buildTurnInputs,
     loadEarlier,
     requestEarlier,
+    prepareExpandAnchor,
   ] = actions
   const [setCollapsed, setMeasureEpoch, setInlineConfirm, setSettingsOpen, setOrganizeModal, setOverlay, setTimeline] =
     setters
@@ -179,11 +180,21 @@ export function bindPhaseUnitHandlers(rowHandlers, ctx) {
 
     if (wasCollapsed) {
       applyCushion(0)
+      if (typeof prepareExpandAnchor === 'function') {
+        prepareExpandAnchor({
+          targetRowKey: `phase-header:${pid}`,
+          sourceRowKey: `phase-collapsed:${pid}`,
+          kind: 'phase',
+          mode: 'expand',
+          phaseId: pid,
+        })
+        setCollapsed((prev) => togglePhaseCollapseOverride(prev, sessionId, pid))
+        return
+      }
       captureWaterfallPhaseFlip('expand', pid)
       const nextCollapsedIds = new Set(collapsedIds)
       nextCollapsedIds.delete(pid)
       setCollapsed((prev) => togglePhaseCollapseOverride(prev, sessionId, pid))
-      setMeasureEpoch((e) => e + 1)
       scrollToRowKey(`phase-header:${pid}`, {
         align: 'start',
         smooth: true,
@@ -206,7 +217,6 @@ export function bindPhaseUnitHandlers(rowHandlers, ctx) {
       hdrRelTop,
     })
     setCollapsed((prev) => togglePhaseCollapseOverride(prev, sessionId, pid))
-    setMeasureEpoch((e) => e + 1)
   }
 
   const toggleAll = () => {
@@ -222,13 +232,27 @@ export function bindPhaseUnitHandlers(rowHandlers, ctx) {
 
     if (!nextAllCollapsed) {
       applyCushion(0)
+      if (!pinnedAtBottom && anchorPid && typeof prepareExpandAnchor === 'function') {
+        prepareExpandAnchor({
+          targetRowKey: 'phase-header:' + anchorPid,
+          sourceRowKey: 'phase-collapsed:' + anchorPid,
+          kind: 'phase',
+          mode: 'expand-all',
+          phaseId: anchorPid,
+        })
+        setCollapsed({
+          sessionId,
+          allCollapsed: false,
+          overrides: new Set(),
+        })
+        return
+      }
       captureWaterfallPhaseFlip('expand-all', anchorPid)
       setCollapsed({
         sessionId,
         allCollapsed: false,
         overrides: new Set(),
       })
-      setMeasureEpoch((e) => e + 1)
       if (!pinnedAtBottom && anchorPid) {
         scrollToRowKey('phase-header:' + anchorPid, {
           align: 'start',
@@ -257,7 +281,6 @@ export function bindPhaseUnitHandlers(rowHandlers, ctx) {
       allCollapsed: true,
       overrides: new Set(),
     })
-    setMeasureEpoch((e) => e + 1)
   }
 
   const openInlineConfirm = (plan) => {
@@ -550,16 +573,20 @@ export function bindPhaseUnitHandlers(rowHandlers, ctx) {
     }
     const liveCollapsed =
       collapsedIdsRef && collapsedIdsRef.current instanceof Set ? collapsedIdsRef.current : collapsedIds
-    const nextCollapsedIds = new Set(liveCollapsed)
-    nextCollapsedIds.delete(pid)
-    setCollapsed((prev) => expandPhaseInCollapseState(prev, reqSessionId, pid))
+    const wasCollapsed = liveCollapsed.has(pid)
+    let nextCollapsedIds = null
+    if (wasCollapsed) {
+      nextCollapsedIds = new Set(liveCollapsed)
+      nextCollapsedIds.delete(pid)
+      setCollapsed((prev) => expandPhaseInCollapseState(prev, reqSessionId, pid))
+    }
     if (timelineMode && !keepOpen) setTimeline(false)
     scrollToRowKey(`phase-header:${pid}`, {
       align: 'start',
       smooth: true,
       turn: targetTurn,
       ...(targetStartSeq > 0 ? { seq: targetStartSeq } : {}),
-      nextCollapsedIds,
+      ...(nextCollapsedIds ? { nextCollapsedIds } : {}),
       keepTimelineOpen: keepOpen,
       ...(needsEarlier ? { awaitRow: true } : {}),
     })

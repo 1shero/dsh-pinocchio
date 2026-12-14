@@ -70,6 +70,8 @@ export function estimateRowHeight(row) {
     }
   }
   if (!text) return base
+  // Any text >= 2500 chars mathematically guarantees wrappedLines >= 58 -> estimated >= 1204 -> clamped to 1200.
+  if (text.length >= 2500) return Math.max(base, 1200)
   let lines = 1
   let chars = 0
   for (let i = 0; i < text.length; i += 1) {
@@ -217,8 +219,27 @@ export function computeRowWindow(input) {
           if (!hiddenFlags || !hiddenFlags[pinEnd]) afterPin += 1
           pinEnd += 1
         }
-        if (pinStart < start) start = pinStart
-        if (pinEnd > end) end = pinEnd
+        // Never stretch a single contiguous range across hundreds of intervening rows
+        // when `pinRowKey` is far from `scrollTop` (e.g., `await-row` or stale scrollTop
+        // during a long cross-chapter jump); center the mounted window around the pin instead.
+        const maxBridge = Math.max(16, overscan * 2)
+        const farBefore = pinEnd + maxBridge < start
+        const farAfter = pinStart > end + maxBridge
+        if (farBefore || farAfter) {
+          start = pinStart
+          let fillEnd = i
+          const targetBottom = prefix[i] + viewport
+          while (fillEnd < count && prefix[fillEnd] < targetBottom) fillEnd += 1
+          let fillAfter = 0
+          while (fillEnd < count && fillAfter < overscan) {
+            if (!hiddenFlags || !hiddenFlags[fillEnd]) fillAfter += 1
+            fillEnd += 1
+          }
+          end = Math.max(pinEnd, fillEnd)
+        } else {
+          if (pinStart < start) start = pinStart
+          if (pinEnd > end) end = pinEnd
+        }
         break
       }
     }

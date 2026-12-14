@@ -191,6 +191,19 @@ export function sameConversationRowProps(previousProps, nextProps) {
 }
 
 /**
+ * React.memo comparator for `TurnTailRow`.
+ *
+ * Compares the tail model by identity and remaining props with shallow equality
+ * (comparing `compactState` one level deep, matching `ConversationRow`).
+ */
+export function sameTurnTailRowProps(previousProps, nextProps) {
+  if (previousProps === nextProps) return true
+  if (!isRecord(previousProps) || !isRecord(nextProps)) return false
+  if (previousProps.row !== nextProps.row) return false
+  return sameNonRowProps(previousProps, nextProps)
+}
+
+/**
  * Stable callback props for ConversationRow.
  *
  * The returned handlers never change identity; each call reads the latest

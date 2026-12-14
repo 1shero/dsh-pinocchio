@@ -61,7 +61,7 @@
 ### 3.2 `highlight.js`（Shiki 懒加载引擎）
 
 - **支持语言（18 种）**：`javascript`、`typescript`、`json`、`bash`、`python`、`markdown`、`html`、`css`、`yaml`、`diff`、`powershell`、`ini`、`java`、`c`、`cpp`、`csharp`、`go`、`rust`；`normalizeLanguage` 映射常见别名（如 `js/jsx/mjs/cjs`、`ts/tsx`、`sh/zsh`、`py`、`md`、`yml`、`patch`、`ps1/ps/pwsh`、`cfg/conf/properties`、`cs`、`c++/cc/cxx/hpp/hxx`、`rs`、`golang`）；不在列表内返回 `''` 并回退纯文本；
-- **主题跟随与失效订阅**：默认根据 `prefers-color-scheme: dark` 在 `github-light` / `github-dark` 间选择，支持显式覆写；订阅 `chunkLoader.subscribeInvalidation('shiki', ...)` 在分块热更新后重置高亮器 promise。
+- **主题跟随、实例级 LRU 缓存与浏览器帧预算调度**：默认根据 `.fm-root[data-fm-appearance]` / `prefers-color-scheme: dark` 在 `github-light` / `github-dark` 间选择，支持显式覆写；每个 `createHighlighter` 实例内置有界 HTML LRU 缓存（默认 `HIGHLIGHT_CACHE_LIMIT = 200` 条、单块上限 `32768` 字符，零模块级可变状态），在 `shiki` 分块热更新失效回调与 `dispose()` 时同步清空；浏览器端（`window.requestAnimationFrame` 可用时）将冷块高亮纳入协同帧预算队列（`HIGHLIGHT_FRAME_BUDGET_MS = 6ms`，每帧至少处理 1 块并对并发同键去重），避免长会话跨章节跳转一次性挂载 12+ 代码块时在同一微任务批次阻塞主线程；Node 单测环境无 `requestAnimationFrame` 时保持同步直跑；订阅 `chunkLoader.subscribeInvalidation('shiki', ...)` 在分块热更新后重置高亮器 promise。
 
 ---
 
@@ -69,7 +69,7 @@
 
 ### 4.1 `createMarkdownView` 缓存与三级降级链
 
-- **流键 LRU 缓存**：默认最多缓存 `MARKDOWN_CACHE_LIMIT = 24` 个流；超过 `MARKDOWN_CACHE_MAX_TEXT = 128 KiB` 的大文档直接跳过缓存走无状态渲染。传入 `{ sessionId, messageId, blockIndex, streaming }`（`messageKey`/`index` 为别名）按会话消息块复用增量解析器；无身份调用（如预览面板）按精确文本或“前一次文本是新文本前缀”复用。若检测到文本回退/替换，自动重置解析器并记 `resyncs += 1`；
+- **流键 LRU 缓存**：默认最多缓存 `MARKDOWN_CACHE_LIMIT = 24` 个流（[src/app.js](../../../src/app.js) 在真实应用中注入 `markdownCacheLimit: 96` 以覆盖长会话跨章节回访）；超过 `MARKDOWN_CACHE_MAX_TEXT = 128 KiB` 的大文档直接跳过缓存走无状态渲染。传入 `{ sessionId, messageId, blockIndex, streaming }`（`messageKey`/`index` 为别名）按会话消息块复用增量解析器；无身份调用（如预览面板）按精确文本或“前一次文本是新文本前缀”复用。若检测到文本回退/替换，自动重置解析器并记 `resyncs += 1`；
 - **三级异常兜底**：流式块缓存失败 → 无状态 `parseMarkdownStreaming` → 内置 CommonMark 子集渲染器 `renderMarkdownLegacy`，确保畸形输入绝不打断 React 渲染树；
 - `resetMarkdownCache(sessionId?)` 支持按切换/删除的会话局部清理或全局清空；`markdownCacheStats()` 输出 `{ entries, limit, disposed, sessions }`。
 

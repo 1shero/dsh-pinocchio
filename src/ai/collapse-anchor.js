@@ -138,6 +138,34 @@ export function computeCollapseAnchorLayout(input = {}) {
 }
 
 /**
+ * Pure geometry planner for pre-paint expand anchor positioning.
+ *
+ * Keeps the expanded message / chapter header rock-steady where the user clicked
+ * when already inside the comfortable upper reading zone, or aligns its top edge
+ * cleanly below `stickySafeTop` with zero main-thread scroll glide.
+ *
+ * @param {object} input
+ * @param {number} [input.flowHeight]
+ * @param {number} [input.stickySafeTop]
+ * @param {number|null} [input.origTop]
+ * @param {'message'|'phase'} [input.kind]
+ * @returns {{desiredRelTop:number}}
+ */
+export function computeExpandAnchorLayout(input = {}) {
+  const flowH = Math.max(120, Number(input.flowHeight) || 600)
+  const kind = input.kind === 'phase' ? 'phase' : 'message'
+  const minTop =
+    kind === 'phase' ? Math.max(6, Number(input.stickySafeTop) || 12) : Math.max(12, Number(input.stickySafeTop) || 12)
+  const hasOrig = typeof input.origTop === 'number' && Number.isFinite(input.origTop)
+  if (!hasOrig) return { desiredRelTop: minTop }
+  const upperBand = kind === 'phase' ? Math.min(minTop + 180, flowH * 0.34) : Math.min(minTop + 150, flowH * 0.32)
+  if (input.origTop >= minTop - 2 && input.origTop <= upperBand) {
+    return { desiredRelTop: Math.max(minTop, Math.round(input.origTop)) }
+  }
+  return { desiredRelTop: minTop }
+}
+
+/**
  * Pure dynamic tail cushion calculator.
  *
  * Injects temporary bottom padding ONLY when the desired pre-paint anchor-lock

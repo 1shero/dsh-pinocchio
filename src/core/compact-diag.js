@@ -166,9 +166,7 @@ export function createCompactDiagProbe(options = {}) {
     }
     events.push(entry)
     if (events.length > MAX_EVENTS) events.splice(0, events.length - MAX_EVENTS)
-    const shouldPersist = Boolean(
-      (opts && opts.persist) || activeToggleId > 0 || /(error|anomaly|crash|toggle|boundary)/i.test(entry.step),
-    )
+    const shouldPersist = Boolean((opts && opts.persist) || /(error|anomaly|crash|toggle|boundary)/i.test(entry.step))
     if (shouldPersist) persist()
     try {
       if (/(error|crash|boundary)/i.test(entry.step)) {

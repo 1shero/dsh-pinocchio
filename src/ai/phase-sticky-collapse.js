@@ -7,10 +7,80 @@
 import {
   COLLAPSE_EASE,
   computeCollapseAnchorLayout,
+  computeExpandAnchorLayout,
   computeTailCushionPlan,
   isReducedMotionActive,
   playRetractVeil,
+  reclaimTailCushionOnScroll,
 } from './collapse-anchor.js'
+
+function activeTransformTranslateY(el) {
+  if (
+    !el ||
+    typeof el.getAnimations !== 'function' ||
+    el.getAnimations().length === 0 ||
+    typeof window === 'undefined' ||
+    typeof window.getComputedStyle !== 'function'
+  ) {
+    return 0
+  }
+  const tr = window.getComputedStyle(el).transform
+  const m = /^matrix\([^,]+,[^,]+,[^,]+,[^,]+,[^,]+,\s*([-\d.e]+)\)$/i.exec(String(tr || '').trim())
+  return m ? Number(m[1]) || 0 : 0
+}
+
+/**
+ * Compute an element's untransformed layout top relative to `flow`'s top edge.
+ * Immune to active GPU WAAPI `translateY` / `scaleY` animations so anchor guards
+ * and sticky-header checks never misread an in-flight FLIP transform as layout drift.
+ */
+export function layoutRelTop(el, flow) {
+  if (!el || !flow) return null
+  if (typeof el.offsetTop === 'number' && Number.isFinite(el.offsetTop)) {
+    if (el.offsetParent === flow) {
+      return el.offsetTop - (Number(flow.scrollTop) || 0)
+    }
+    if (el.offsetParent && el.offsetParent === flow.offsetParent && typeof flow.offsetTop === 'number') {
+      return el.offsetTop - flow.offsetTop - (Number(flow.clientTop) || 0) - (Number(flow.scrollTop) || 0)
+    }
+  }
+  if (typeof el.getBoundingClientRect === 'function' && typeof flow.getBoundingClientRect === 'function') {
+    const rect = el.getBoundingClientRect()
+    const fRect = flow.getBoundingClientRect()
+    if (!rect || !fRect || !Number.isFinite(rect.top) || !Number.isFinite(fRect.top)) return null
+    return rect.top - fRect.top - activeTransformTranslateY(el)
+  }
+  return null
+}
+
+/**
+ * Compute an element's untransformed layout bottom relative to `flow`'s top edge.
+ * Immune to active GPU WAAPI transforms and tolerant of partial rect stubs (`{ bottom }`).
+ */
+export function layoutRelBottom(el, flow) {
+  if (!el || !flow) return null
+  const hasOffsetLayout =
+    typeof el.offsetTop === 'number' &&
+    Number.isFinite(el.offsetTop) &&
+    typeof el.offsetHeight === 'number' &&
+    Number.isFinite(el.offsetHeight) &&
+    el.offsetHeight > 0 &&
+    (el.offsetParent === flow ||
+      (el.offsetParent && el.offsetParent === flow.offsetParent && typeof flow.offsetTop === 'number'))
+  if (hasOffsetLayout) {
+    const top = layoutRelTop(el, flow)
+    if (top !== null) return top + el.offsetHeight
+  }
+  if (typeof el.getBoundingClientRect === 'function' && typeof flow.getBoundingClientRect === 'function') {
+    const rect = el.getBoundingClientRect()
+    const fRect = flow.getBoundingClientRect()
+    if (!rect || !fRect || !Number.isFinite(fRect.top)) return null
+    const ty = activeTransformTranslateY(el)
+    if (Number.isFinite(rect.bottom)) return rect.bottom - fRect.top - ty
+    if (Number.isFinite(rect.top) && Number.isFinite(rect.height)) return rect.top + rect.height - fRect.top - ty
+  }
+  return null
+}
 
 /**
  * Determine whether collapsing a phase chapter should lock at `header-exact`
@@ -145,12 +215,12 @@ export function runCollapseAnchorLock(req, flow, sessionId, ctx) {
   if (scrollMemory && scrollKeyRef.current) {
     scrollMemory.set(scrollKeyRef.current, { top: cushionPlan.lockedScrollTop, pinned: false })
   }
-  setScrollInfo((prev) =>
-    Object.assign({}, prev, {
-      top: cushionPlan.lockedScrollTop,
-      scrollHeight: flow.scrollHeight || prev.scrollHeight,
-    }),
-  )
+  const lockedScrollH = flow.scrollHeight || 0
+  setScrollInfo((prev) => {
+    const nextH = lockedScrollH || prev.scrollHeight
+    if (prev.top === cushionPlan.lockedScrollTop && prev.scrollHeight === nextH) return prev
+    return Object.assign({}, prev, { top: cushionPlan.lockedScrollTop, scrollHeight: nextH })
+  })
 
   highlight(pinnedKey)
 
@@ -204,9 +274,12 @@ export function runCollapseAnchorLock(req, flow, sessionId, ctx) {
     }
   }
 
-  // Step 4: Clamped directional sibling reflow (补位动效).
+  // Step 4: Clamped directional sibling reflow (补位动效) — strict read-then-write
+  // two-pass batch so `el.animate()` never invalidates layout before subsequent reads.
   const glideDist = 110
   if (typeof flow.querySelectorAll === 'function') {
+    const halfGlide = Math.round(glideDist * 0.7)
+    const siblingPlans = []
     flow.querySelectorAll('.fm-ai-vitem[data-row-key]').forEach((el) => {
       if (el.hidden || typeof el.animate !== 'function' || typeof el.getBoundingClientRect !== 'function') return
       const k = el.getAttribute('data-row-key') || ''
@@ -218,43 +291,50 @@ export function runCollapseAnchorLock(req, flow, sessionId, ctx) {
       if (relBot < -80 || relTop > flowH + 80) return
       if (layout.veilDirection === 'down') {
         if (relBot <= actualRelTop + 6) {
-          el.animate(
-            [
+          siblingPlans.push({
+            el,
+            frames: [
               { opacity: 0.5, transform: `translateY(-${glideDist}px)` },
               { opacity: 1, transform: 'translateY(0)' },
             ],
-            { duration: 270, easing: COLLAPSE_EASE },
-          )
+            duration: 270,
+          })
         }
       } else if (layout.veilDirection === 'converge') {
-        const halfGlide = Math.round(glideDist * 0.7)
         if (relBot <= actualRelTop + 6) {
-          el.animate(
-            [
+          siblingPlans.push({
+            el,
+            frames: [
               { opacity: 0.55, transform: `translateY(-${halfGlide}px)` },
               { opacity: 1, transform: 'translateY(0)' },
             ],
-            { duration: 260, easing: COLLAPSE_EASE },
-          )
+            duration: 260,
+          })
         } else if (relTop >= actualRelBot - 6) {
-          el.animate(
-            [
+          siblingPlans.push({
+            el,
+            frames: [
               { opacity: 0.55, transform: `translateY(${halfGlide}px)` },
               { opacity: 1, transform: 'translateY(0)' },
             ],
-            { duration: 260, easing: COLLAPSE_EASE },
-          )
+            duration: 260,
+          })
         }
       } else if (relTop >= actualRelBot - 6) {
-        el.animate(
-          [
+        siblingPlans.push({
+          el,
+          frames: [
             { opacity: 0.45, transform: `translateY(${glideDist}px)` },
             { opacity: 1, transform: 'translateY(0)' },
           ],
-          { duration: 280, easing: COLLAPSE_EASE },
-        )
+          duration: 280,
+        })
       }
     })
+    for (let i = 0; i < siblingPlans.length; i += 1) {
+      const plan = siblingPlans[i]
+      plan.el.animate(plan.frames, { duration: plan.duration, easing: COLLAPSE_EASE })
+    }
   }
 
   // Step 5: Directional 240ms Retracting Content Veil (zero backdrop-filter).
@@ -286,6 +366,289 @@ export function runCollapseAnchorLock(req, flow, sessionId, ctx) {
   }
 }
 
+/**
+ * Execute Scheme 2 pre-paint synchronous expand anchor-lock + sticky-bar sync +
+ * 700ms anchor guard + pure GPU FLIP/reveal for expanding compacted/folded
+ * messages and collapsed phase chapters (zero main-thread `scrollTop` rAF loop).
+ */
+export function runExpandAnchorLock(req, flow, sessionId, ctx) {
+  const {
+    tailCushionPxRef,
+    applyCushion,
+    stickySlotRef,
+    syncStickyRef,
+    clearGuard,
+    armGuard,
+    scrollMemory,
+    scrollKeyRef,
+    setScrollInfo,
+    highlight,
+  } = ctx
+  if (!flow || typeof flow.querySelector !== 'function' || typeof flow.getBoundingClientRect !== 'function') {
+    return { ok: false, reason: 'no-flow' }
+  }
+  const pinnedKey = String((req && req.targetRowKey) || '')
+  if (!pinnedKey) return { ok: false, reason: 'no-target-key' }
+  const escaped = pinnedKey.replace(/\\/g, '\\\\').replace(/"/g, '\\"')
+  const targetEl = flow.querySelector(`.fm-ai-vitem[data-row-key="${escaped}"]`)
+  if (!targetEl || targetEl.hidden || typeof targetEl.getBoundingClientRect !== 'function') {
+    return { ok: false, reason: targetEl ? 'target-hidden' : 'target-not-found', pinnedKey }
+  }
+
+  // Step 1: Pre-paint synchronous anchor-lock (runs even under reduced-motion!).
+  if (typeof targetEl.getAnimations === 'function') {
+    targetEl.getAnimations().forEach((anim) => anim.cancel())
+  }
+  const frAfter = flow.getBoundingClientRect()
+  const trBefore = targetEl.getBoundingClientRect()
+  const flowH = frAfter.height || flow.clientHeight || (req && req.flowH) || 600
+  const kind = req && req.kind === 'phase' ? 'phase' : 'message'
+  const layout = computeExpandAnchorLayout({
+    flowHeight: flowH,
+    stickySafeTop: req ? req.stickySafeTop : 12,
+    origTop: req ? req.origTop : null,
+    kind,
+  })
+  const beforeRelTop = layoutRelTop(targetEl, flow)
+  const neededDelta = (beforeRelTop !== null ? beforeRelTop : trBefore.top - frAfter.top) - layout.desiredRelTop
+  const maxScroll = Math.max(0, (flow.scrollHeight || 0) - (flow.clientHeight || flowH))
+  let lockedScrollTop = Math.max(0, Math.min(maxScroll, Math.round((flow.scrollTop || 0) + neededDelta)))
+  flow.scrollTop = lockedScrollTop
+
+  // Step 2: Synchronize sticky chapter bar BEFORE paint, and ensure message top clears any active sticky bar.
+  if (typeof syncStickyRef.current === 'function') {
+    syncStickyRef.current()
+  }
+  let trLocked = targetEl.getBoundingClientRect()
+  let actualRelTop = layoutRelTop(targetEl, flow)
+  if (actualRelTop === null) actualRelTop = trLocked.top - frAfter.top
+  if (kind === 'message' && stickySlotRef && stickySlotRef.current) {
+    const slotEl = stickySlotRef.current
+    const slotVisible = slotEl.style && slotEl.style.display !== 'none'
+    const slotH =
+      slotVisible && typeof slotEl.getBoundingClientRect === 'function'
+        ? Math.max(0, Math.round(slotEl.getBoundingClientRect().height || 0))
+        : 0
+    const liveSafeTop = slotH > 0 ? slotH + 14 : 12
+    if (actualRelTop < liveSafeTop - 1) {
+      const nudge = actualRelTop - liveSafeTop
+      lockedScrollTop = Math.max(0, Math.min(maxScroll, Math.round((flow.scrollTop || 0) + nudge)))
+      flow.scrollTop = lockedScrollTop
+      if (typeof syncStickyRef.current === 'function') syncStickyRef.current()
+      trLocked = targetEl.getBoundingClientRect()
+      actualRelTop = layoutRelTop(targetEl, flow)
+      if (actualRelTop === null) actualRelTop = trLocked.top - frAfter.top
+    }
+  }
+
+  // Step 2b: Reclaim any excess temporary tail cushion now that expanded content grew.
+  if (tailCushionPxRef && typeof applyCushion === 'function' && tailCushionPxRef.current > 0) {
+    const nextCushion = reclaimTailCushionOnScroll({
+      scrollTop: lockedScrollTop,
+      scrollHeight: flow.scrollHeight || 0,
+      clientHeight: flow.clientHeight || flowH,
+      currentCushionPx: tailCushionPxRef.current,
+    })
+    if (nextCushion !== tailCushionPxRef.current) {
+      applyCushion(nextCushion)
+    }
+  }
+
+  // Step 3: Arm 700ms anchor guard so Render-2 height measurements & async Shiki highlighting
+  // never drift the expanded top edge (cancels immediately on wheel/touch/key).
+  const guardOffset = Math.abs(actualRelTop - layout.desiredRelTop) <= 1 ? layout.desiredRelTop : actualRelTop
+  clearGuard()
+  armGuard(flow, sessionId, {
+    key: pinnedKey,
+    offset: guardOffset,
+    allowTailCushion: false,
+    expiresAt: Date.now() + 700,
+  })
+
+  if (scrollMemory && scrollKeyRef.current) {
+    scrollMemory.set(scrollKeyRef.current, { top: lockedScrollTop, pinned: false })
+  }
+  const lockedScrollH = flow.scrollHeight || 0
+  setScrollInfo((prev) => {
+    const nextH = lockedScrollH || prev.scrollHeight
+    if (prev.top === lockedScrollTop && prev.scrollHeight === nextH) return prev
+    return Object.assign({}, prev, { top: lockedScrollTop, scrollHeight: nextH })
+  })
+
+  if (req && req.highlight === true && typeof highlight === 'function') {
+    highlight(pinnedKey)
+  }
+
+  if (isReducedMotionActive()) {
+    return {
+      ok: true,
+      reducedMotion: true,
+      pinnedKey,
+      desiredRelTop: layout.desiredRelTop,
+      neededDelta,
+      lockedScrollTop,
+      actualRelTop,
+      flowClipPath: flow.style ? flow.style.clipPath || '' : '',
+    }
+  }
+
+  // Step 4: Pure GPU compositor reveal / FLIP (zero main-thread scroll loop).
+  const beforeMap = req && req.before instanceof Map ? req.before : new Map()
+  if (kind === 'phase') {
+    playWaterfallExpandFlip(flow, {
+      before: beforeMap,
+      flowH,
+      mode: (req && req.mode) || 'expand',
+      phaseId: (req && req.phaseId) || '',
+    })
+  } else {
+    const maxGlide = Math.min(Math.max(flowH * 0.55, 220), 360)
+    const revealSet =
+      req && req.revealRowKeys instanceof Set
+        ? req.revealRowKeys
+        : Array.isArray(req && req.revealRowKeys)
+          ? new Set(req.revealRowKeys)
+          : new Set([pinnedKey])
+    revealSet.add(pinnedKey)
+    const prevAnchorTop =
+      typeof (req && req.origTop) === 'number' && Number.isFinite(req.origTop)
+        ? req.origTop
+        : beforeMap.has(pinnedKey)
+          ? beforeMap.get(pinnedKey)
+          : req && req.sourceRowKey && beforeMap.has(req.sourceRowKey)
+            ? beforeMap.get(req.sourceRowKey)
+            : null
+    const rawAnchorDy = prevAnchorTop !== null ? prevAnchorTop - actualRelTop : 0
+    const clampedAnchorDy = Math.max(-maxGlide, Math.min(maxGlide, rawAnchorDy))
+
+    if (typeof flow.querySelectorAll === 'function') {
+      flow.querySelectorAll('.fm-ai-vitem[data-row-key]').forEach((el) => {
+        if (el.hidden || typeof el.getBoundingClientRect !== 'function') return
+        const k = el.getAttribute('data-row-key') || ''
+        if (!k) return
+        const r = el.getBoundingClientRect()
+        if (r.height <= 0) return
+        const layoutTop = layoutRelTop(el, flow)
+        const nextTop = layoutTop !== null ? layoutTop : r.top - frAfter.top
+        const nextBot = nextTop + (Number(el.offsetHeight) || r.height)
+        if (nextBot < -80 || nextTop > flowH + 80) return
+
+        if (revealSet.has(k)) {
+          const isPhaseBody = Boolean(el.classList && el.classList.contains('is-phase-body'))
+          const morphEl =
+            isPhaseBody && typeof el.querySelector === 'function'
+              ? el.querySelector('.fm-ai-row') || el.firstElementChild || el
+              : el
+          if (morphEl && typeof morphEl.animate === 'function') {
+            if (typeof morphEl.getAnimations === 'function') {
+              morphEl.getAnimations().forEach((anim) => anim.cancel())
+            }
+            if (Math.abs(clampedAnchorDy) >= 4) {
+              const slideY = Math.round(clampedAnchorDy * 0.35)
+              morphEl.animate(
+                [
+                  { opacity: 0.74, transform: `translateY(${slideY}px)` },
+                  { opacity: 1, transform: 'translateY(0)' },
+                ],
+                { duration: 220, easing: COLLAPSE_EASE },
+              )
+            } else {
+              morphEl.animate(
+                [
+                  { opacity: 0.68, transform: 'translateY(-6px)' },
+                  { opacity: 1, transform: 'translateY(0)' },
+                ],
+                { duration: 200, easing: COLLAPSE_EASE },
+              )
+            }
+          }
+          return
+        }
+
+        if (typeof el.animate !== 'function') return
+        const prevTop = beforeMap.get(k)
+        if (prevTop === undefined) return
+        const rawDy = prevTop - nextTop
+        if (Math.abs(rawDy) < 2) return
+        const dy = Math.max(-maxGlide, Math.min(maxGlide, rawDy))
+        if (typeof el.getAnimations === 'function') {
+          el.getAnimations().forEach((anim) => anim.cancel())
+        }
+        el.animate([{ transform: `translateY(${dy.toFixed(1)}px)` }, { transform: 'translateY(0)' }], {
+          duration: 240,
+          easing: COLLAPSE_EASE,
+        })
+      })
+    }
+  }
+
+  return {
+    ok: true,
+    reducedMotion: false,
+    pinnedKey,
+    desiredRelTop: layout.desiredRelTop,
+    neededDelta,
+    lockedScrollTop,
+    actualRelTop,
+    flowClipPath: flow.style ? flow.style.clipPath || '' : '',
+  }
+}
+
+/**
+ * Play a crisp pure-GPU directional arrival glide on currently visible `.fm-ai-vitem`
+ * rows after a far chapter/bookmark/timeline jump locks `flow.scrollTop` synchronously
+ * before paint. Zero `scrollTop` rAF mutations, zero `scroll` events, zero React churn.
+ * Returns a cancellation callback to abort animations immediately on user interaction.
+ */
+export function playWaterfallJumpArrival(flow, direction = 1) {
+  if (isReducedMotionActive() || !flow || typeof flow.querySelectorAll !== 'function') {
+    return () => {}
+  }
+  const dir = Number(direction) < 0 ? -1 : 1
+  const flowH =
+    Number(flow.clientHeight) ||
+    (typeof flow.getBoundingClientRect === 'function' ? flow.getBoundingClientRect().height : 0) ||
+    600
+  const shiftY = dir * 64
+  // Pass 1 (READ-ONLY): measure untransformed layout positions without mutating
+  // animations so Blink never flushes synchronous style/layout per visible row.
+  const targets = []
+  flow.querySelectorAll('.fm-ai-vitem[data-row-key]').forEach((el) => {
+    if (!el || el.hidden || typeof el.animate !== 'function') return
+    const topRel = layoutRelTop(el, flow)
+    const botRel = layoutRelBottom(el, flow)
+    if (topRel === null || botRel === null) return
+    if (botRel < -40 || topRel > flowH + 80) return
+    targets.push(el)
+  })
+  // Pass 2 (WRITE-ONLY): cancel prior animations & start GPU compositor glide.
+  const anims = []
+  for (let i = 0; i < targets.length; i += 1) {
+    const el = targets[i]
+    if (typeof el.getAnimations === 'function') {
+      el.getAnimations().forEach((a) => a.cancel())
+    }
+    const anim = el.animate(
+      [
+        { opacity: 0.72, transform: `translateY(${shiftY}px)` },
+        { opacity: 1, transform: 'translateY(0)' },
+      ],
+      { duration: 220, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' },
+    )
+    if (anim) anims.push(anim)
+  }
+  return () => {
+    for (let i = 0; i < anims.length; i += 1) {
+      try {
+        anims[i].cancel()
+      } catch {
+        /* already finished */
+      }
+    }
+    anims.length = 0
+  }
+}
+
 /** Play Apple HIG waterfall expand / structural FLIP reveal (collapses run via `runCollapseAnchorLock`). */
 export function playWaterfallExpandFlip(flow, pending) {
   if (
@@ -296,14 +659,21 @@ export function playWaterfallExpandFlip(flow, pending) {
   ) {
     return
   }
-  const fr = flow.getBoundingClientRect()
-  const flowH = fr.height || pending.flowH || 600
-  const maxGlide = Math.min(Math.max(flowH * 0.9, 360), 680)
+  const items = []
   flow.querySelectorAll('.fm-ai-vitem[data-row-key]').forEach((el) => {
-    if (el.hidden || typeof el.animate !== 'function' || typeof el.getBoundingClientRect !== 'function') return
+    if (!el || el.hidden || typeof el.animate !== 'function' || typeof el.getBoundingClientRect !== 'function') return
     if (typeof el.getAnimations === 'function') {
       el.getAnimations().forEach((anim) => anim.cancel())
     }
+    items.push(el)
+  })
+  const fr = flow.getBoundingClientRect()
+  const flowH = fr.height || pending.flowH || 600
+  const maxGlide = Math.min(Math.max(flowH * 0.9, 360), 680)
+  // Pass 1 (READ-ONLY): measure every item before calling `el.animate()`.
+  const plans = []
+  for (let i = 0; i < items.length; i += 1) {
+    const el = items[i]
     const k = el.getAttribute('data-row-key') || ''
     let prevTop = pending.before.get(k)
     if (prevTop === undefined && k.startsWith('phase-header:')) {
@@ -312,20 +682,21 @@ export function playWaterfallExpandFlip(flow, pending) {
       prevTop = pending.before.get('phase-header:' + k.slice(16))
     }
     const r = el.getBoundingClientRect()
-    if (r.height <= 0) return
+    if (r.height <= 0) continue
     const nextTop = r.top - fr.top
     if (prevTop !== undefined) {
       const outOld = prevTop < -flowH * 0.6 || prevTop > flowH * 1.6
       const outNew = nextTop < -flowH * 0.6 || nextTop > flowH * 1.6
-      if (outOld && outNew) return
+      if (outOld && outNew) continue
       const rawDy = prevTop - nextTop
-      if (Math.abs(rawDy) < 1) return
+      if (Math.abs(rawDy) < 1) continue
       const dy = Math.max(-maxGlide, Math.min(maxGlide, rawDy))
-      el.animate([{ transform: `translateY(${dy.toFixed(1)}px)` }, { transform: 'translateY(0)' }], {
+      plans.push({
+        el,
+        frames: [{ transform: `translateY(${dy.toFixed(1)}px)` }, { transform: 'translateY(0)' }],
         duration: 280,
-        easing: COLLAPSE_EASE,
       })
-      return
+      continue
     }
     const role = el.getAttribute('data-phase-frame') || ''
     const owner = el.getAttribute('data-phase-owner') || ''
@@ -335,16 +706,22 @@ export function playWaterfallExpandFlip(flow, pending) {
       (pending.mode === 'expand-all' || owner === pending.phaseId)
     ) {
       if (nextTop < flowH + 220 && r.bottom - fr.top > -160) {
-        el.animate(
-          [
+        plans.push({
+          el,
+          frames: [
             { opacity: 0, transform: 'translateY(-14px)' },
             { opacity: 1, transform: 'translateY(0)' },
           ],
-          { duration: 260, easing: COLLAPSE_EASE },
-        )
+          duration: 260,
+        })
       }
     }
-  })
+  }
+  // Pass 2 (WRITE-ONLY): apply WAAPI animations without triggering layout.
+  for (let i = 0; i < plans.length; i += 1) {
+    const plan = plans[i]
+    plan.el.animate(plan.frames, { duration: plan.duration, easing: COLLAPSE_EASE })
+  }
 }
 
 /**
@@ -432,8 +809,13 @@ export function bindWaterfallStickyHeader(
   const PIN_TOP = 6
   const PREWARM_DIST = 220
   const BOTTOM_RADIUS = 14
-  const mountedStart = mounted.start
-  const mountedEnd = mounted.end
+  const readMountedRange = () => {
+    const m = mounted && typeof mounted === 'object' && 'current' in mounted ? mounted.current : mounted
+    return {
+      start: Number(m && m.start) || 0,
+      end: Number(m && m.end) || 0,
+    }
+  }
   const ensureMounted = (phase, isAlt) => {
     if (
       stickyMountedRef.current.phaseId !== phase.phaseId ||
@@ -448,6 +830,7 @@ export function bindWaterfallStickyHeader(
     const shell = flow.parentElement
     const slot = stickySlotRef.current
     if (!shell) return
+    const { start: mountedStart, end: mountedEnd } = readMountedRange()
     const fr = flow.getBoundingClientRect()
     const sr = shell.getBoundingClientRect()
     let hit = null
@@ -457,8 +840,10 @@ export function bindWaterfallStickyHeader(
       const pid = ch.phase.phaseId
       const hdrEl = flow.querySelector('[data-row-key="phase-header:' + pid + '"]')
       const ftrEl = flow.querySelector('[data-row-key="phase-footer:' + pid + '"]')
-      const topRel = hdrEl ? hdrEl.getBoundingClientRect().top - fr.top : ch.headIdx < mountedStart ? -1000 : 99999
-      const bottomRel = ftrEl ? ftrEl.getBoundingClientRect().bottom - fr.top : ch.footIdx >= mountedEnd ? 99999 : -1000
+      const hdrLayoutTop = hdrEl ? layoutRelTop(hdrEl, flow) : null
+      const topRel = hdrLayoutTop !== null ? hdrLayoutTop : ch.headIdx < mountedStart ? -1000 : 99999
+      const ftrLayoutBot = ftrEl ? layoutRelBottom(ftrEl, flow) : null
+      const bottomRel = ftrLayoutBot !== null ? ftrLayoutBot : ch.footIdx >= mountedEnd ? 99999 : -1000
       if (topRel <= PIN_TOP && bottomRel > BOTTOM_RADIUS) {
         hit = { phase: ch.phase, isAlt: ch.isAlt, bottomRel }
         break
@@ -489,17 +874,21 @@ export function bindWaterfallStickyHeader(
     const scrollbarR = Math.max(0, (flow.offsetWidth || 0) - (flow.clientWidth || 0))
     const edgeDeltaL = Math.abs(fr.left - sr.left) > 0.5 ? Math.round(fr.left - sr.left) : 0
     const edgeDeltaR = Math.abs(sr.right - fr.right) > 0.5 ? Math.round(sr.right - fr.right) : 0
-    slot.style.left = edgeDeltaL || baseLeft !== 10 ? baseLeft + edgeDeltaL + 'px' : ''
-    slot.style.right = scrollbarR || edgeDeltaR ? 10 + scrollbarR + edgeDeltaR + 'px' : ''
-    slot.style.width = ''
-    slot.style.display = ''
+    const nextLeft = edgeDeltaL || baseLeft !== 10 ? baseLeft + edgeDeltaL + 'px' : ''
+    const nextRight = scrollbarR || edgeDeltaR ? 10 + scrollbarR + edgeDeltaR + 'px' : ''
+    if (slot.style.left !== nextLeft) slot.style.left = nextLeft
+    if (slot.style.right !== nextRight) slot.style.right = nextRight
+    if (slot.style.width !== '') slot.style.width = ''
+    if (slot.style.display !== '') slot.style.display = ''
     const barRect = typeof barEl.getBoundingClientRect === 'function' ? barEl.getBoundingClientRect() : null
     const realH = barRect && barRect.height > 0 ? barRect.height : barEl.offsetHeight ? barEl.offsetHeight : 40
     const realBottom = PIN_TOP + realH
     const pushOffset = Math.min(0, hit.bottomRel - (realBottom + BOTTOM_RADIUS))
     const clipTop = Math.max(0, realBottom + pushOffset - 0.5)
-    barEl.style.transform = pushOffset < 0 ? 'translateY(' + pushOffset + 'px)' : ''
-    flow.style.clipPath = 'inset(' + clipTop + 'px 0 0 0)'
+    const nextTransform = pushOffset < 0 ? 'translateY(' + pushOffset + 'px)' : ''
+    const nextClip = 'inset(' + clipTop + 'px 0 0 0)'
+    if (barEl.style.transform !== nextTransform) barEl.style.transform = nextTransform
+    if (flow.style.clipPath !== nextClip) flow.style.clipPath = nextClip
   }
   const syncSticky = () => {
     syncStickyCore()

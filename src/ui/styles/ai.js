@@ -105,7 +105,7 @@ export const AI_CSS = [
   // Native flow rhythm: 4px between process rows; answer rows add their own
   // 12px separation through margins (wave 8-P0 spacing hierarchy).
   // Full-bleed scrollport + centered reading column (max-width: 800px) matching native DSH.
-  '.fm-ai-flow{flex:1;overflow:auto;padding:10px;display:flex;flex-direction:column;gap:4px;scrollbar-width:none;overflow-anchor:none;--fm-ai-content-max-w:800px}',
+  '.fm-ai-flow{flex:1;overflow:auto;padding:10px;display:flex;flex-direction:column;gap:4px;scrollbar-width:none;overflow-anchor:none;contain:layout style;--fm-ai-content-max-w:800px}',
   '.fm-ai-flow::-webkit-scrollbar{width:0;height:0}',
   '.fm-ai-flow>.fm-ai-vitem,.fm-ai-flow>.fm-ai-row,.fm-ai-flow>.fm-ai-running-tail,.fm-ai-flow>.fm-ai-error,.fm-ai-flow>.fm-ai-empty,.fm-ai-flow>.fm-sidechat-inherited-bar{width:100%;max-width:var(--fm-ai-content-max-w,800px);margin-left:auto;margin-right:auto;box-sizing:border-box}',
   '.fm-ai-jump-slot{position:sticky;bottom:10px;align-self:flex-end;flex:0 0 auto;display:flex;justify-content:flex-end;align-items:center;gap:8px;width:100%;height:34px;z-index:8;pointer-events:none}',
@@ -882,7 +882,7 @@ export const AI_CSS = [
   '.fm-diff-turn-chip:hover{background:#0a84ff;border-color:#0a84ff;color:#fff}',
   // PDF-outline Bookmark Spine & offscreen drawer skeleton (detail CSS lazy-loads in `client-ui-overlays.js`).
   '.fm-ai-workspace{position:relative;flex:1 1 auto;min-height:0;min-width:0;display:flex;flex-direction:row;overflow:hidden}',
-  '.fm-ai-workspace .fm-ai-flow-shell{flex:1 1 auto;min-width:0;min-height:0;z-index:1;isolation:isolate}',
+  '.fm-ai-workspace .fm-ai-flow-shell{flex:1 1 auto;min-width:0;min-height:0;z-index:1;isolation:isolate;contain:strict}',
   '.fm-ai-workspace.has-bm-spine .fm-ai-flow{padding-left:22px}',
   '@keyframes fm-bm-spine-in{from{opacity:0;transform:translate(-6px,-50%)}to{opacity:1;transform:translate(0,-50%)}}',
   '.fm-bm-spine{position:absolute;left:0;top:50%;transform:translateY(-50%);z-index:16;width:18px;max-height:62%;padding:6px 0;border-radius:0 11px 11px 0;border:1px solid rgba(255,255,255,.14);border-left:0;background:rgba(28,31,42,.92);box-shadow:3px 0 14px rgba(0,0,0,.28),inset 0 1px 0 rgba(255,255,255,.1);display:flex;flex-direction:column;align-items:center;gap:6px;animation:fm-bm-spine-in 150ms var(--fm-ease-macos);transition:width 180ms var(--fm-ease-macos),background-color 160ms ease,border-color 160ms ease}',

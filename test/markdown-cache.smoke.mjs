@@ -10,6 +10,7 @@
 //   - the LRU bound, oversized documents and view disposal release the cache.
 
 import { parseMarkdown } from '../src/markdown/pipeline.js'
+import { createHighlighter } from '../src/markdown/highlight.js'
 import { createMarkdownView } from '../src/markdown/view.js'
 
 let checks = 0
@@ -320,5 +321,109 @@ ok(
     typeof view.CodeBlock === 'function' &&
     typeof view.copyText === 'function',
 )
+
+// ---------------------------------------------------------------------------
+// Highlighter LRU cache, invalidation & browser rAF frame-budgeted scheduling
+// ---------------------------------------------------------------------------
+let hlCalls = 0
+let invalidateListener = null
+const mockChunkLoader = {
+  subscribeInvalidation(cb) {
+    invalidateListener = cb
+    return () => {
+      if (invalidateListener === cb) invalidateListener = null
+    }
+  },
+  async loadChunk(name) {
+    if (name !== 'shiki') return null
+    return {
+      async createShikiHighlighter() {
+        return {
+          codeToHtml(code, opts) {
+            hlCalls += 1
+            return `<pre data-lang="${opts.lang}" data-theme="${opts.theme}">${code}</pre>`
+          },
+        }
+      },
+    }
+  },
+}
+
+const hl = createHighlighter({ chunkLoader: mockChunkLoader, cacheLimit: 2 })
+const outA1 = await hl.highlightCode('const a = 1', 'js', 'dark')
+const outA2 = await hl.highlightCode('const a = 1', 'js', 'dark')
+ok('highlighter LRU cache reuses HTML on repeat hit', outA1 === outA2 && hlCalls === 1)
+
+await hl.highlightCode('const b = 2', 'js', 'dark')
+await hl.highlightCode('const c = 3', 'js', 'dark')
+ok('highlighter caches distinct entries up to cacheLimit', hlCalls === 3)
+// 'const a = 1' was evicted by LRU limit=2, so highlighting it again invokes Shiki.
+await hl.highlightCode('const a = 1', 'js', 'dark')
+ok('highlighter LRU evicts oldest entry beyond cacheLimit', hlCalls === 4)
+
+// Chunk invalidation clears HTML cache so reloaded shiki re-highlights fresh.
+if (invalidateListener) invalidateListener('shiki')
+await hl.highlightCode('const a = 1', 'js', 'dark')
+ok('shiki chunk invalidation clears highlighter LRU cache', hlCalls === 5)
+
+// Browser cooperative rAF frame-budget scheduler yields across frames & deduplicates concurrent keys.
+const prevWin = globalThis.window
+try {
+  const rafQueue = []
+  let rafSeq = 1
+  globalThis.window = {
+    requestAnimationFrame(cb) {
+      const id = rafSeq++
+      rafQueue.push({ id, cb })
+      return id
+    },
+    cancelAnimationFrame(id) {
+      const idx = rafQueue.findIndex((e) => e.id === id)
+      if (idx >= 0) rafQueue.splice(idx, 1)
+    },
+  }
+  let slowCalls = 0
+  const slowChunkLoader = {
+    async loadChunk() {
+      return {
+        async createShikiHighlighter() {
+          return {
+            codeToHtml(code) {
+              slowCalls += 1
+              const t0 = performance.now()
+              while (performance.now() - t0 < 2.5) {}
+              return `<pre>${code}</pre>`
+            },
+          }
+        },
+      }
+    },
+  }
+  const framedHl = createHighlighter({ chunkLoader: slowChunkLoader, frameBudgetMs: 1 })
+  const p1 = framedHl.highlightCode('block 1', 'js', 'dark')
+  const p1Dup = framedHl.highlightCode('block 1', 'js', 'dark')
+  const p2 = framedHl.highlightCode('block 2', 'js', 'dark')
+  const p3 = framedHl.highlightCode('block 3', 'js', 'dark')
+  // Wait for getHighlighter() microtask to enqueue tasks into rAF queue.
+  await new Promise((r) => setTimeout(r, 0))
+  ok('browser rAF scheduler defers highlight work out of microtask burst', slowCalls === 0 && rafQueue.length === 1)
+  let framesRun = 0
+  while (rafQueue.length > 0 && framesRun < 10) {
+    const next = rafQueue.shift()
+    framesRun += 1
+    next.cb()
+  }
+  const [r1, r1Dup, r2, r3] = await Promise.all([p1, p1Dup, p2, p3])
+  ok(
+    'frame-budgeted queue yields across multiple rAF ticks and deduplicates concurrent identical blocks',
+    framesRun >= 3 && slowCalls === 3 && r1 === r1Dup && r2.includes('block 2') && r3.includes('block 3'),
+  )
+  framedHl.dispose()
+  const afterDisposed = await framedHl.highlightCode('block 1', 'js', 'dark')
+  ok('disposed highlighter returns null and clears cache', afterDisposed === null)
+} finally {
+  if (prevWin === undefined) delete globalThis.window
+  else globalThis.window = prevWin
+}
 
 console.log('\nmarkdown cache smoke: ' + checks + ' checks passed')

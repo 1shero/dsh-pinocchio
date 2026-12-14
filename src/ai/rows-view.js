@@ -18,7 +18,7 @@ import {
   turnTriggerDetails,
 } from './native-rows.js'
 import { pendingLabel } from './pending.js'
-import { sameConversationRowProps } from './row-memo.js'
+import { sameConversationRowProps, sameTurnTailRowProps } from './row-memo.js'
 import {
   formatRunDuration,
   planTitleChange,
@@ -3201,7 +3201,7 @@ export function createRowsView(deps) {
    * Turn-level tail: ChangedFilesCard, PresentedFilesSection, SVG icon actions
    * (copy -> check, branch), TurnUsagePanel popover, and timestamp.
    */
-  function TurnTailRow(props) {
+  function TurnTailRowView(props) {
     const tail = props.row || {}
     const hideMetaRow = props.hideMetaRow === true || props.running === true
     const text = String(tail.text || '')
@@ -3311,6 +3311,9 @@ export function createRowsView(deps) {
           ),
     )
   }
+
+  const TurnTailRow =
+    typeof React.memo === 'function' ? React.memo(TurnTailRowView, sameTurnTailRowProps) : TurnTailRowView
 
   /**
    * Native `ChatGroupSeat` equivalent: pure activity icon + category title

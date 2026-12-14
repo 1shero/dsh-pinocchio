@@ -148,8 +148,20 @@ export function normalizeTurnText(text) {
     .trim()
 }
 
-export function turnAnswerHash(text) {
-  return sha1HexUtf8(normalizeTurnText(text))
+export function turnAnswerHash(text, hashCache = null) {
+  const normalized = normalizeTurnText(text)
+  if (!normalized) return sha1HexUtf8('')
+  if (hashCache && typeof hashCache.get === 'function') {
+    const hit = hashCache.get(normalized)
+    if (hit !== undefined) return hit
+    const computed = sha1HexUtf8(normalized)
+    if (typeof hashCache.set === 'function') {
+      if (hashCache.size >= 512 && typeof hashCache.clear === 'function') hashCache.clear()
+      hashCache.set(normalized, computed)
+    }
+    return computed
+  }
+  return sha1HexUtf8(normalized)
 }
 
 function cleanLine(text) {
@@ -312,7 +324,15 @@ function firstUserLine(text) {
  * Extract ordered canonical turn entries for Timeline and Hybrid Search from the
  * current loaded conversation window. Pure function.
  */
-export function extractTimelineTurns({ derivedRows, turnTails, getSummary, changedMeta, phases, hasEarlierHistory }) {
+export function extractTimelineTurns({
+  derivedRows,
+  turnTails,
+  getSummary,
+  changedMeta,
+  phases,
+  hasEarlierHistory,
+  hashCache = null,
+}) {
   const rows = Array.isArray(derivedRows) ? derivedRows : []
   const tails = turnTails && Array.isArray(turnTails.tails) ? turnTails.tails : []
   const tailByAnchor = new Map()
@@ -403,7 +423,7 @@ export function extractTimelineTurns({ derivedRows, turnTails, getSummary, chang
       const seq = Number(tail.seq) || 0
       const startSeq = segStartSeq > 0 && (seq <= 0 || segStartSeq <= seq) ? segStartSeq : seq
       const endSeq = Math.max(seq, maxRowSeq(row), startSeq)
-      const hash = turnAnswerHash(fullText)
+      const hash = turnAnswerHash(fullText, hashCache)
       const cached = typeof getSummary === 'function' && seq > 0 ? getSummary(seq, hash) : null
       const ready = Boolean(cached && cached.status === 'ready' && cached.summary200)
       const hostTurn = Number(tail.turn) || 0
@@ -471,7 +491,7 @@ export function extractTimelineTurns({ derivedRows, turnTails, getSummary, chang
         const seq = Number(row.seq) || 0
         const startSeq = segStartSeq > 0 && (seq <= 0 || segStartSeq <= seq) ? segStartSeq : seq
         const hostTurn = Number(row.turn) || 0
-        const hash = turnAnswerHash(fullText)
+        const hash = turnAnswerHash(fullText, hashCache)
         const cached = typeof getSummary === 'function' && seq > 0 ? getSummary(seq, hash) : null
         const ready = Boolean(cached && cached.status === 'ready' && cached.summary200)
         out.push({
@@ -622,6 +642,7 @@ export function resolveTurnCompactPlan({
   expandedSeqs,
   forcedCompactSeqs,
   getSummary,
+  hashCache = null,
 }) {
   const compactByAnchorKey = new Map()
   const loadingByAnchorKey = new Map()
@@ -643,7 +664,7 @@ export function resolveTurnCompactPlan({
     const seq = Number(tail.seq) || 0
     if (!fullText || seq <= 0) continue
 
-    const hash = turnAnswerHash(fullText)
+    const hash = turnAnswerHash(fullText, hashCache)
     const entry = typeof getSummary === 'function' ? getSummary(seq, hash) : null
     const hasCache = Boolean(entry && entry.status === 'ready' && entry.summary200)
     const status = entry ? entry.status : 'idle'

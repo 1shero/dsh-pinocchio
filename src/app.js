@@ -7953,6 +7953,7 @@ export default function factory(require) {
       highlighter,
       trace,
       copyText: copyToSystemClipboard,
+      markdownCacheLimit: 96,
     })
   } catch (error) {
     markdownView = null
@@ -9444,17 +9445,7 @@ export default function factory(require) {
     if (realTimelineUi && realTimelineMod === mod) return realTimelineUi
     realTimelineMod = mod
     const ui = mod.createTimelineView({ h, React, primitives: rowsView.primitives, shield: dragShield })
-    const MemoTimelineView =
-      React && typeof React.memo === 'function'
-        ? React.memo(
-            ui.TimelineView,
-            (prev, next) =>
-              Boolean(prev && next && prev.drawerMode && next.drawerMode) &&
-              prev.drawerOpen === false &&
-              next.drawerOpen === false &&
-              prev.sessionId === next.sessionId,
-          )
-        : ui.TimelineView
+    const MemoTimelineView = ui.TimelineView
     realTimelineUi = Object.assign({}, ui, { MemoTimelineView })
     return realTimelineUi
   }

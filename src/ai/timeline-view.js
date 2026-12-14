@@ -125,11 +125,60 @@ function matchesPhaseQuery(ph, q) {
   return haystack.includes(q)
 }
 
+export function sameTimelineViewProps(prev, next) {
+  if (prev === next) return true
+  if (!prev || !next) return false
+  if (
+    Boolean(prev.drawerMode && next.drawerMode) &&
+    prev.drawerOpen === false &&
+    next.drawerOpen === false &&
+    prev.sessionId === next.sessionId
+  ) {
+    return true
+  }
+  return (
+    prev.sessionId === next.sessionId &&
+    prev.turns === next.turns &&
+    prev.phases === next.phases &&
+    prev.hasMore === next.hasMore &&
+    prev.phaseChaptersEnabled === next.phaseChaptersEnabled &&
+    prev.totalTurns === next.totalTurns &&
+    prev.loadedFromTurn === next.loadedFromTurn &&
+    prev.loadedMinSeq === next.loadedMinSeq &&
+    prev.staleLegacyCount === next.staleLegacyCount &&
+    prev.organizeJob === next.organizeJob &&
+    prev.historySyncing === next.historySyncing &&
+    prev.historySyncCapped === next.historySyncCapped &&
+    prev.drawerMode === next.drawerMode &&
+    prev.drawerOpen === next.drawerOpen &&
+    prev.drawerLayout === next.drawerLayout &&
+    prev.activePhaseId === next.activePhaseId &&
+    prev.activeTurn === next.activeTurn &&
+    prev.autoCloseOnJump === next.autoCloseOnJump &&
+    prev.onIncrementalCheck === next.onIncrementalCheck &&
+    prev.onOpenOrganize === next.onOpenOrganize &&
+    prev.onCancelOrganize === next.onCancelOrganize &&
+    prev.onOpenResegment === next.onOpenResegment &&
+    prev.onPhaseContextMenu === next.onPhaseContextMenu &&
+    prev.onShowPhaseRationale === next.onShowPhaseRationale &&
+    prev.onLoadEarlierChapter === next.onLoadEarlierChapter &&
+    prev.onSelectChapter === next.onSelectChapter &&
+    prev.onCommitEdit === next.onCommitEdit &&
+    prev.onLoadEarlier === next.onLoadEarlier &&
+    prev.onResumeHistorySync === next.onResumeHistorySync &&
+    prev.onSelectTurn === next.onSelectTurn &&
+    prev.onToggleAutoCloseOnJump === next.onToggleAutoCloseOnJump &&
+    prev.onEditModeChange === next.onEditModeChange &&
+    prev.onClose === next.onClose
+  )
+}
+
 export function createTimelineView(deps) {
   const h = deps.h
   const React = deps.React
   const shield = deps.shield || null
   const useLayout = typeof React.useLayoutEffect === 'function' ? React.useLayoutEffect : React.useEffect
+  const useMemoSafe = typeof React.useMemo === 'function' ? React.useMemo : (fn) => fn()
 
   function TimelineView(props) {
     const turns = Array.isArray(props.turns) ? props.turns : []
@@ -180,19 +229,78 @@ export function createTimelineView(deps) {
 
     // Treat any phase whose full seq/turn span has already arrived in `turns` as loaded immediately
     // without waiting for an extra SQLite phase re-hydration round-trip.
-    const effectivePhases = phases.map((p) => {
-      if (!p || p.loaded !== false) return p
-      const hasTurns = turns.some((t) => phaseMatchesTurn(p, t))
-      const ps = Number(p.startSeq) || 0
-      const coveredStart =
-        ps > 0 && Number.isFinite(loadedMinSeq)
-          ? loadedMinSeq <= ps || !hasMore
-          : loadedFromTurn <= p.startTurn || !hasMore
-      return hasTurns && coveredStart ? Object.assign({}, p, { loaded: true }) : p
-    })
+    const effectivePhases = useMemoSafe(
+      () =>
+        phases.map((p) => {
+          if (!p || p.loaded !== false) return p
+          const hasTurns = turns.some((t) => phaseMatchesTurn(p, t))
+          const ps = Number(p.startSeq) || 0
+          const coveredStart =
+            ps > 0 && Number.isFinite(loadedMinSeq)
+              ? loadedMinSeq <= ps || !hasMore
+              : loadedFromTurn <= p.startTurn || !hasMore
+          return hasTurns && coveredStart ? Object.assign({}, p, { loaded: true }) : p
+        }),
+      [phases, turns, loadedMinSeq, loadedFromTurn, hasMore],
+    )
+
+    // Precompute browse-mode chapter/turn buckets so highlighting `activePhaseId` / `activeTurn`
+    // or toggling chapter accordions never re-runs the O(turns * phases) matcher.
+    const browsePartition = useMemoSafe(() => {
+      const openTailRange = getOpenTailRange(effectivePhases, loadedFromTurn, totalTurns)
+      const lastEndSeq = effectivePhases.reduce((m, p) => Math.max(m, Number(p && p.endSeq) || 0), 0)
+      const useSeqTail =
+        effectivePhases.length > 0 &&
+        lastEndSeq > 0 &&
+        effectivePhases.every((p) => Number(p.startSeq) > 0 && Number(p.endSeq) >= Number(p.startSeq)) &&
+        turns.some((t) => Number(t && t.seq) > 0)
+      const tailTurns = useSeqTail
+        ? turns.filter((t) => Number(t && t.seq) > lastEndSeq)
+        : openTailRange
+          ? turns.filter((t) => t.turn >= openTailRange.startTurn && t.turn <= openTailRange.endTurn)
+          : []
+      const turnsByPhaseIdx = effectivePhases.map(() => [])
+      const gapBeforePhase = effectivePhases.map(() => [])
+      const browseTailTurns = []
+      const openTailSet = new Set(tailTurns)
+      for (let ti = 0; ti < turns.length; ti += 1) {
+        const t = turns[ti]
+        let matchedIdx = -1
+        for (let pIdx = 0; pIdx < effectivePhases.length; pIdx += 1) {
+          if (phaseMatchesTurn(effectivePhases[pIdx], t)) {
+            matchedIdx = pIdx
+            break
+          }
+        }
+        if (matchedIdx >= 0) {
+          turnsByPhaseIdx[matchedIdx].push(t)
+          continue
+        }
+        if (openTailSet.has(t)) {
+          browseTailTurns.push(t)
+          continue
+        }
+        const ts = Number(t && t.seq) || 0
+        let insertBefore = -1
+        for (let pIdx = 0; pIdx < effectivePhases.length; pIdx += 1) {
+          const ph = effectivePhases[pIdx]
+          const ps = Number(ph && ph.startSeq) || 0
+          const precedes = ps > 0 && ts > 0 ? ts < ps : Number(t && t.turn) < Number(ph && ph.startTurn)
+          if (precedes) {
+            insertBefore = pIdx
+            break
+          }
+        }
+        if (insertBefore >= 0) gapBeforePhase[insertBefore].push(t)
+        else browseTailTurns.push(t)
+      }
+      return { openTailRange, tailTurns, turnsByPhaseIdx, gapBeforePhase, browseTailTurns }
+    }, [effectivePhases, turns, loadedFromTurn, totalTurns])
 
     const listRef = React.useRef(null)
     const [expandedIds, setExpandedIds] = React.useState(() => new Set([ONGOING_GROUP_ID]))
+    const [closingIds, setClosingIds] = React.useState(() => new Set())
+    const closingTimersRef = React.useRef(new Map())
     const [editMode, setEditMode] = React.useState(false)
     const [pendingEnterEdit, setPendingEnterEdit] = React.useState(false)
     const [editDraft, setEditDraft] = React.useState(null)
@@ -294,6 +402,9 @@ export function createTimelineView(deps) {
         setEditingTitleId(null)
         setHydratingPhaseId(null)
         setFilterText('')
+        for (const timer of closingTimersRef.current.values()) clearTimeout(timer)
+        closingTimersRef.current.clear()
+        setClosingIds(new Set())
         setExpandedIds(new Set([ONGOING_GROUP_ID]))
       }, [props.sessionId || ''])
 
@@ -311,6 +422,8 @@ export function createTimelineView(deps) {
       React.useEffect(
         () => () => {
           if (typeof dragCleanupRef.current === 'function') dragCleanupRef.current()
+          for (const timer of closingTimersRef.current.values()) clearTimeout(timer)
+          closingTimersRef.current.clear()
           if (lastEditNotifiedRef.current) {
             lastEditNotifiedRef.current = false
             if (onEditModeChangeRef.current) onEditModeChangeRef.current(false)
@@ -518,21 +631,67 @@ export function createTimelineView(deps) {
 
     // ── Mode 2: Wave 1.5 Chapter Tree & Explicit Video-Editor Track ──
     const activePhases = editMode && editDraft ? editDraft.phases : effectivePhases
-    const openTail = getOpenTailRange(activePhases, loadedFromTurn, totalTurns)
-    const lastPhaseEndSeq = activePhases.reduce((m, p) => Math.max(m, Number(p && p.endSeq) || 0), 0)
-    const useSeqOpenTail =
-      !editMode &&
-      activePhases.length > 0 &&
-      lastPhaseEndSeq > 0 &&
-      activePhases.every((p) => Number(p.startSeq) > 0 && Number(p.endSeq) >= Number(p.startSeq)) &&
-      turns.some((t) => Number(t && t.seq) > 0)
-    const openTailTurns = useSeqOpenTail
-      ? turns.filter((t) => Number(t && t.seq) > lastPhaseEndSeq)
-      : openTail
-        ? turns.filter((t) => t.turn >= openTail.startTurn && t.turn <= openTail.endTurn)
-        : []
+    const openTail =
+      editMode && editDraft ? getOpenTailRange(activePhases, loadedFromTurn, totalTurns) : browsePartition.openTailRange
+    const openTailTurns =
+      editMode && editDraft
+        ? openTail
+          ? turns.filter((t) => t.turn >= openTail.startTurn && t.turn <= openTail.endTurn)
+          : []
+        : browsePartition.tailTurns
+
+    const cancelCloseUnmount = (ids) => {
+      if (!Array.isArray(ids) || ids.length === 0) return
+      let removed = false
+      for (let i = 0; i < ids.length; i += 1) {
+        const id = ids[i]
+        const timer = closingTimersRef.current.get(id)
+        if (timer) {
+          clearTimeout(timer)
+          closingTimersRef.current.delete(id)
+          removed = true
+        }
+      }
+      if (removed) {
+        setClosingIds((prev) => {
+          if (prev.size === 0) return prev
+          const next = new Set(prev)
+          for (let i = 0; i < ids.length; i += 1) next.delete(ids[i])
+          return next.size === prev.size ? prev : next
+        })
+      }
+    }
+
+    const scheduleCloseUnmount = (ids) => {
+      if (!Array.isArray(ids) || ids.length === 0 || typeof document === 'undefined') return
+      setClosingIds((prev) => {
+        const next = new Set(prev)
+        for (let i = 0; i < ids.length; i += 1) next.add(ids[i])
+        return next
+      })
+      for (let i = 0; i < ids.length; i += 1) {
+        const id = ids[i]
+        const existing = closingTimersRef.current.get(id)
+        if (existing) clearTimeout(existing)
+        const timer = setTimeout(() => {
+          closingTimersRef.current.delete(id)
+          setClosingIds((prev) => {
+            if (!prev.has(id)) return prev
+            const next = new Set(prev)
+            next.delete(id)
+            return next
+          })
+        }, 280)
+        closingTimersRef.current.set(id, timer)
+      }
+    }
 
     const toggleExpand = (id) => {
+      if (expandedIds.has(id)) {
+        scheduleCloseUnmount([id])
+      } else {
+        cancelCloseUnmount([id])
+      }
       setExpandedIds((prev) => {
         const next = new Set(prev)
         if (next.has(id)) next.delete(id)
@@ -693,7 +852,15 @@ export function createTimelineView(deps) {
                 className: 'fm-phase-btn',
                 'data-tl-action': 'toggle-all',
                 title: allOpen ? '全部收起' : '全部展开',
-                onClick: () => setExpandedIds(allOpen ? new Set() : new Set(collapsibleIds)),
+                onClick: () => {
+                  if (allOpen) {
+                    scheduleCloseUnmount(collapsibleIds)
+                    setExpandedIds(new Set())
+                  } else {
+                    cancelCloseUnmount(collapsibleIds)
+                    setExpandedIds(new Set(collapsibleIds))
+                  }
+                },
               },
               drawerMode ? (allOpen ? '收起' : '展开') : allOpen ? '全部收起' : '全部展开',
             )
@@ -1076,42 +1243,13 @@ export function createTimelineView(deps) {
       bodyNodes = [h('div', { key: 'ed-track', className: 'fm-ed-track' }, trackChildren)]
     } else if (activePhases.length > 0) {
       // ── BROWSE MODE: CLOSED CHAPTER TREE + CHRONOLOGICAL UNGROUPED GAPS + TRAILING "进行中" ──
-      // Partition every loaded turn into exactly one bucket (matching chapter, chronological
-      // prefix/interior ungrouped gap, or trailing "进行中") so no turn can ever silently vanish.
-      const turnsByPhaseIdx = activePhases.map(() => [])
-      const gapBeforePhase = activePhases.map(() => [])
-      const browseTailTurns = []
-      const openTailSet = new Set(openTailTurns)
-      for (const t of turns) {
-        let matchedIdx = -1
-        for (let pIdx = 0; pIdx < activePhases.length; pIdx += 1) {
-          if (phaseMatchesTurn(activePhases[pIdx], t)) {
-            matchedIdx = pIdx
-            break
-          }
-        }
-        if (matchedIdx >= 0) {
-          turnsByPhaseIdx[matchedIdx].push(t)
-          continue
-        }
-        if (openTailSet.has(t)) {
-          browseTailTurns.push(t)
-          continue
-        }
-        const ts = Number(t && t.seq) || 0
-        let insertBefore = -1
-        for (let pIdx = 0; pIdx < activePhases.length; pIdx += 1) {
-          const ph = activePhases[pIdx]
-          const ps = Number(ph && ph.startSeq) || 0
-          const precedes = ps > 0 && ts > 0 ? ts < ps : Number(t && t.turn) < Number(ph && ph.startTurn)
-          if (precedes) {
-            insertBefore = pIdx
-            break
-          }
-        }
-        if (insertBefore >= 0) gapBeforePhase[insertBefore].push(t)
-        else browseTailTurns.push(t)
-      }
+      // Reuse memoized chapter/turn buckets from `browsePartition`.
+      // In bookmark drawer mode (`drawerMode === true`), keep closed chapter bodies
+      // unmounted until expanded (or while their 280ms close transition runs) so a
+      // 200+ turn drawer does not carry ~1,500 hidden CSS-grid DOM nodes alongside
+      // the live `.fm-ai-flow` waterfall.
+      const lazyClosedBody = drawerMode
+      const { turnsByPhaseIdx, gapBeforePhase, browseTailTurns } = browsePartition
 
       let prevPt = ''
       let sameRun = 0
@@ -1268,28 +1406,30 @@ export function createTimelineView(deps) {
               h(
                 'div',
                 { className: 'fm-tl-ch-acc-inner' },
-                h(
-                  'div',
-                  { className: 'fm-tl-ch-body' },
-                  h(
-                    'button',
-                    {
-                      type: 'button',
-                      className: 'fm-tl-recap-card' + (isHydrating ? ' is-hydrating' : ''),
-                      'data-tl-load-earlier': isUnloaded ? ph.phaseId : undefined,
-                      'data-tl-recap-jump': ph.phaseId,
-                      title: '点击跳转至本章主对话',
-                      onClick: handleRecapJump,
-                    },
-                    h('span', { className: 'fm-tl-recap-arrow', 'aria-hidden': 'true' }, '↗'),
-                    h('div', { className: 'fm-tl-recap-text' }, ph.recap200 || ph.oneLine36 || ''),
-                  ),
-                  phTurns.length > 0
-                    ? h('div', { className: 'fm-tl-turns-list' }, phTurns.map(renderFlatTurnButton))
-                    : isUnloaded && historySyncing
-                      ? h('div', { className: 'fm-tl-syncing-note' }, '正在同步本章历史轮次…')
-                      : null,
-                ),
+                !lazyClosedBody || isOpen || closingIds.has(ph.phaseId)
+                  ? h(
+                      'div',
+                      { className: 'fm-tl-ch-body' },
+                      h(
+                        'button',
+                        {
+                          type: 'button',
+                          className: 'fm-tl-recap-card' + (isHydrating ? ' is-hydrating' : ''),
+                          'data-tl-load-earlier': isUnloaded ? ph.phaseId : undefined,
+                          'data-tl-recap-jump': ph.phaseId,
+                          title: '点击跳转至本章主对话',
+                          onClick: handleRecapJump,
+                        },
+                        h('span', { className: 'fm-tl-recap-arrow', 'aria-hidden': 'true' }, '↗'),
+                        h('div', { className: 'fm-tl-recap-text' }, ph.recap200 || ph.oneLine36 || ''),
+                      ),
+                      phTurns.length > 0
+                        ? h('div', { className: 'fm-tl-turns-list' }, phTurns.map(renderFlatTurnButton))
+                        : isUnloaded && historySyncing
+                          ? h('div', { className: 'fm-tl-syncing-note' }, '正在同步本章历史轮次…')
+                          : null,
+                    )
+                  : null,
               ),
             ),
           ),
@@ -1346,11 +1486,13 @@ export function createTimelineView(deps) {
               h(
                 'div',
                 { className: 'fm-tl-ch-acc-inner' },
-                h(
-                  'div',
-                  { className: 'fm-tl-ch-body' },
-                  h('div', { className: 'fm-tl-turns-list' }, filteredTailTurns.map(renderFlatTurnButton)),
-                ),
+                !lazyClosedBody || ongoingOpen || closingIds.has(ONGOING_GROUP_ID)
+                  ? h(
+                      'div',
+                      { className: 'fm-tl-ch-body' },
+                      h('div', { className: 'fm-tl-turns-list' }, filteredTailTurns.map(renderFlatTurnButton)),
+                    )
+                  : null,
               ),
             ),
           ),
@@ -1487,5 +1629,8 @@ export function createTimelineView(deps) {
     )
   }
 
-  return { TimelineView }
+  const MemoTimelineView =
+    React && typeof React.memo === 'function' ? React.memo(TimelineView, sameTimelineViewProps) : TimelineView
+
+  return { TimelineView: MemoTimelineView }
 }

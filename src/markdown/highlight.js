@@ -91,16 +91,115 @@ export function normalizeLanguage(lang) {
   return LANGS.includes(name) ? name : ''
 }
 
+const HIGHLIGHT_CACHE_LIMIT = 200
+const HIGHLIGHT_CACHE_MAX_CHARS = 32768
+const HIGHLIGHT_FRAME_BUDGET_MS = 6
+
 export function createHighlighter(options = {}) {
   const chunkLoader = options && options.chunkLoader ? options.chunkLoader : null
+  const cacheLimit =
+    Number.isFinite(Number(options && options.cacheLimit)) && Number(options.cacheLimit) >= 0
+      ? Math.floor(Number(options.cacheLimit))
+      : HIGHLIGHT_CACHE_LIMIT
+  const frameBudgetMs =
+    Number.isFinite(Number(options && options.frameBudgetMs)) && Number(options.frameBudgetMs) > 0
+      ? Number(options.frameBudgetMs)
+      : HIGHLIGHT_FRAME_BUDGET_MS
   let highlighterPromise = null
   let lastError = ''
+  const htmlCache = new Map()
+  const inflight = new Map()
+  const queue = []
+  let queueRaf = 0
+  let disposed = false
+
+  function clearCaches() {
+    htmlCache.clear()
+    inflight.clear()
+    if (queueRaf && typeof window !== 'undefined' && typeof window.cancelAnimationFrame === 'function') {
+      window.cancelAnimationFrame(queueRaf)
+    }
+    queueRaf = 0
+    while (queue.length > 0) {
+      const task = queue.shift()
+      if (task && typeof task.resolve === 'function') task.resolve(null)
+    }
+  }
+
+  function cacheGet(key) {
+    if (!key || !htmlCache.has(key)) return null
+    const val = htmlCache.get(key)
+    htmlCache.delete(key)
+    htmlCache.set(key, val)
+    return val
+  }
+
+  function cacheSet(key, val) {
+    if (!key || !val || cacheLimit <= 0) return
+    if (htmlCache.has(key)) htmlCache.delete(key)
+    htmlCache.set(key, val)
+    while (htmlCache.size > cacheLimit) {
+      const oldest = htmlCache.keys().next().value
+      if (oldest === undefined) break
+      htmlCache.delete(oldest)
+    }
+  }
+
+  function runOneHighlight(highlighter, code, language, theme, cacheKey) {
+    let out = null
+    try {
+      out = highlighter.codeToHtml(code, { lang: language, theme })
+    } catch (error) {
+      lastError = String((error && error.message) || error)
+      out = null
+    }
+    if (out && cacheKey) cacheSet(cacheKey, out)
+    return out
+  }
+
+  function drainQueue() {
+    queueRaf = 0
+    if (disposed || queue.length === 0) return
+    const nowFn =
+      typeof performance !== 'undefined' && typeof performance.now === 'function'
+        ? () => performance.now()
+        : () => Date.now()
+    const started = nowFn()
+    let ran = 0
+    while (queue.length > 0) {
+      const task = queue.shift()
+      if (!task) continue
+      const cached = task.cacheKey ? cacheGet(task.cacheKey) : null
+      const out =
+        cached !== null
+          ? cached
+          : runOneHighlight(task.highlighter, task.code, task.language, task.theme, task.cacheKey)
+      if (task.cacheKey && inflight.get(task.cacheKey) === task.promise) {
+        inflight.delete(task.cacheKey)
+      }
+      task.resolve(out)
+      ran += 1
+      if (queue.length > 0 && ran >= 1 && nowFn() - started >= frameBudgetMs) {
+        break
+      }
+    }
+    if (
+      !disposed &&
+      queue.length > 0 &&
+      typeof window !== 'undefined' &&
+      typeof window.requestAnimationFrame === 'function'
+    ) {
+      queueRaf = window.requestAnimationFrame(drainQueue)
+    }
+  }
+
   const unsubInvalidation =
     chunkLoader && typeof chunkLoader.subscribeInvalidation === 'function'
       ? chunkLoader.subscribeInvalidation((name) => {
           if (name === 'shiki') {
             highlighterPromise = null
             lastError = ''
+            clearCaches()
           }
         })
       : () => {}
@@ -135,24 +234,50 @@ export function createHighlighter(options = {}) {
   }
 
   /**
-   * Highlight code to HTML. Returns null when the language is unsupported or
-   * the highlighter failed, so callers can fall back to plain text.
+   * Highlight code to HTML with bounded LRU caching and browser frame-budgeted
+   * scheduling so mounting 15+ code blocks during a chapter jump never stalls a
+   * single animation frame. Returns null when unsupported or failed.
    */
   async function highlightCode(code, lang, themeOverride) {
     const language = normalizeLanguage(lang)
-    if (!language || !code) return null
-    const highlighter = await getHighlighter()
-    if (!highlighter) return null
-    try {
-      return highlighter.codeToHtml(code, { lang: language, theme: resolveTheme(themeOverride) })
-    } catch (error) {
-      lastError = String((error && error.message) || error)
-      return null
+    if (!language || !code || disposed) return null
+    const text = String(code)
+    const theme = resolveTheme(themeOverride)
+    const cacheKey = text.length <= HIGHLIGHT_CACHE_MAX_CHARS ? theme + '\u0000' + language + '\u0000' + text : ''
+    if (cacheKey) {
+      const hit = cacheGet(cacheKey)
+      if (hit !== null) return hit
+      const existing = inflight.get(cacheKey)
+      if (existing) return existing
     }
+    const highlighter = await getHighlighter()
+    if (!highlighter || disposed) return null
+    if (cacheKey) {
+      const hitAfterLoad = cacheGet(cacheKey)
+      if (hitAfterLoad !== null) return hitAfterLoad
+      const existingAfterLoad = inflight.get(cacheKey)
+      if (existingAfterLoad) return existingAfterLoad
+    }
+    const useFrameQueue = typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function'
+    if (!useFrameQueue) {
+      return runOneHighlight(highlighter, text, language, theme, cacheKey)
+    }
+    let resolveTask
+    const promise = new Promise((resolve) => {
+      resolveTask = resolve
+    })
+    if (cacheKey) inflight.set(cacheKey, promise)
+    queue.push({ highlighter, code: text, language, theme, cacheKey, resolve: resolveTask, promise })
+    if (!queueRaf) {
+      queueRaf = window.requestAnimationFrame(drainQueue)
+    }
+    return promise
   }
 
   function dispose() {
+    disposed = true
     unsubInvalidation()
+    clearCaches()
     highlighterPromise = null
     lastError = ''
   }

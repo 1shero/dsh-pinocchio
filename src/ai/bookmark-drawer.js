@@ -391,7 +391,26 @@ export function createBookmarkSpineCalloutHost({ h, React, store }) {
   return { BookmarkSpineCalloutHost }
 }
 
-export function createBookmarkSpine({ h }) {
+export function sameBookmarkSpineProps(prev, next) {
+  if (prev === next) return true
+  if (!prev || !next) return false
+  return (
+    prev.phases === next.phases &&
+    prev.turns === next.turns &&
+    prev.activePhaseId === next.activePhaseId &&
+    prev.phaseChaptersEnabled === next.phaseChaptersEnabled &&
+    prev.hydratingPhaseId === next.hydratingPhaseId &&
+    prev.calloutHoisted === next.calloutHoisted &&
+    sameSpineCallout(prev.hoverState, next.hoverState) &&
+    prev.onHoverChange === next.onHoverChange &&
+    prev.onPrewarmDrawer === next.onPrewarmDrawer &&
+    prev.onOpenDrawer === next.onOpenDrawer &&
+    prev.onJumpChapter === next.onJumpChapter &&
+    prev.onJumpOngoing === next.onJumpOngoing
+  )
+}
+
+export function createBookmarkSpine({ h, React }) {
   let pointerPressActive = false
   function BookmarkSpine(props) {
     const phases = Array.isArray(props.phases) ? props.phases : []
@@ -558,5 +577,8 @@ export function createBookmarkSpine({ h }) {
     )
   }
 
-  return { BookmarkSpine }
+  const MemoBookmarkSpine =
+    React && typeof React.memo === 'function' ? React.memo(BookmarkSpine, sameBookmarkSpineProps) : BookmarkSpine
+
+  return { BookmarkSpine: MemoBookmarkSpine }
 }

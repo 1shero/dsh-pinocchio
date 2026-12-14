@@ -945,21 +945,37 @@ await run(
     assert.ok(latestUserProps, 'latest user row rendered')
     assert.equal(latestUserProps.userFolded, false, 'latest user message must remain expanded by default')
 
-    // Expanding historical user message triggers smooth scroll aligned to start (top - 12)!
+    // Expanding historical user message aligns cleanly via Scheme 2 pre-paint anchor-lock (zero smooth-scroll rAF)!
+    const userExpandBeforeTop = fakeFlow.scrollTop
     oldUserProps.onToggleUserFold({ seq: 1, rowKey: 'seq:1', folded: false })
     renderView()
-    assert.ok(
-      scrollCalls.some((c) => c && c.behavior === 'smooth'),
-      'toggling long user message fold must smooth-scroll to message start',
+    const expandedUserProps = capturedRows.find((p) => p.row && p.row.key === 'seq:1')
+    assert.equal(expandedUserProps.userFolded, false, 'historical user message must unfold to full text')
+    assert.equal(
+      fakeFlow.scrollTop,
+      userExpandBeforeTop + (420 - 100 - 12),
+      'expanding folded user message must pre-paint anchor-lock cleanly to message start (top - 12)',
     )
-    // Expanding assistant turn compact <-> full also triggers smooth scroll!
-    const beforeCount = scrollCalls.length
+    assert.equal(scrollCalls.length, 0, 'expanding folded user message must not launch legacy smooth-scroll rAF loop')
+
+    // Expanding assistant turn compact -> full also uses Scheme 2 pre-paint anchor-lock!
+    const asstExpandBeforeTop = fakeFlow.scrollTop
     const asstProps = capturedRows.find((p) => p.row && p.row.key === 'seq:2')
     assert.ok(asstProps && asstProps.compactSummary, 'historical assistant reply hydrated as compact')
     asstProps.onToggleCompact({ seq: 2, turn: 1, text: longAssistant, anchorKey: 'seq:2', expandOnly: true })
     renderView()
-    assert.ok(scrollCalls.length > beforeCount, 'expanding assistant summary must smooth-scroll to message start')
-    assert.equal(scrollCalls[scrollCalls.length - 1].behavior, 'smooth')
+    const expandedAsstProps = capturedRows.find((p) => p.row && p.row.key === 'seq:2')
+    assert.equal(
+      expandedAsstProps.compactSummary || null,
+      null,
+      'expanding assistant summary must reveal full original reply',
+    )
+    assert.equal(
+      fakeFlow.scrollTop,
+      asstExpandBeforeTop + (420 - 100 - 12),
+      'expanding assistant summary must pre-paint anchor-lock cleanly to message start (top - 12)',
+    )
+    assert.equal(scrollCalls.length, 0, 'expanding assistant summary must not launch legacy smooth-scroll rAF loop')
 
     // Open Search, jump to Turn #1 (fromSearch) -> shows "回到跳转前" pill without defunct lazy-protect toast!
     let curTree = renderView()
