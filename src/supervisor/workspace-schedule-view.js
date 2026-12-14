@@ -1337,8 +1337,8 @@ export function createWorkspaceScheduleView(deps = {}) {
               style: {
                 top: `${topPx}px`,
                 height: `${heightPx}px`,
-                left: `calc(${leftPct}% + 2px)`,
-                width: `calc(${colW}% - 4px)`,
+                left: `calc(${leftPct}% + 0.5px)`,
+                width: `calc(${colW}% - 1px)`,
                 '--fm-sched-ev-bar': barCss,
                 '--fm-sched-ev-bg': bgCss,
               },

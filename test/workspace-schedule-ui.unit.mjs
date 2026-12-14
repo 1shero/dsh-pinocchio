@@ -649,6 +649,12 @@ await run(
       SUPERVISOR_CSS.includes('.fm-sched-ev{') && SUPERVISOR_CSS.includes('border-radius:0'),
       'event cards must be flat 0px square',
     )
+    assert.ok(
+      SUPERVISOR_CSS.includes('.fm-sched-stage,.fm-sched-stage *') &&
+        /\.fm-sched-ev\{[^}]*box-sizing:border-box/.test(SUPERVISOR_CSS) &&
+        /\.fm-sched-day-col\{[^}]*clip-path:inset\([^)]*\s0\s/.test(SUPERVISOR_CSS),
+      'schedule stage/cards must use border-box and clip day-column right edge at 0px divider to prevent cross-column bleed',
+    )
 
     const swatches = ['teal', 'ochre', 'indigo', 'terracotta', 'moss', 'plum', 'umber', 'steel']
     for (const sw of swatches) {
