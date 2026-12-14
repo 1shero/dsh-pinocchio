@@ -950,15 +950,14 @@ try {
     assert.equal(isExternalFileDrag({ dataTransfer: { types: ['Files'] } }, true), false)
 
     const classified = classifyAiDropItems([
-      // Screenshot / pasted image <= 8MB -> imageAttachment (even if localPath absent)
+      // Screenshot / pasted image <= 50 MiB -> imageAttachment (even if localPath absent)
       { name: 'clip.png', type: 'image/png', size: 102400, localPath: '', file: { name: 'clip.png' } },
-      // Local image <= 8MB -> imageAttachment
+      // Local image <= 50 MiB -> imageAttachment
       { name: 'shot.jpg', type: 'image/jpeg', size: 204800, localPath: 'D:\\shot.jpg', file: { name: 'shot.jpg' } },
       // Local non-image -> pathRef (@ mention)
       { name: 'spec.md', type: 'text/markdown', size: 4096, localPath: 'D:\\spec.md', file: { name: 'spec.md' } },
-      // Non-image without local path <= 8MB -> fileAttachment
+      // Non-image without local path -> fileAttachment (no artificial byte cap, synced to native DSH)
       { name: 'data.json', type: 'application/json', size: 2048, localPath: '', file: { name: 'data.json' } },
-      // Oversize without local path -> rejected
       {
         name: 'video.mp4',
         type: 'video/mp4',
@@ -966,13 +965,22 @@ try {
         localPath: '',
         file: { name: 'video.mp4' },
       },
+      // Oversize image without local path -> rejected against native 50 MiB image cap
+      {
+        name: 'huge.png',
+        type: 'image/png',
+        size: AI_ATTACHMENT_MAX_BYTES + 10,
+        localPath: '',
+        file: { name: 'huge.png' },
+      },
     ])
 
     assert.equal(classified.imageAttachments.length, 2)
     assert.equal(classified.pathRefs.length, 1)
     assert.equal(classified.pathRefs[0].path, 'D:\\spec.md')
-    assert.equal(classified.fileAttachments.length, 1)
+    assert.equal(classified.fileAttachments.length, 2)
     assert.equal(classified.rejected.length, 1)
+    assert.equal(classified.rejected[0].name, 'huge.png')
   })
 
   await test('elastic-scroll rubber-band curve is bounded and cleans transform after spring-back', async () => {

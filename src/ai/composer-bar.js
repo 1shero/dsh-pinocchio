@@ -109,6 +109,7 @@ export function createComposerBar(deps) {
   const setTip = typeof deps.setTip === 'function' ? deps.setTip : () => {}
   const setWindowInput = typeof deps.setWindowInput === 'function' ? deps.setWindowInput : () => {}
   const submitWindowInput = typeof deps.submitWindowInput === 'function' ? deps.submitWindowInput : () => {}
+  const onStashHeld = typeof deps.onStashHeld === 'function' ? deps.onStashHeld : null
   const stopWindow = typeof deps.stopWindow === 'function' ? deps.stopWindow : null
   const addAttachments = typeof deps.addAttachments === 'function' ? deps.addAttachments : null
   const removeAttachment = typeof deps.removeAttachment === 'function' ? deps.removeAttachment : null
@@ -157,6 +158,8 @@ export function createComposerBar(deps) {
     const compactComposer = Boolean(opts.compactComposer)
     const widthKey = opts.widthKey || 0
     const floatingEntry = opts.floatingEntry || null
+    const hasSessionTabs = Boolean(opts.hasSessionTabs)
+    const stashHeldHandler = typeof opts.onStashHeld === 'function' ? opts.onStashHeld : onStashHeld
     const emptySessionPlaceholder = opts.emptySessionPlaceholder || ''
 
     const attachmentInputRef = React.useRef(null)
@@ -239,8 +242,9 @@ export function createComposerBar(deps) {
         return () => observer.disconnect()
       }, [inputText, targetId, widthKey])
 
-      // Keep the hover-floating sidechat entry capsule strictly above any
-      // attachments / reference chips / QueueDock siblings preceding `.fm-cmd`.
+      // Keep the hover-floating capsule dock strictly above any QueueDock /
+      // reference chips / attachments / SessionTabs siblings preceding `.fm-cmd`
+      // so pinned capsules never occlude session tabs (Spec C2).
       useLayoutEffectSafe(() => {
         const node = cmdRef.current
         if (!node || !node.style || typeof node.style.setProperty !== 'function') return undefined
@@ -256,7 +260,8 @@ export function createComposerBar(deps) {
             prev.classList &&
             (prev.classList.contains('fm-queue-dock') ||
               prev.classList.contains('fm-chips') ||
-              prev.classList.contains('fm-attachments'))
+              prev.classList.contains('fm-attachments') ||
+              prev.classList.contains('fm-tabs-wrap'))
           ) {
             watched.push(prev)
             prev = prev.previousElementSibling
@@ -287,6 +292,7 @@ export function createComposerBar(deps) {
       }, [
         enabled,
         Boolean(floatingEntry),
+        hasSessionTabs,
         Array.isArray(composerState.attachments) ? composerState.attachments.length : 0,
         Array.isArray(composerState.references) ? composerState.references.length : 0,
         Array.isArray(activeAi.queue) ? activeAi.queue.length : 0,
@@ -417,7 +423,16 @@ export function createComposerBar(deps) {
             .startsWith('image/'),
         ),
       }))
-      const plan = classifyAiDropItems(descriptors)
+      const currentState = getState()
+      const hostImageLimit =
+        currentState &&
+        currentState.info &&
+        currentState.info.attachments &&
+        currentState.info.attachments.limits &&
+        Number(currentState.info.attachments.limits.maxImageBytes) > 0
+          ? Number(currentState.info.attachments.limits.maxImageBytes)
+          : undefined
+      const plan = classifyAiDropItems(descriptors, hostImageLimit ? { maxImageBytes: hostImageLimit } : undefined)
       const uploadFiles = plan.imageAttachments.concat(plan.fileAttachments).map((d) => d.file)
       if (plan.pathRefs.length > 0 && references && typeof references.add === 'function') {
         references.add(
@@ -1096,6 +1111,13 @@ export function createComposerBar(deps) {
             setAddMenuOpen(false)
             return
           }
+          // Spec M1: Intercept Alt+Enter BEFORE slash/mention menus so it never
+          // accepts a popup item or accidentally submits in SidechatFloatCard.
+          if (event.altKey && !event.ctrlKey && !event.metaKey && event.key === 'Enter') {
+            event.preventDefault()
+            if (stashHeldHandler && !isEmpty) stashHeldHandler(targetId)
+            return
+          }
           const slash = slashKeyDown(targetId, event.key)
           if (slash && slash.handled) {
             event.preventDefault()
@@ -1117,7 +1139,7 @@ export function createComposerBar(deps) {
             if (!isEmpty) submitWindowInput(targetId, { mode: running ? 'steer' : 'queue' })
             return
           }
-          if (event.key === 'Enter' && !event.shiftKey) {
+          if (event.key === 'Enter' && !event.shiftKey && !event.altKey) {
             event.preventDefault()
             if (!isEmpty) submitWindowInput(targetId, { mode: 'queue' })
           }

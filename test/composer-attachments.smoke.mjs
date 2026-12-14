@@ -116,6 +116,7 @@ function createHarness(options = {}) {
   function attachmentInfo() {
     if (options.capabilityThrows) throw new Error('capability probe failed')
     if (options.capability === false) return { available: false, upload: false, prompt: false, limits: null }
+    if (options.capability && typeof options.capability === 'object') return options.capability
     return { available: true, upload: true, prompt: true, limits: options.limits || HOST_LIMITS }
   }
   const attachments = createComposerAttachments({
@@ -440,7 +441,7 @@ const uploadLimited = createHarness({
   ],
 })
 const prepareLimit = await rejectionOf(uploadLimited.attachments.preparePromptContent('w1', 's1', 'hi'))
-eq('prepare enforces the per-attachment limit', prepareLimit.message, '附件「big.png」超过单个上限 4 B')
+eq('prepare enforces the per-image limit', prepareLimit.message, '图片「big.png」超过单张上限 4 B')
 eq('a prepare limit failure names the attachment', prepareLimit.attachmentId, 'big')
 eq('a prepare limit failure uploads nothing', uploadLimited.rpcCalls.length, 0)
 
@@ -504,6 +505,57 @@ const emptyPrompt = createHarness()
 const emptyError = await rejectionOf(emptyPrompt.attachments.preparePromptContent('w1', 's1', '   '))
 eq('an empty prompt is refused while building content', emptyError.message, '请输入内容或添加图片')
 eq('an empty prompt uploads nothing', emptyPrompt.rpcCalls.length, 0)
+
+/* --------------------------------------------------------------------- */
+/* native generic file support, zero-byte files & touchComposer isolation */
+/* --------------------------------------------------------------------- */
+
+const noFileCap = createHarness({
+  capability: { available: true, files: false, imageLimits: { maxImageBytes: 1024, maxImagesPerMessage: 4 } },
+})
+const noFileAdd = await noFileCap.attachments.addAttachmentFiles('w1', [
+  {
+    name: 'doc.txt',
+    type: 'text/plain',
+    size: 2,
+    async arrayBuffer() {
+      return Uint8Array.from([65, 66]).buffer
+    },
+  },
+])
+eq('generic file rejected when capability.files is false', noFileAdd.ok, false)
+eq('generic file rejection code is UPLOAD_UNAVAILABLE', noFileAdd.rejected[0].code, 'UPLOAD_UNAVAILABLE')
+
+const zeroFileHarness = createHarness()
+const zeroAdded = await zeroFileHarness.attachments.addAttachmentFiles('w1', [
+  {
+    name: 'empty.txt',
+    type: 'text/plain',
+    size: 0,
+    async arrayBuffer() {
+      return new Uint8Array(0).buffer
+    },
+  },
+])
+eq('0-byte generic file can be picked in composer', zeroAdded.ok, true)
+const zeroPrepared = await zeroFileHarness.attachments.preparePromptContent('w1', 's1', 'check empty')
+eq('0-byte generic file uploads cleanly via sessionUploadFile', zeroPrepared[1], {
+  type: 'file',
+  receiptId: 'f1',
+})
+
+const isolatedHarness = createHarness()
+await isolatedHarness.attachments.addAttachmentFiles('w1', [imageFile('main.png', [9, 8, 7])])
+const preStaged = await isolatedHarness.attachments.preparePromptContent('w1', 's1', 'from held', {
+  touchComposer: false,
+  preStagedReceipts: [{ receiptId: 'held-rcpt-1', name: 'held.png', kind: 'image' }],
+})
+eq('touchComposer:false builds prompt from preStagedReceipts', preStaged, [
+  { type: 'text', text: 'from held' },
+  { type: 'file', receiptId: 'held-rcpt-1' },
+])
+eq('touchComposer:false leaves live composer attachments untouched', attachmentsOf(isolatedHarness).length, 1)
+eq('touchComposer:false leaves live composer status ready', attachmentsOf(isolatedHarness)[0].status, 'ready')
 
 /* --------------------------------------------------------------------- */
 /* summary                                                               */

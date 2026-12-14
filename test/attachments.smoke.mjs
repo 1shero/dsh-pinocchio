@@ -696,6 +696,59 @@ eq('text-only content stays exactly one text block', textOnlyHarness.rpcCalls[0]
 ])
 
 /* --------------------------------------------------------------------- */
+/* DSH native limit alignment (Spec §7.4)                                */
+/* --------------------------------------------------------------------- */
+
+eq('native default single-image limit is 50 MiB', CLIENT_IMAGE_LIMITS.maxImageBytes, 50 * 1024 * 1024)
+eq('native default max images per message is 20', CLIENT_IMAGE_LIMITS.maxImagesPerMessage, 20)
+eq('native default aggregate image bytes is 200 MiB', CLIENT_IMAGE_LIMITS.maxMessageImageBytes, 200 * 1024 * 1024)
+const customHostLimits = resolveLimits({
+  maxImageBytes: 80 * 1024 * 1024,
+  maxImagesPerMessage: 32,
+  maxMessageImageBytes: 300 * 1024 * 1024,
+})
+eq(
+  'higher custom Host image byte limit passes through without clamping',
+  customHostLimits.maxImageBytes,
+  80 * 1024 * 1024,
+)
+eq('higher custom Host image count passes through without clamping', customHostLimits.maxImagesPerMessage, 32)
+eq(
+  'higher custom Host aggregate image limit passes through without clamping',
+  customHostLimits.maxMessageImageBytes,
+  300 * 1024 * 1024,
+)
+
+// Generic files never consume image quota and 0-byte empty files are allowed.
+const zeroByteFile = await readAttachmentFile({
+  name: 'empty.txt',
+  type: 'text/plain',
+  size: 0,
+  lastModified: 1,
+  async arrayBuffer() {
+    return new Uint8Array(0).buffer
+  },
+})
+const zeroVerdict = validateCandidate(zeroByteFile, [], stateLimits)
+eq('0-byte generic file passes validation', zeroVerdict.ok, true)
+eq('0-byte generic file stays kind=file', zeroVerdict.candidate.kind, 'file')
+
+const manyFiles = Array.from({ length: 5 }, (_, idx) => ({
+  id: 'f-' + idx,
+  kind: 'file',
+  name: `f${idx}.bin`,
+  mediaType: 'application/octet-stream',
+  size: 5000,
+  fingerprint: 'fp-file-' + idx,
+}))
+const imgAfterFiles = validateCandidate(
+  { kind: 'image', name: 'ok.png', mediaType: 'image/png', size: 100, data: 'AQID' },
+  manyFiles,
+  resolveLimits({ maxImageBytes: 1000, maxImagesPerMessage: 1, maxMessageImageBytes: 200 }),
+)
+eq('existing generic files never consume image count or byte quota', imgAfterFiles.ok, true)
+
+/* --------------------------------------------------------------------- */
 /* summary                                                               */
 /* --------------------------------------------------------------------- */
 

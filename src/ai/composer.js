@@ -3,10 +3,11 @@
 // Sending is optimistic: the pending-row shape and its reconciliation rules
 // live in `./pending.js`; this module owns the RPC and composer state machines.
 import { guard, guardAsync } from '../core/errors.js'
-import { isRootPath, samePath } from '../core/paths.js'
+import { baseName, isRootPath, samePath } from '../core/paths.js'
+import { HELD_BLOB_ENDPOINT } from '../files/external-drop.js'
 import { referenceMention } from './references.js'
 import { createWorkspaceQueues } from './send-queue.js'
-import { createDrafts, draftKey, draftSnapshot, isBlankDraft, sameDraft } from './drafts.js'
+import { createDrafts, draftKey, draftSnapshot, isBlankDraft, mergeDraftReferences, sameDraft } from './drafts.js'
 import {
   MENTION_MENU_LIMIT,
   insertMention,
@@ -279,10 +280,40 @@ export function createComposer(deps) {
     setTip,
     describeError,
     attachmentInfo: deps.attachmentInfo,
+    streamUpload: deps.streamUpload === true,
+    uploadSessionStream: deps.uploadSessionStream,
+    fetchImpl: deps.fetchImpl,
   })
+  const onHeldChanged = typeof deps.onHeldChanged === 'function' ? deps.onHeldChanged : null
+  const fetchImpl = typeof deps.fetchImpl === 'function' ? deps.fetchImpl : typeof fetch === 'function' ? fetch : null
+  const uploadHeldBlob =
+    typeof deps.uploadHeldBlob === 'function'
+      ? deps.uploadHeldBlob
+      : fetchImpl
+        ? async ({ body, name, mediaType, kind }) => {
+            const qs = new URLSearchParams({
+              name: String(name || '附件'),
+              kind: kind === 'image' ? 'image' : 'file',
+            })
+            if (mediaType) qs.set('mediaType', String(mediaType))
+            const res = await fetchImpl(`${HELD_BLOB_ENDPOINT}?${qs.toString()}`, {
+              method: 'POST',
+              headers: { 'content-type': 'application/octet-stream' },
+              body,
+            })
+            const json = await res.json().catch(() => null)
+            if (!res.ok || !json || json.ok === false) {
+              throw new Error((json && json.error) || `附件写入失败 (${res.status})`)
+            }
+            return json.value
+          }
+        : null
   const inFlightAttachmentIds = new Set()
   const sessionCreateInflight = new Map()
   const submitLocks = new Set()
+  const heldOpLocks = new Set()
+  const sendingHeldIds = new Set()
+  const heldSendChains = new Map()
 
   function liveUnitOf(unitId, winId) {
     if (unitId) {
@@ -1333,8 +1364,20 @@ export function createComposer(deps) {
   async function performSend(winId, context, entryId) {
     const key = (context && context.queueKey) || queueKeyOf(winId, context && context.sessionId)
     const wsKey = workspaceKeyOf(winId)
+    const isHeld = Boolean(context && context.origin === 'held')
+    let outcomeNotified = false
+    const notifyHeldAccepted = () => {
+      if (!isHeld || outcomeNotified) return
+      outcomeNotified = true
+      if (typeof context.onAccepted === 'function') context.onAccepted()
+    }
+    const notifyHeldFailed = (reason) => {
+      if (!isHeld || outcomeNotified) return
+      outcomeNotified = true
+      if (typeof context.onFailed === 'function') context.onFailed(reason)
+    }
     const finish = () => {
-      if (context && Array.isArray(context.sentAttachmentIds)) {
+      if (!isHeld && context && Array.isArray(context.sentAttachmentIds)) {
         for (const aid of context.sentAttachmentIds) inFlightAttachmentIds.delete(aid)
       }
       if (context.finished) return
@@ -1348,6 +1391,7 @@ export function createComposer(deps) {
       unit = targetUnit(winId, sessionId)
       if (!unit) {
         if (!directFollowUp && entryId) queues.complete(key, entryId)
+        notifyHeldFailed('窗口已关闭')
         finish()
         return
       }
@@ -1368,6 +1412,7 @@ export function createComposer(deps) {
         const current = windowById(winId)
         if (!current) {
           if (!directFollowUp && entryId) queues.complete(key, entryId)
+          notifyHeldFailed('窗口已关闭')
           finish()
           return
         }
@@ -1461,6 +1506,7 @@ export function createComposer(deps) {
         const current = windowById(winId)
         if (!current) {
           if (!directFollowUp && entryId) queues.complete(key, entryId)
+          notifyHeldFailed('窗口已关闭')
           finish()
           return
         }
@@ -1503,20 +1549,42 @@ export function createComposer(deps) {
         ensurePanel(winId)
         patchWindowAi(unit.id, { sending: true })
       }
-      const content = await composerAttachments.preparePromptContent(winId, sessionId, context.text, {
-        snapshotAttachments: context.snapshotAttachments,
-      })
-      await rpc('sessionPrompt', {
+      let content
+      if (isHeld && context.heldId && Array.isArray(context.heldAttachments) && context.heldAttachments.length > 0) {
+        const staged = await rpc('aiHeldStageForSession', {
+          id: context.heldId,
+          sessionId,
+        })
+        if (!staged || staged.ok === false || !Array.isArray(staged.receipts)) {
+          throw new Error(String((staged && staged.error) || '待发附件上传到宿主失败'))
+        }
+        content = await composerAttachments.preparePromptContent(winId, sessionId, context.text, {
+          touchComposer: false,
+          preStagedReceipts: staged.receipts,
+        })
+      } else {
+        content = await composerAttachments.preparePromptContent(winId, sessionId, context.text, {
+          snapshotAttachments: context.snapshotAttachments,
+          touchComposer: !isHeld,
+        })
+      }
+      const promptRes = await rpc('sessionPrompt', {
         sessionId,
         requestId,
         mode: context.mode,
         content,
       })
+      if (promptRes && (promptRes.accepted === false || promptRes.ok === false)) {
+        throw new Error(String(promptRes.error || '发送未被宿主接受'))
+      }
       if (!directFollowUp && entryId) queues.markAccepted(key, entryId, sessionId)
       if (unitMatchesSession(unit.id, sessionId)) updatePending(unit.id, requestId, { accepted: true })
+      notifyHeldAccepted()
       finish()
-      composerAttachments.removeSentAttachments(winId, sessionId, context.sentAttachmentIds)
-      settleSentDraft(winId, context.sentKey, context.sentDraft, sessionId)
+      if (!isHeld) {
+        composerAttachments.removeSentAttachments(winId, sessionId, context.sentAttachmentIds)
+        settleSentDraft(winId, context.sentKey, context.sentDraft, sessionId)
+      }
       const shouldScroll = !context.wasBusy || context.mode === 'steer'
       const stillMatched = unitMatchesSession(unit.id, sessionId)
       if (stillMatched) {
@@ -1570,50 +1638,55 @@ export function createComposer(deps) {
       if (unitStillOnSession) {
         patchWindowAi(unit.id, { busy: Boolean(context.wasBusy), sending: false, error: message })
       }
-      const winNow = windowById(winId)
-      const liveTargetSession = String(targetSessionOf(winId) || '')
-      const stillOnTarget = Boolean(
-        winNow &&
-        aiOfWindow(winNow) &&
-        (sessionId
-          ? liveTargetSession === String(sessionId)
-          : !liveTargetSession && (!context.sentFolder || samePath(winNow.path, context.sentFolder))),
-      )
-      if (stillOnTarget) {
-        const liveAi = aiOfWindow(winNow) || {}
-        const liveAuto = String(liveAi.autoFolderRef || '')
-        const liveRefs = Array.isArray(liveAi.references) ? liveAi.references : []
-        const liveManual = liveAuto ? liveRefs.filter((item) => item && !samePath(item.path, liveAuto)) : liveRefs
-        const restoreRefs = Array.isArray(context.manualReferences) ? context.manualReferences : []
-        if (restoreRefs.length > 0 && liveManual.length === 0) {
-          const merged = liveAuto
-            ? liveRefs.concat(restoreRefs.filter((item) => item && !samePath(item.path, liveAuto)))
-            : restoreRefs.slice()
-          patchWindowAi(winId, { references: merged })
+      if (isHeld) {
+        setTip(message)
+        notifyHeldFailed(message)
+      } else {
+        const winNow = windowById(winId)
+        const liveTargetSession = String(targetSessionOf(winId) || '')
+        const stillOnTarget = Boolean(
+          winNow &&
+          aiOfWindow(winNow) &&
+          (sessionId
+            ? liveTargetSession === String(sessionId)
+            : !liveTargetSession && (!context.sentFolder || samePath(winNow.path, context.sentFolder))),
+        )
+        if (stillOnTarget) {
+          const liveAi = aiOfWindow(winNow) || {}
+          const liveAuto = String(liveAi.autoFolderRef || '')
+          const liveRefs = Array.isArray(liveAi.references) ? liveAi.references : []
+          const liveManual = liveAuto ? liveRefs.filter((item) => item && !samePath(item.path, liveAuto)) : liveRefs
+          const restoreRefs = Array.isArray(context.manualReferences) ? context.manualReferences : []
+          if (restoreRefs.length > 0 && liveManual.length === 0) {
+            const merged = liveAuto
+              ? liveRefs.concat(restoreRefs.filter((item) => item && !samePath(item.path, liveAuto)))
+              : restoreRefs.slice()
+            patchWindowAi(winId, { references: merged })
+          }
+          if (!String(winNow.input || '').trim() && context.typed) {
+            patchWindow(winId, { input: context.typed })
+          }
+          const rollbackAttachments = Array.isArray(error && error.attachments)
+            ? error.attachments
+            : Array.isArray(context.snapshotAttachments)
+              ? context.snapshotAttachments
+              : []
+          if (rollbackAttachments.length > 0 && typeof composerAttachments.restoreAttachments === 'function') {
+            composerAttachments.restoreAttachments(winId, sessionId, rollbackAttachments)
+          }
+          const currentList = composerAttachments.attachmentListOf(windowById(winId) || {})
+          const failedId = error && error.attachmentId ? String(error.attachmentId) : ''
+          let nextList = currentList
+          if (failedId && currentList.some((entry) => entry && entry.id === failedId)) {
+            nextList = markAttachmentError(currentList, failedId, message)
+          } else if (currentList.some((entry) => entry && entry.receiptId)) {
+            nextList = markUploadedErrors(currentList, message)
+          }
+          if (nextList !== currentList) patchWindowAi(winId, { attachments: nextList })
+          saveDraft(winId)
+        } else if (context.sentKey && !isBlankDraft(context.sentDraft) && !drafts.load(context.sentKey)) {
+          drafts.save(context.sentKey, context.sentDraft)
         }
-        if (!String(winNow.input || '').trim() && context.typed) {
-          patchWindow(winId, { input: context.typed })
-        }
-        const rollbackAttachments = Array.isArray(error && error.attachments)
-          ? error.attachments
-          : Array.isArray(context.snapshotAttachments)
-            ? context.snapshotAttachments
-            : []
-        if (rollbackAttachments.length > 0 && typeof composerAttachments.restoreAttachments === 'function') {
-          composerAttachments.restoreAttachments(winId, sessionId, rollbackAttachments)
-        }
-        const currentList = composerAttachments.attachmentListOf(windowById(winId) || {})
-        const failedId = error && error.attachmentId ? String(error.attachmentId) : ''
-        let nextList = currentList
-        if (failedId && currentList.some((entry) => entry && entry.id === failedId)) {
-          nextList = markAttachmentError(currentList, failedId, message)
-        } else if (currentList.some((entry) => entry && entry.receiptId)) {
-          nextList = markUploadedErrors(currentList, message)
-        }
-        if (nextList !== currentList) patchWindowAi(winId, { attachments: nextList })
-        saveDraft(winId)
-      } else if (context.sentKey && !isBlankDraft(context.sentDraft) && !drafts.load(context.sentKey)) {
-        drafts.save(context.sentKey, context.sentDraft)
       }
       if (!directFollowUp && entryId) queues.complete(key, entryId)
       finish()
@@ -1972,10 +2045,467 @@ export function createComposer(deps) {
     return { action: 'insert', name: plan.name, caret: inserted.caret, text: inserted.text }
   }
 
+  /* ------------------------------------------------------------------- */
+  /* Held Messages (待发消息): stash, load-to-composer & isolated send    */
+  /* ------------------------------------------------------------------- */
+
+  function composerStashSnapshot(win) {
+    if (!win || !aiOfWindow(win)) return null
+    const aiView = aiOfWindow(win)
+    const references = Array.isArray(aiView.references) ? aiView.references.slice() : []
+    const autoFolderRef = String(aiView.autoFolderRef || '')
+    const manualReferences = autoFolderRef
+      ? references.filter((item) => item && !samePath(item.path, autoFolderRef))
+      : references
+    const attachments = composerAttachments
+      .attachmentListOf(win)
+      .filter((entry) => entry && entry.id && !inFlightAttachmentIds.has(entry.id))
+      .map((entry) => Object.assign({}, entry))
+    const text = String(win.input === undefined || win.input === null ? '' : win.input)
+    return { text, references, autoFolderRef, manualReferences, attachments }
+  }
+
+  function hasStashableComposer(win) {
+    const snap = composerStashSnapshot(win)
+    if (!snap) return false
+    return Boolean(snap.text.trim() || snap.manualReferences.length > 0 || snap.attachments.length > 0)
+  }
+
+  function resolveHeldBindingForWindow(id, win) {
+    const stateSnap = typeof getState === 'function' ? getState() : null
+    const sessions = stateSnap && Array.isArray(stateSnap.sessions) ? stateSnap.sessions : []
+    const workspaces = stateSnap && Array.isArray(stateSnap.workspaces) ? stateSnap.workspaces : []
+    const isNewMode = win && win.newSessionMode === true
+    const sessionId = isNewMode ? '' : String(targetSessionOf(id) || '')
+    const sessRec = sessionId ? sessions.find((s) => s && String(s.sessionId || s.id || '') === sessionId) : null
+    const sessionTitle = String((sessRec && sessRec.title) || '')
+    const mw = runtime && typeof runtime.stateWindow === 'function' ? runtime.stateWindow(id) : null
+    const rawWsPath = String(
+      (sessRec && (sessRec.workspacePath || sessRec.cwd)) ||
+        (mw && mw.workspacePath) ||
+        (win && (win.workspacePath || (aiOfWindow(win) && aiOfWindow(win).workspacePath))) ||
+        '',
+    ).trim()
+    const matchedWs =
+      (rawWsPath && workspaces.find((ws) => ws && ws.path && samePath(ws.path, rawWsPath))) ||
+      (win && win.workspaceId && workspaces.find((ws) => ws && String(ws.id || '') === String(win.workspaceId))) ||
+      (win && win.path && workspaces.find((ws) => ws && ws.path && samePath(ws.path, win.path))) ||
+      null
+    const workspacePath = matchedWs ? String(matchedWs.path) : sessionId && rawWsPath ? rawWsPath : ''
+    const workspaceTitle = matchedWs
+      ? String(matchedWs.title || baseName(matchedWs.path))
+      : workspacePath
+        ? baseName(workspacePath)
+        : ''
+    return { sessionId, sessionTitle, workspacePath, workspaceTitle }
+  }
+
+  async function stashComposerToHeldInternal(id) {
+    const win = windowById(id)
+    if (!win || win.kind === 'trash' || !aiOfWindow(win)) return { ok: false, error: '窗口已关闭' }
+    if (isSessionArchived(targetSessionOf(id))) {
+      setTip('已归档会话无法从主输入框暂存')
+      return { ok: false, error: '已归档会话无法从主输入框暂存' }
+    }
+    const snap = composerStashSnapshot(win)
+    if (!snap || (!snap.text.trim() && snap.manualReferences.length === 0 && snap.attachments.length === 0)) {
+      return { ok: false, empty: true }
+    }
+    const blobRefs = []
+    const inlineAttachments = []
+    for (const att of snap.attachments) {
+      if (att.heldBlobId) {
+        blobRefs.push({
+          blobId: att.heldBlobId,
+          kind: att.kind === 'file' ? 'file' : 'image',
+          name: att.name,
+          mediaType: att.mediaType,
+          size: att.size,
+          fingerprint: att.fingerprint,
+        })
+      } else if (att.file && uploadHeldBlob) {
+        const stored = await uploadHeldBlob({
+          body: att.file,
+          name: att.name,
+          mediaType: att.mediaType,
+          kind: att.kind === 'file' ? 'file' : 'image',
+        })
+        blobRefs.push(stored)
+      } else {
+        inlineAttachments.push({
+          kind: att.kind === 'file' ? 'file' : 'image',
+          name: att.name,
+          mediaType: att.mediaType,
+          data: typeof att.data === 'string' ? att.data : '',
+        })
+      }
+    }
+    const binding = resolveHeldBindingForWindow(id, win)
+    const res = await rpc('aiHeldCreate', {
+      text: snap.text,
+      references: snap.manualReferences,
+      blobRefs,
+      attachments: inlineAttachments,
+      ...binding,
+    })
+    if (!res || res.ok === false || !res.item) {
+      const msg = String((res && res.error) || '存入待发失败')
+      setTip(msg)
+      return { ok: false, error: msg }
+    }
+    const latest = windowById(id)
+    if (latest && aiOfWindow(latest)) {
+      const sentKey = draftKeyFor(id, latest)
+      if (sentKey) drafts.clear(sentKey)
+      const liveAi = aiOfWindow(latest)
+      const liveAuto = String(liveAi.autoFolderRef || '')
+      const liveRefs = Array.isArray(liveAi.references) ? liveAi.references : []
+      const keptAutoItems = liveAuto ? liveRefs.filter((item) => item && samePath(item.path, liveAuto)) : []
+      patchWindow(id, { input: '' })
+      patchWindowAi(id, {
+        references: keptAutoItems,
+        autoFolderRef: keptAutoItems.length > 0 ? liveAuto : '',
+        attachments: [],
+        mentions: null,
+        slash: null,
+        slashCaret: -1,
+      })
+    }
+    if (onHeldChanged) onHeldChanged({ kind: 'create', revision: res.revision, item: res.item, winId: id })
+    return { ok: true, revision: res.revision, item: res.item }
+  }
+
+  async function stashComposerToHeld(id) {
+    if (heldOpLocks.has(id)) return { ok: false, busy: true }
+    heldOpLocks.add(id)
+    try {
+      return await stashComposerToHeldInternal(id)
+    } catch (error) {
+      const msg = describeError(error)
+      setTip(msg)
+      return { ok: false, error: msg }
+    } finally {
+      heldOpLocks.delete(id)
+    }
+  }
+
+  async function loadHeldIntoComposer(id, item) {
+    if (!item || !item.id) return { ok: false, error: '无效的待发条目' }
+    if (heldOpLocks.has(id)) return { ok: false, busy: true }
+    heldOpLocks.add(id)
+    try {
+      const win = windowById(id)
+      if (!win || !aiOfWindow(win)) return { ok: false, error: '窗口已关闭' }
+      const expectedSessionId = String(targetSessionOf(id) || '')
+      if (isSessionArchived(expectedSessionId)) {
+        setTip('已归档会话无法编辑输入框')
+        return { ok: false, error: '已归档会话无法编辑输入框' }
+      }
+      const itemAtts = Array.isArray(item.attachments) ? item.attachments : []
+      if (itemAtts.length > 0) {
+        const cap = composerAttachments.attachmentCapability()
+        const hasImage = itemAtts.some((a) => a && a.kind !== 'file')
+        const hasFile = itemAtts.some((a) => a && a.kind === 'file')
+        if (!cap || (hasImage && !cap.available)) {
+          setTip('宿主没有可用的图片上传通道，暂无法载入含图片附件的待发')
+          return { ok: false, error: '宿主没有可用的图片上传通道' }
+        }
+        if (hasFile && cap.files === false) {
+          setTip('宿主没有可用的文件上传通道，暂无法载入含文件附件的待发')
+          return { ok: false, error: '宿主没有可用的文件上传通道' }
+        }
+      }
+      // Hydrate held blobs into standalone File/Blob objects BEFORE deleting the held item,
+      // so the composer remains valid even after the 15s soft-delete blob retention window expires.
+      const hydratedFiles = new Map()
+      if (itemAtts.length > 0 && fetchImpl) {
+        for (const a of itemAtts) {
+          const bid = String((a && a.blobId) || '').trim()
+          if (!bid) continue
+          const res = await fetchImpl(`${HELD_BLOB_ENDPOINT}?id=${encodeURIComponent(bid)}`, {
+            method: 'GET',
+          })
+          if (!res || !res.ok) {
+            const msg = `附件「${String((a && a.name) || '附件')}」读取失败，已取消载入`
+            setTip(msg)
+            return { ok: false, error: msg }
+          }
+          const blob = typeof res.blob === 'function' ? await res.blob() : null
+          if (blob) {
+            const fileObj =
+              typeof File === 'function'
+                ? new File([blob], String(a.name || '附件'), {
+                    type: String(a.mediaType || blob.type || 'application/octet-stream'),
+                  })
+                : blob
+            hydratedFiles.set(bid, fileObj)
+          }
+        }
+      }
+      if (hasStashableComposer(win)) {
+        const stashed = await stashComposerToHeldInternal(id)
+        if (!stashed || !stashed.ok) {
+          return { ok: false, error: (stashed && stashed.error) || '自动暂存原输入框失败，已取消载入' }
+        }
+        setTip('已先自动暂存主输入框原内容')
+      }
+      // TOCTOU re-validation after awaits: do not overwrite if user switched session, closed window, or typed.
+      const liveWin = windowById(id)
+      if (!liveWin || !aiOfWindow(liveWin)) return { ok: false, error: '窗口已关闭' }
+      const liveSessionId = String(targetSessionOf(id) || '')
+      if (liveSessionId !== expectedSessionId || isSessionArchived(liveSessionId)) {
+        setTip('会话已切换，已取消载入待发')
+        return { ok: false, error: '会话已切换' }
+      }
+      if (hasStashableComposer(liveWin)) {
+        setTip('输入框已有新输入，已取消覆盖载入')
+        return { ok: false, error: '输入框已变更' }
+      }
+      const liveAi = aiOfWindow(liveWin)
+      const liveAuto = String(liveAi.autoFolderRef || '')
+      const baseAutoRefs = liveAuto
+        ? (Array.isArray(liveAi.references) ? liveAi.references : []).filter((r) => r && samePath(r.path, liveAuto))
+        : []
+      const mergedRefs = mergeDraftReferences(baseAutoRefs, item.references)
+      const hydratedAtts = itemAtts.map((a) => {
+        const bid = String(a.blobId || '')
+        const fileObj = hydratedFiles.get(bid) || null
+        return {
+          id: String(a.fingerprint || bid),
+          kind: a.kind === 'file' ? 'file' : 'image',
+          name: String(a.name || '附件'),
+          mediaType: String(a.mediaType || 'application/octet-stream'),
+          size: Number(a.size) || 0,
+          fingerprint: String(a.fingerprint || bid),
+          ...(fileObj ? { file: fileObj } : { heldBlobId: bid }),
+          data: '',
+          status: 'ready',
+          receiptId: null,
+          image: null,
+          error: '',
+        }
+      })
+      patchWindow(id, { input: String(item.text || '') })
+      patchWindowAi(id, {
+        active: true,
+        references: mergedRefs,
+        attachments: hydratedAtts,
+        mentions: null,
+        slash: null,
+        slashCaret: -1,
+      })
+      saveDraft(id, { text: String(item.text || ''), references: item.references || [] })
+      const delRes = await rpc('aiHeldDelete', { id: item.id, soft: true }).catch(() => null)
+      if (onHeldChanged && delRes && delRes.ok !== false) {
+        onHeldChanged({
+          kind: 'delete',
+          id: item.id,
+          revision: delRes.revision,
+          undoToken: delRes.undoToken || '',
+          undoLabel: '已载入主输入框',
+          winId: id,
+        })
+      }
+      return { ok: true }
+    } catch (error) {
+      const msg = describeError(error)
+      setTip(msg)
+      return { ok: false, error: msg }
+    } finally {
+      heldOpLocks.delete(id)
+    }
+  }
+
+  async function submitHeldMessage(id, item) {
+    if (!item || !item.id) return { ok: false, error: '无效的待发条目' }
+    if (sendingHeldIds.has(item.id)) return { ok: false, busy: true }
+    const win = windowById(id)
+    if (!win || win.kind === 'trash' || !aiOfWindow(win)) return { ok: false, error: '窗口已关闭' }
+    const targetSession = win.newSessionMode === true ? '' : String(targetSessionOf(id) || '')
+    if (isSessionArchived(targetSession)) {
+      setTip('已归档会话无法发消息')
+      return { ok: false, error: '已归档会话无法发消息' }
+    }
+    if (!targetSession) {
+      const mw = runtime && typeof runtime.stateWindow === 'function' ? runtime.stateWindow(id) : null
+      const targetFolder = mw && mw.workspacePath ? String(mw.workspacePath) : win.path
+      if (isRootPath(targetFolder)) {
+        setTip('暂不支持在盘符根目录直接开始会话或创建工作区，请先进入具体文件夹')
+        return { ok: false, error: '不支持在盘符根目录开始会话' }
+      }
+    }
+    const itemRefs = Array.isArray(item.references) ? item.references.slice() : []
+    const itemAtts = Array.isArray(item.attachments) ? item.attachments.slice() : []
+    const typed = String(item.text || '').trim()
+    if (!typed && itemRefs.length === 0 && itemAtts.length === 0) {
+      return { ok: false, error: '待发消息为空' }
+    }
+    if (itemAtts.length > 0) {
+      const cap = composerAttachments.attachmentCapability()
+      const hasImage = itemAtts.some((a) => a && a.kind !== 'file')
+      const hasFile = itemAtts.some((a) => a && a.kind === 'file')
+      if (!cap || (hasImage && !cap.available)) {
+        setTip('宿主没有可用的图片上传通道，待发已保留')
+        return { ok: false, error: '宿主没有可用的图片上传通道' }
+      }
+      if (hasFile && cap.files === false) {
+        setTip('宿主没有可用的文件上传通道，待发已保留')
+        return { ok: false, error: '宿主没有可用的文件上传通道' }
+      }
+    }
+
+    const qKey = queueKeyOf(id, targetSession)
+    if (!targetSession && typeof queues.busy === 'function' && queues.busy(qKey)) {
+      setTip('正在创建会话，请稍候再发送下一条待发')
+      return { ok: false, error: '正在创建会话' }
+    }
+
+    sendingHeldIds.add(item.id)
+    const chainKey = targetSession ? 'session:' + targetSession : 'window:' + id
+    const prevChain = heldSendChains.get(chainKey) || Promise.resolve()
+
+    const runSend = async () => {
+      try {
+        // Slash command path (C3): only when NO attachments AND NO references AND bound session.
+        if (itemAtts.length === 0 && itemRefs.length === 0 && targetSession && typed.charAt(0) === '/') {
+          const command = await slashCommandForSubmit(id, typed)
+          if (command) {
+            if (command.hint && command.bare) {
+              setTip('该指令需要参数，请点击「载入输入框」补全后再发送')
+              return { ok: false, needsArgs: true }
+            }
+            if (command.hint || command.bare) {
+              const res = await slashActions.execute(targetSession, command.line)
+              const succeeded = Boolean(res && res.ok === true && res.result && res.result.kind === 'success')
+              if (succeeded) {
+                const okMsg = String((res.result && (res.result.text || res.result.message)) || '').trim()
+                if (okMsg) setTip(okMsg)
+                const delRes = await rpc('aiHeldDelete', { id: item.id, soft: false }).catch(() => null)
+                if (onHeldChanged && delRes && delRes.ok !== false) {
+                  onHeldChanged({ kind: 'consume', id: item.id, revision: delRes.revision, winId: id })
+                }
+                return { ok: true, slash: true }
+              }
+              const errMsg =
+                (res && res.result && (res.result.text || res.result.message)) ||
+                (res && res.error) ||
+                '执行指令失败，待发已保留'
+              setTip(errMsg)
+              return { ok: false, error: errMsg }
+            }
+          }
+        }
+
+        const liveWin = windowById(id)
+        if (!liveWin) return { ok: false, error: '窗口已关闭' }
+        const text = [itemRefs.map(referenceMention).join(' '), typed].filter(Boolean).join('\n').trim()
+        ensurePanel(id)
+        const unit = targetUnit(id, targetSession)
+        const unitId = unit ? unit.id : ''
+        const currentInFlight = typeof queues.inFlight === 'function' ? queues.inFlight(qKey) : null
+        const wasBusy = Boolean(
+          (aiOfWindow(liveWin) && aiOfWindow(liveWin).busy) || (unit && aiOfWindow(unit) && aiOfWindow(unit).busy),
+        )
+        const otherSessionInFlight = Boolean(
+          currentInFlight && currentInFlight.sessionId && currentInFlight.sessionId !== targetSession,
+        )
+        const sameSessionFollowUp = Boolean(
+          targetSession &&
+          !otherSessionInFlight &&
+          (wasBusy || (currentInFlight && currentInFlight.sessionId === targetSession)),
+        )
+        const requestId = newRequestId()
+        if (unitId) {
+          const pending = pendingOf(unitId).concat([
+            createPendingEntry({
+              requestId,
+              sessionId: targetSession || null,
+              text: text || composerAttachments.attachmentPendingText(itemAtts),
+              mode: 'queue',
+              busy: wasBusy,
+              now: Date.now(),
+            }),
+          ])
+          setPending(unitId, requestId, pending)
+        }
+        let outcome = { ok: false, error: '发送未确认' }
+        let resolveDone = null
+        const done = new Promise((resolve) => {
+          resolveDone = resolve
+        })
+        const context = {
+          origin: 'held',
+          heldId: item.id,
+          heldAttachments: itemAtts,
+          requestId,
+          queueKey: qKey,
+          sessionId: targetSession,
+          text,
+          unitId,
+          sentAttachmentIds: [],
+          snapshotAttachments: [],
+          sentKey: '',
+          sentDraft: null,
+          sentFolder: String(liveWin.path || ''),
+          references: itemRefs,
+          manualReferences: itemRefs,
+          mode: 'queue',
+          typed,
+          wasBusy,
+          directFollowUp: sameSessionFollowUp,
+          onAccepted: () => {
+            outcome = { ok: true }
+          },
+          onFailed: (errMsg) => {
+            outcome = { ok: false, error: String(errMsg || '发送失败') }
+          },
+          done: () => {
+            if (resolveDone) resolveDone()
+          },
+          finished: false,
+        }
+        if (sameSessionFollowUp) {
+          performSend(id, context, '').catch(() => {})
+        } else {
+          queues.enqueue(qKey, {
+            requestId,
+            sessionId: targetSession,
+            text: text || composerAttachments.attachmentPendingText(itemAtts),
+            job: (assignedEntryId) => performSend(id, context, assignedEntryId),
+          })
+        }
+        await done
+        if (outcome.ok) {
+          const delRes = await rpc('aiHeldDelete', { id: item.id, soft: false }).catch(() => null)
+          if (onHeldChanged && delRes && delRes.ok !== false) {
+            onHeldChanged({ kind: 'consume', id: item.id, revision: delRes.revision, winId: id })
+          }
+        }
+        return outcome
+      } finally {
+        sendingHeldIds.delete(item.id)
+      }
+    }
+
+    const nextChain = prevChain.then(runSend, runSend)
+    const tracked = nextChain.catch(() => {})
+    heldSendChains.set(chainKey, tracked)
+    tracked.finally(() => {
+      if (heldSendChains.get(chainKey) === tracked) heldSendChains.delete(chainKey)
+    })
+    return nextChain
+  }
+
   return {
     setWindowInput: (...args) => guard('ai.composer.input', () => setWindowInput(...args), undefined),
     syncDraft: (...args) => guard('ai.composer.draft-sync', () => saveDraft(...args), false),
     submitWindowInput: (...args) => guardAsync('ai.composer.submit', () => submitWindowInput(...args), null),
+    stashComposerToHeld: (...args) =>
+      guardAsync('ai.composer.held-stash', () => stashComposerToHeld(...args), { ok: false, error: '暂存失败' }),
+    loadHeldIntoComposer: (...args) =>
+      guardAsync('ai.composer.held-load', () => loadHeldIntoComposer(...args), { ok: false, error: '载入失败' }),
+    submitHeldMessage: (...args) =>
+      guardAsync('ai.composer.held-submit', () => submitHeldMessage(...args), { ok: false, error: '发送失败' }),
     stopWindow: (...args) => guardAsync('ai.composer.stop', () => stopWindow(...args), null),
     // Workspace FIFO runner: the queue calls this with the internal entry.
     runQueuedSend: (key, entry) =>

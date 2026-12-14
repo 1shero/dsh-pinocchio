@@ -423,6 +423,68 @@ ok(
   !JSON.stringify(sidechatForkSummary).includes('TOP_SECRET_SIDECHAT_PROMPT_CONTENT'),
 )
 
+// Held Messages ("待发消息") RPCs: 1:1 registration & strict privacy redaction.
+for (const action of [
+  'aiHeldList',
+  'aiHeldCreate',
+  'aiHeldUpdate',
+  'aiHeldDelete',
+  'aiHeldRestore',
+  'aiHeldStageForSession',
+  'aiHeldCheckRefs',
+]) {
+  ok('Held action registered: ' + action, hasAction(action))
+  eq(mutationScope(action), null, action + ' is not a file mutation')
+}
+const heldCreateSummary = summarizeAction('aiHeldCreate', {
+  text: 'PRIVATE_HELD_DRAFT_TEXT',
+  sessionId: 'sess-1',
+  sessionTitle: 'PRIVATE_SESSION_TITLE',
+  workspacePath: 'D:\\secret\\project',
+  workspaceTitle: 'PRIVATE_WS_TITLE',
+  references: [{ path: 'D:\\secret\\a.ts', name: 'a.ts' }],
+  blobRefs: [{ blobId: 'b-1', name: 'PRIVATE_FILE.png' }],
+})
+eq(
+  heldCreateSummary,
+  { hasText: true, refCount: 1, attachmentCount: 1, boundSession: true, boundWorkspace: true },
+  'aiHeldCreate summary logs counts/booleans only',
+)
+ok(
+  'aiHeldCreate NEVER leaks user text, titles, paths, or filenames',
+  !/PRIVATE_|secret/.test(JSON.stringify(heldCreateSummary)),
+)
+const heldUpdateSummary = summarizeAction('aiHeldUpdate', {
+  id: 'held-1',
+  text: 'PRIVATE_UPDATED_TEXT',
+  pinned: true,
+  references: [{ path: 'D:\\secret\\b.ts' }],
+  addBlobRefs: [{ blobId: 'b-2', name: 'PRIVATE_B.pdf' }],
+})
+eq(heldUpdateSummary.id, 'held-1', 'aiHeldUpdate logs id')
+eq(heldUpdateSummary.pinned, true, 'aiHeldUpdate logs pinned')
+ok('aiHeldUpdate NEVER leaks text, paths, or filenames', !/PRIVATE_|secret/.test(JSON.stringify(heldUpdateSummary)))
+eq(
+  summarizeAction('aiHeldDelete', { id: 'held-1', soft: true, extra: 'PRIVATE' }),
+  { id: 'held-1', soft: true },
+  'aiHeldDelete logs id and soft flag only',
+)
+eq(
+  summarizeAction('aiHeldRestore', { id: 'held-1', undoToken: 'SECRET_TOKEN' }),
+  { id: 'held-1' },
+  'aiHeldRestore redacts undoToken',
+)
+eq(
+  summarizeAction('aiHeldStageForSession', { id: 'held-1', sessionId: 'sess-1', secret: 'PRIVATE' }),
+  { id: 'held-1', sessionId: 'sess-1' },
+  'aiHeldStageForSession logs id and sessionId only',
+)
+eq(
+  summarizeAction('aiHeldCheckRefs', { paths: ['D:\\secret\\a.ts', 'D:\\secret\\b.ts'] }),
+  { count: 2 },
+  'aiHeldCheckRefs logs count only and redacts paths',
+)
+
 // 6. The structural guard against index.js runs and passes. It resolves both
 // files relative to itself, so no repository-external path is involved.
 const guard = spawnSync(process.execPath, [path.join(packageRoot, 'scripts', 'check-action-catalog.mjs')], {

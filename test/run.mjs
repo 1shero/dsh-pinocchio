@@ -274,6 +274,9 @@ const AI = [
   'test/wm-ai-p1d-ai-rendering.unit.mjs',
   'test/wm-ai-p2-host-fixes.unit.mjs',
   'test/wm-ai-p2-client-fixes.unit.mjs',
+  'test/ai-held-store.unit.mjs',
+  'test/ai-held-model.unit.mjs',
+  'test/ai-held-composer.unit.mjs',
 ]
 
 // Cross-module cache checks: real disk tiers under a temp FM_CACHE_DIR, fake
@@ -417,6 +420,9 @@ const FAST = [
   'test/workspace-schedule-state.unit.mjs',
   'test/workspace-schedule-jump.unit.mjs',
   'test/workspace-schedule-ui.unit.mjs',
+  'test/ai-held-store.unit.mjs',
+  'test/ai-held-model.unit.mjs',
+  'test/ai-held-composer.unit.mjs',
 ]
 
 const GROUPS = {

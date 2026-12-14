@@ -16,6 +16,8 @@ import {
   PDF_ROUTE,
   WALLPAPER_ROUTE,
   UPLOAD_ROUTE,
+  HELD_BLOB_ROUTE,
+  SESSION_UPLOAD_ROUTE,
   BUNDLE_ROUTE_PREFIX,
   CHUNK_NAMES,
 } from '../lib/http-routes.js'
@@ -212,7 +214,14 @@ function fakeRequest({ method = 'POST', url = RPC_ROUTE, headers = {}, chunks = 
   }
 }
 
-function makeHarness({ connection, handle, resolveWallpaper } = {}) {
+function makeHarness({
+  connection,
+  handle,
+  resolveWallpaper,
+  saveHeldBlob,
+  resolveHeldBlob,
+  uploadSessionStream,
+} = {}) {
   const harnessLogs = []
   const handleCalls = []
   const routes = []
@@ -226,6 +235,9 @@ function makeHarness({ connection, handle, resolveWallpaper } = {}) {
     appendLog: (record) => harnessLogs.push(record),
     handle: routeHandler,
     resolveWallpaper,
+    saveHeldBlob,
+    resolveHeldBlob,
+    uploadSessionStream,
   })
   const ctx = {
     get(name) {
@@ -252,6 +264,8 @@ function makeHarness({ connection, handle, resolveWallpaper } = {}) {
     pdfRoute: routes.find((route) => route.path === PDF_ROUTE),
     wallpaperRoute: routes.find((route) => route.path === WALLPAPER_ROUTE),
     uploadRoute: routes.find((route) => route.path === UPLOAD_ROUTE),
+    heldBlobRoute: routes.find((route) => route.path === HELD_BLOB_ROUTE),
+    sessionUploadRoute: routes.find((route) => route.path === SESSION_UPLOAD_ROUTE),
   }
 }
 
@@ -267,14 +281,16 @@ async function callRpc(harness, request) {
   const expectedBundlePaths = CHUNK_NAMES.map((name) => BUNDLE_ROUTE_PREFIX + name + '.js')
   check(
     'rpc-registers-exact-routes-including-all-chunks',
-    harness.routes.length === 4 + CHUNK_NAMES.length &&
-      exactRoutes.length === 4 + CHUNK_NAMES.length &&
+    harness.routes.length === 6 + CHUNK_NAMES.length &&
+      exactRoutes.length === 6 + CHUNK_NAMES.length &&
       expectedBundlePaths.every((p) => exactRoutes.some((r) => r.path === p)),
     harness.routes.map((route) => [route.kind, route.path]),
   )
   check('rpc-registers-pdf-path', harness.pdfRoute !== undefined)
   check('rpc-registers-wallpaper-path', harness.wallpaperRoute !== undefined)
   check('rpc-registers-upload-path', harness.uploadRoute !== undefined)
+  check('rpc-registers-held-blob-path', harness.heldBlobRoute !== undefined)
+  check('rpc-registers-session-upload-path', harness.sessionUploadRoute !== undefined)
   harness.dispose()
   check('dispose-unregisters-all-routes', harness.routes.length === 0, harness.routes.length)
 
@@ -533,6 +549,121 @@ await withPdfFixture(async (file) => {
     noRes,
   )
   check('wall-no-resolver-404', noRes.status === 404)
+}
+
+// --- held-blob & session-upload streaming routes ----------------------------
+
+{
+  const savedCalls = []
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'fm-held-route-'))
+  try {
+    const imgFile = path.join(dir, 'img.png')
+    const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+    await writeFile(imgFile, pngBytes)
+    const harness = makeHarness({
+      saveHeldBlob: async (opts) => {
+        savedCalls.push({ name: opts.name, mediaType: opts.mediaType, kind: opts.kind })
+        return { blobId: 'b-1', kind: opts.kind || 'file', name: opts.name, size: 8, fingerprint: 'fp-1' }
+      },
+      resolveHeldBlob: async (id) => {
+        if (id === 'b-1') return { file: imgFile, size: pngBytes.length, mime: 'image/png', kind: 'image' }
+        const err = new Error('not found')
+        err.code = 'ENOENT'
+        throw err
+      },
+      uploadSessionStream: async (opts) => ({
+        receiptId: 'rcpt-stream-1',
+        sessionId: opts.sessionId,
+        kind: opts.kind || 'file',
+      }),
+    })
+    const callHeld = async (req) => {
+      const res = fakeResponse()
+      await harness.heldBlobRoute.handler(req, res)
+      return res
+    }
+    const callUpload = async (req) => {
+      const res = fakeResponse()
+      await harness.sessionUploadRoute.handler(req, res)
+      return res
+    }
+
+    const postRes = await callHeld(
+      fakeRequest({
+        method: 'POST',
+        url: HELD_BLOB_ROUTE + '?name=shot.png&mediaType=image%2Fpng&kind=image',
+        chunks: [pngBytes],
+      }),
+    )
+    check('held-blob-post-200', postRes.status === 200)
+    check('held-blob-post-body', JSON.parse(postRes.body).value.blobId === 'b-1', postRes.body)
+    check('held-blob-post-params', savedCalls.length === 1 && savedCalls[0].name === 'shot.png')
+
+    const headImg = await callHeld(
+      fakeRequest({
+        method: 'HEAD',
+        url: HELD_BLOB_ROUTE + '?id=b-1',
+        headers: { 'sec-fetch-dest': 'image' },
+      }),
+    )
+    check('held-blob-head-image-200', headImg.status === 200)
+    check('held-blob-head-mime', headImg.headers['content-type'] === 'image/png', headImg.headers)
+    check('held-blob-head-nosniff', headImg.headers['x-content-type-options'] === 'nosniff')
+    check('held-blob-head-csp', headImg.headers['content-security-policy'] === "default-src 'none'")
+
+    const headFetch = await callHeld(
+      fakeRequest({
+        method: 'HEAD',
+        url: HELD_BLOB_ROUTE + '?id=b-1',
+        headers: { 'sec-fetch-dest': 'empty' },
+      }),
+    )
+    check('held-blob-head-empty-dest-200', headFetch.status === 200)
+
+    const headBlocked = await callHeld(
+      fakeRequest({
+        method: 'HEAD',
+        url: HELD_BLOB_ROUTE + '?id=b-1',
+        headers: { 'sec-fetch-dest': 'document' },
+      }),
+    )
+    check('held-blob-dest-document-403', headBlocked.status === 403)
+
+    const headMissing = await callHeld(fakeRequest({ method: 'HEAD', url: HELD_BLOB_ROUTE + '?id=missing' }))
+    check('held-blob-missing-404', headMissing.status === 404)
+
+    const putMethod = await callHeld(fakeRequest({ method: 'PUT', url: HELD_BLOB_ROUTE }))
+    check('held-blob-405', putMethod.status === 405)
+
+    // Session streaming upload route
+    const upOk = await callUpload(
+      fakeRequest({
+        method: 'POST',
+        url: SESSION_UPLOAD_ROUTE + '?sessionId=sess-1&name=big.bin&kind=file',
+        chunks: [Buffer.from('abc')],
+      }),
+    )
+    check('session-upload-post-200', upOk.status === 200)
+    check('session-upload-receipt', JSON.parse(upOk.body).value.receiptId === 'rcpt-stream-1', upOk.body)
+
+    const upNoSid = await callUpload(
+      fakeRequest({ method: 'POST', url: SESSION_UPLOAD_ROUTE + '?name=big.bin&kind=file' }),
+    )
+    check('session-upload-missing-sid-400', upNoSid.status === 400)
+
+    const upGet = await callUpload(fakeRequest({ method: 'GET', url: SESSION_UPLOAD_ROUTE + '?sessionId=sess-1' }))
+    check('session-upload-405', upGet.status === 405)
+
+    const unauthHeld = makeHarness({ connection: { requestRejection: () => 403 } })
+    const unauthPost = fakeResponse()
+    await unauthHeld.heldBlobRoute.handler(fakeRequest({ method: 'POST', url: HELD_BLOB_ROUTE }), unauthPost)
+    check('held-blob-auth-403', unauthPost.status === 403)
+    const unauthUp = fakeResponse()
+    await unauthHeld.sessionUploadRoute.handler(fakeRequest({ method: 'POST', url: SESSION_UPLOAD_ROUTE }), unauthUp)
+    check('session-upload-auth-403', unauthUp.status === 403)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
 }
 
 // --- summary ----------------------------------------------------------------

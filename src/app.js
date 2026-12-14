@@ -91,7 +91,7 @@ import { createConversationReducer } from './ai/conversation.js'
 import { createDiagnostics } from './plugin/diagnostics.js'
 import { collectWorkspaceSnapshot } from './diagnostics/workspace-snapshot.js'
 import { DICT, createTranslator, createLocalizedText } from './core/i18n.js'
-import { baseName, canNavigateUp, dirName, isPathUnder, isRootPath, samePath } from './core/paths.js'
+import { baseName, canNavigateUp, dirName, isPathUnder, isRootPath, normalizePathKey, samePath } from './core/paths.js'
 import { previewLanguage, isMarkdownName, formatBytes, formatTokens, rowTime, lineCount } from './core/format.js'
 import {
   DEFAULT_SETTINGS,
@@ -176,7 +176,7 @@ import {
 } from './files/tabs-state.js'
 import { buildColumnChain, selectInColumnTrail, stepColumnSelection } from './files/column-state.js'
 import { flattenListTree, stepListTreeKey, toggleExpandedPath } from './files/list-tree.js'
-import { collectDroppedFileItems, uploadExternalFileStream } from './files/external-drop.js'
+import { HELD_BLOB_ENDPOINT, collectDroppedFileItems, uploadExternalFileStream } from './files/external-drop.js'
 import {
   GRID_ZOOM_DESKTOP_KEY,
   GRID_ZOOM_WINDOW_KEY,
@@ -218,6 +218,8 @@ import { createAiUnitView } from './ai/unit-view.js'
 import { openDirectFollow } from './ai/direct.js'
 import { createComposerBar } from './ai/composer-bar.js'
 import { createSidechatEntryButton } from './ai/sidechat-entry.js'
+import { createHeldEntryButton } from './ai/held-entry.js'
+import { countHeldBuckets, hasHeldContent, resolveCapsuleState, shouldTriggerTurnEndPulse } from './ai/held-model.js'
 import {
   openOrFocusFloat,
   focusFloat,
@@ -2513,10 +2515,13 @@ export default function factory(require) {
   function toggleWorkspaceManager() {
     if (!workspaceManagerAvailable()) return false
     const nextOpen = !state.managerOpen
-    if (nextOpen) spineCalloutStore.clear()
+    if (nextOpen) {
+      spineCalloutStore.clear()
+      flushHeldEditBeforeClose()
+    }
     patch(
       nextOpen
-        ? { managerOpen: true, sidechatBubble: null, sidechatHistoryMenu: null, phaseOverlay: null }
+        ? { managerOpen: true, sidechatBubble: null, sidechatHistoryMenu: null, heldPopover: null, phaseOverlay: null }
         : { managerOpen: false },
     )
     return true
@@ -3072,6 +3077,7 @@ export default function factory(require) {
       loadSessions().catch(() => {})
       polling.startSync()
       loadWorkspaces().catch(() => {})
+      loadHeldMessages({ force: true }).catch(() => {})
       loadCustomWallpapers().catch(() => {})
       aiOptions.load().catch(() => {})
       refreshHistoryState().catch(() => {})
@@ -5071,10 +5077,21 @@ export default function factory(require) {
     if (prismClient && typeof prismClient.clearWindowState === 'function') {
       prismClient.clearWindowState(id)
     }
+    if (state.heldPopover && state.heldPopover.winId === id) {
+      flushHeldEditBeforeClose()
+    }
     const closingFocused = state.focusId === id
     const closePatch = {
       windows: state.windows.filter((item) => item.id !== id),
       focusId: closingFocused ? 'desktop' : state.focusId,
+    }
+    if (state.heldPopover && state.heldPopover.winId === id) {
+      closePatch.heldPopover = null
+    }
+    if (state.heldPulseByWindow && Object.prototype.hasOwnProperty.call(state.heldPulseByWindow, id)) {
+      const nextPulse = Object.assign({}, state.heldPulseByWindow)
+      delete nextPulse[id]
+      closePatch.heldPulseByWindow = nextPulse
     }
     if (state.diskSpaceByWin && Object.prototype.hasOwnProperty.call(state.diskSpaceByWin, id)) {
       const nextSpace = Object.assign({}, state.diskSpaceByWin)
@@ -5177,6 +5194,7 @@ export default function factory(require) {
         if (Number.isFinite(Number(value.revision)) && Number(value.revision) > 0) {
           lastSessionRevision = Number(value.revision)
         }
+        if (!state.sessionsReady) patch({ sessionsReady: true })
         return state.sessions || []
       }
       if (value && Number.isFinite(Number(value.revision)) && Number(value.revision) > 0) {
@@ -5184,7 +5202,7 @@ export default function factory(require) {
       }
       const rawItems = value && Array.isArray(value.items) ? value.items : []
       const items = reconcileLoadedSessions(rawItems, settledSessions, Date.now())
-      const nextPatch = { sessions: items }
+      const nextPatch = { sessions: items, sessionsReady: true }
       if (value && Array.isArray(value.sidechatSessionIds)) {
         nextPatch.sidechatSessionIds = value.sidechatSessionIds
       }
@@ -5212,9 +5230,13 @@ export default function factory(require) {
       const items = value && Array.isArray(value.items) ? value.items : []
       const nextArchived = value && Array.isArray(value.archivedSessionIds) ? value.archivedSessionIds : []
       const nextPinned = value && Array.isArray(value.pinnedSessionIds) ? value.pinnedSessionIds : []
-      if (sameWorkspaceProjection(state, items, nextArchived, nextPinned)) return state.workspaces || items
+      if (sameWorkspaceProjection(state, items, nextArchived, nextPinned)) {
+        if (!state.workspacesReady) patch({ workspacesReady: true })
+        return state.workspaces || items
+      }
       patch({
         workspaces: items,
+        workspacesReady: true,
         archivedIds: nextArchived,
         pinnedIds: nextPinned,
       })
@@ -5782,6 +5804,7 @@ export default function factory(require) {
     onTurnEnd: (sessionId) => {
       completeQueueTurn(sessionId)
       markSessionSettled(sessionId)
+      handleHeldTurnEnd(sessionId)
     },
   })
 
@@ -6252,6 +6275,414 @@ export default function factory(require) {
     },
   })
 
+  // Held Messages ("待发消息"): Host-persisted reminder/draft queue isolated from cache.
+  const HELD_BROADCAST_CHANNEL = 'dsh-fm-held-messages'
+  let heldUndoTimer = 0
+  let heldBumpTimer = 0
+  let heldChannel = null
+  let heldFocusLastAt = 0
+  let heldLoadInflight = null
+  const heldFlushRef = { current: null }
+
+  function broadcastHeldSync(revision) {
+    if (!heldChannel || typeof heldChannel.postMessage !== 'function') return
+    try {
+      heldChannel.postMessage({ type: 'held-sync', revision: Number(revision) || 0 })
+    } catch {
+      /* BroadcastChannel may be closed during teardown. */
+    }
+  }
+
+  function applyHeldListResult(res) {
+    if (!res || res.ok === false) return state.heldMessages || []
+    const rev = Number(res.revision) || 0
+    if (res.unchanged === true) {
+      if (!state.heldReady || rev > Number(state.heldRevision || 0)) {
+        patch({ heldReady: true, heldRevision: Math.max(rev, Number(state.heldRevision || 0)) })
+      }
+      return state.heldMessages || []
+    }
+    const items = Array.isArray(res.items) ? res.items : []
+    if (rev < Number(state.heldRevision || 0)) return state.heldMessages || []
+    patch({ heldMessages: items, heldRevision: rev, heldReady: true })
+    return items
+  }
+
+  async function loadHeldMessages(options = {}) {
+    const force = Boolean(options && options.force)
+    if (!force && heldLoadInflight) return heldLoadInflight
+    const payload = !force && Number(state.heldRevision) > 0 ? { sinceRevision: Number(state.heldRevision) } : {}
+    const task = rpc('aiHeldList', payload)
+      .then((res) => applyHeldListResult(res))
+      .catch((error) => {
+        debugLog('held-list-error', { message: String((error && error.message) || error) })
+        return state.heldMessages || []
+      })
+      .finally(() => {
+        if (heldLoadInflight === task) heldLoadInflight = null
+      })
+    if (!force) heldLoadInflight = task
+    return task
+  }
+
+  function triggerHeldBump(winId) {
+    const id = String(winId || '')
+    if (!id) return
+    if (heldBumpTimer) {
+      clearTimeout(heldBumpTimer)
+      heldBumpTimer = 0
+    }
+    patch({ heldBumpWinId: id })
+    heldBumpTimer = setTimeout(() => {
+      heldBumpTimer = 0
+      if (state.heldBumpWinId === id) patch({ heldBumpWinId: '' })
+    }, 460)
+  }
+
+  function clearHeldUndo() {
+    if (heldUndoTimer) {
+      clearTimeout(heldUndoTimer)
+      heldUndoTimer = 0
+    }
+    if (state.heldUndo) patch({ heldUndo: null })
+  }
+
+  function showHeldUndo({ id, undoToken, label }) {
+    if (!id || !undoToken) return
+    if (heldUndoTimer) {
+      clearTimeout(heldUndoTimer)
+      heldUndoTimer = 0
+    }
+    const entry = {
+      id: String(id),
+      undoToken: String(undoToken),
+      label: String(label || '已删除待发'),
+      expiresAt: Date.now() + 5000,
+    }
+    patch({ heldUndo: entry })
+    heldUndoTimer = setTimeout(() => {
+      heldUndoTimer = 0
+      if (state.heldUndo && state.heldUndo.undoToken === entry.undoToken) {
+        patch({ heldUndo: null })
+      }
+    }, 5000)
+  }
+
+  function clearHeldPulse(winId) {
+    const id = String(winId || '')
+    if (!id || !state.heldPulseByWindow || !Object.prototype.hasOwnProperty.call(state.heldPulseByWindow, id)) return
+    const next = Object.assign({}, state.heldPulseByWindow)
+    delete next[id]
+    patch({ heldPulseByWindow: next })
+  }
+
+  function flushHeldEditBeforeClose() {
+    if (heldFlushRef.current && typeof heldFlushRef.current === 'function') {
+      try {
+        Promise.resolve(heldFlushRef.current()).catch(() => {})
+      } catch {
+        /* Best effort edit flush on close/navigation. */
+      }
+    }
+  }
+
+  function buildHeldClassificationContext(win, explicitSessionId) {
+    const isNewMode = Boolean(win && (win.newSessionMode === true || panelRuntime.isNewSessionMode(win.id)))
+    const activeSessionId =
+      !win || isNewMode
+        ? ''
+        : String(explicitSessionId !== undefined ? explicitSessionId : panelRuntime.activeSessionOf(win.id) || '')
+    const sessions = Array.isArray(state.sessions) ? state.sessions : []
+    const workspaces = Array.isArray(state.workspaces) ? state.workspaces : []
+    const archivedIds = Array.isArray(state.archivedIds) ? state.archivedIds : []
+
+    const knownSessionIds = new Set()
+    const sessionTitlesById = new Map()
+    for (const s of sessions) {
+      if (!s) continue
+      const sid = String(s.sessionId || s.id || '').trim()
+      if (!sid) continue
+      knownSessionIds.add(sid)
+      if (s.title) sessionTitlesById.set(sid, String(s.title))
+    }
+    for (const u of panelRuntime.allAiUnits()) {
+      const sid = String((u && u.sessionId) || '').trim()
+      if (sid) knownSessionIds.add(sid)
+    }
+    for (const aid of archivedIds) {
+      const sid = String(aid || '').trim()
+      if (sid) knownSessionIds.add(sid)
+    }
+    if (activeSessionId) knownSessionIds.add(activeSessionId)
+
+    const knownWorkspacePaths = new Set()
+    const workspaceTitlesByPath = new Map()
+    for (const ws of workspaces) {
+      if (!ws || !ws.path) continue
+      const key = normalizePathKey(ws.path)
+      if (!key) continue
+      knownWorkspacePaths.add(key)
+      workspaceTitlesByPath.set(key, String(ws.title || baseName(ws.path)))
+    }
+    for (const w of state.windows || []) {
+      if (!w || w.kind === 'trash') continue
+      const mw = panelRuntime.stateWindow(w.id)
+      const hasBoundWs = Boolean(w.workspaceId || panelRuntime.activeSessionOf(w.id))
+      if (!hasBoundWs) continue
+      const candidate = (mw && mw.workspacePath) || w.workspacePath || (w.workspaceId ? w.path : '')
+      if (candidate && !workspaceActions.isDeletedPath(candidate)) {
+        const key = normalizePathKey(candidate)
+        if (key) knownWorkspacePaths.add(key)
+      }
+    }
+
+    let currentWorkspacePath = ''
+    let currentWorkspaceTitle = ''
+    if (win) {
+      const mw = panelRuntime.stateWindow(win.id)
+      const sessRec = activeSessionId
+        ? sessions.find((s) => s && String(s.sessionId || s.id || '') === activeSessionId)
+        : null
+      const candidates = [
+        sessRec && (sessRec.workspacePath || sessRec.cwd),
+        mw && mw.workspacePath,
+        win.workspacePath,
+        win.path,
+      ].filter(Boolean)
+      let matchedWs = null
+      for (const cand of candidates) {
+        matchedWs = workspaces.find((ws) => ws && ws.path && samePath(ws.path, cand)) || null
+        if (matchedWs) break
+      }
+      if (!matchedWs && win.workspaceId) {
+        matchedWs = workspaces.find((ws) => ws && String(ws.id || '') === String(win.workspaceId)) || null
+      }
+      if (matchedWs) {
+        currentWorkspacePath = String(matchedWs.path)
+        currentWorkspaceTitle = String(matchedWs.title || baseName(matchedWs.path))
+      } else if (activeSessionId) {
+        const fallbackPath = String(
+          (sessRec && (sessRec.workspacePath || sessRec.cwd)) || (mw && mw.workspacePath) || '',
+        ).trim()
+        if (fallbackPath && !workspaceActions.isDeletedPath(fallbackPath)) {
+          currentWorkspacePath = fallbackPath
+          currentWorkspaceTitle = baseName(fallbackPath)
+        }
+      }
+    }
+
+    return {
+      activeSessionId,
+      activeSessionTitle: activeSessionId ? sessionTitlesById.get(activeSessionId) || '' : '',
+      currentWorkspacePath,
+      currentWorkspaceTitle,
+      knownSessionIds,
+      knownWorkspacePaths,
+      workspaceTitlesByPath,
+      sessionTitlesById,
+      sessionsReady: Boolean(state.sessionsReady),
+      workspacesReady: Boolean(state.workspacesReady),
+    }
+  }
+
+  function handleHeldTurnEnd(finishedSessionId) {
+    const fin = String(finishedSessionId || '').trim()
+    if (!fin) return
+    const items = Array.isArray(state.heldMessages) ? state.heldMessages : []
+    if (items.length === 0) return
+    let nextPulse = null
+    for (const win of state.windows || []) {
+      if (!win || win.kind === 'trash') continue
+      const isNewMode = win.newSessionMode === true || panelRuntime.isNewSessionMode(win.id)
+      const activeSid = isNewMode ? '' : String(panelRuntime.activeSessionOf(win.id) || '')
+      if (activeSid !== fin) continue
+      const ctx = buildHeldClassificationContext(win, activeSid)
+      const counts = countHeldBuckets(items, ctx)
+      const popoverOpen = Boolean(state.heldPopover && state.heldPopover.winId === win.id)
+      if (
+        shouldTriggerTurnEndPulse({
+          finishedSessionId: fin,
+          activeSessionId: activeSid,
+          sessionHeldCount: counts.session,
+          popoverOpen,
+        })
+      ) {
+        if (!nextPulse) nextPulse = Object.assign({}, state.heldPulseByWindow || {})
+        nextPulse[win.id] = fin
+      }
+    }
+    if (nextPulse) patch({ heldPulseByWindow: nextPulse })
+  }
+
+  async function uploadHeldBlob({ body, name, mediaType, kind }) {
+    const qs = new URLSearchParams({
+      name: String(name || '附件'),
+      kind: kind === 'image' ? 'image' : 'file',
+    })
+    if (mediaType) qs.set('mediaType', String(mediaType))
+    const res = await fetch(`${HELD_BLOB_ENDPOINT}?${qs.toString()}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/octet-stream' },
+      body,
+    })
+    const json = await res.json().catch(() => null)
+    if (!res.ok || !json || json.ok === false) {
+      throw new Error((json && json.error) || `附件写入失败 (${res.status})`)
+    }
+    return json.value
+  }
+
+  function upsertLocalHeldItem(item, revision) {
+    if (!item || !item.id) return
+    const cur = Array.isArray(state.heldMessages) ? state.heldMessages : []
+    const idx = cur.findIndex((entry) => entry && entry.id === item.id)
+    const next = idx >= 0 ? cur.map((entry, i) => (i === idx ? item : entry)) : cur.concat([item])
+    const rev = Math.max(Number(revision) || 0, Number(state.heldRevision || 0))
+    patch({ heldMessages: next, heldRevision: rev, heldReady: true })
+    broadcastHeldSync(rev)
+  }
+
+  function removeLocalHeldItem(id, revision) {
+    const cur = Array.isArray(state.heldMessages) ? state.heldMessages : []
+    const next = cur.filter((entry) => entry && entry.id !== id)
+    const rev = Math.max(Number(revision) || 0, Number(state.heldRevision || 0))
+    patch({ heldMessages: next, heldRevision: rev, heldReady: true })
+    broadcastHeldSync(rev)
+  }
+
+  function onHeldChanged(evt) {
+    if (!evt || typeof evt !== 'object') return
+    if (evt.kind === 'create' && evt.item) {
+      upsertLocalHeldItem(evt.item, evt.revision)
+      if (evt.winId) triggerHeldBump(evt.winId)
+      setTip('已存入待发')
+      return
+    }
+    if (evt.kind === 'delete' && evt.id) {
+      removeLocalHeldItem(evt.id, evt.revision)
+      if (evt.undoToken) {
+        showHeldUndo({ id: evt.id, undoToken: evt.undoToken, label: evt.undoLabel || '已删除待发' })
+      }
+      return
+    }
+    if (evt.kind === 'consume' && evt.id) {
+      removeLocalHeldItem(evt.id, evt.revision)
+    }
+  }
+
+  async function createHeldItem(payload) {
+    try {
+      const res = await rpc('aiHeldCreate', payload || {})
+      if (!res || res.ok === false || !res.item) {
+        const msg = String((res && res.error) || '创建待发失败')
+        setTip(msg)
+        return { ok: false, error: msg }
+      }
+      upsertLocalHeldItem(res.item, res.revision)
+      return res
+    } catch (error) {
+      const msg = describeError(error)
+      setTip(msg)
+      return { ok: false, error: msg }
+    }
+  }
+
+  async function updateHeldItem(payload) {
+    try {
+      const res = await rpc('aiHeldUpdate', payload || {})
+      if (!res || res.ok === false || !res.item) {
+        const msg = String((res && res.error) || '更新待发失败')
+        setTip(msg)
+        return { ok: false, error: msg }
+      }
+      upsertLocalHeldItem(res.item, res.revision)
+      return res
+    } catch (error) {
+      const msg = describeError(error)
+      setTip(msg)
+      return { ok: false, error: msg }
+    }
+  }
+
+  async function deleteHeldItem(id, opts = {}) {
+    if (!id) return { ok: false, error: '无效的待发 id' }
+    const soft = opts.soft !== false
+    try {
+      const res = await rpc('aiHeldDelete', { id, soft })
+      if (!res || res.ok === false) {
+        const msg = String((res && res.error) || '删除待发失败')
+        setTip(msg)
+        return { ok: false, error: msg }
+      }
+      removeLocalHeldItem(id, res.revision)
+      if (soft && res.undoToken) {
+        showHeldUndo({ id, undoToken: res.undoToken, label: opts.label || '已删除待发' })
+      }
+      return res
+    } catch (error) {
+      const msg = describeError(error)
+      setTip(msg)
+      return { ok: false, error: msg }
+    }
+  }
+
+  async function restoreHeldItem() {
+    const undo = state.heldUndo
+    if (!undo || !undo.id || !undo.undoToken) return { ok: false }
+    clearHeldUndo()
+    try {
+      const res = await rpc('aiHeldRestore', { id: undo.id, undoToken: undo.undoToken })
+      if (!res || res.ok === false || !res.item) {
+        const msg = String((res && res.error) || '撤销已过期')
+        setTip(msg)
+        return { ok: false, error: msg }
+      }
+      upsertLocalHeldItem(res.item, res.revision)
+      setTip('已恢复待发消息')
+      return res
+    } catch (error) {
+      const msg = describeError(error)
+      setTip(msg)
+      return { ok: false, error: msg }
+    }
+  }
+
+  async function reassignHeldItem(id, winId) {
+    const win = windowById(winId)
+    if (!win) return { ok: false, error: '窗口已关闭' }
+    const ctx = buildHeldClassificationContext(win)
+    if (!ctx.activeSessionId && !ctx.currentWorkspacePath) {
+      setTip('当前窗口未关联会话或工作区')
+      return { ok: false, error: '无目标会话或工作区' }
+    }
+    const res = await updateHeldItem({
+      id,
+      sessionId: ctx.activeSessionId,
+      sessionTitle: ctx.activeSessionTitle,
+      workspacePath: ctx.currentWorkspacePath,
+      workspaceTitle: ctx.currentWorkspaceTitle,
+    })
+    if (res && res.ok !== false) {
+      setTip(ctx.activeSessionId ? '已归属当前会话' : '已归属当前工作区')
+    }
+    return res
+  }
+
+  function jumpHeldOriginSession(winId, sessionId) {
+    if (!winId || !sessionId) return
+    flushHeldEditBeforeClose()
+    patch({ heldPopover: null })
+    clearHeldPulse(winId)
+    bringToFront(winId)
+    sessionActions.switchWindowSession(winId, sessionId).catch(() => {})
+  }
+
+  async function checkHeldRefs(paths) {
+    const list = Array.isArray(paths) ? paths.filter(Boolean) : []
+    if (list.length === 0) return { ok: true, exists: {} }
+    return rpc('aiHeldCheckRefs', { paths: list }).catch(() => ({ ok: false, exists: {} }))
+  }
+
   const composer = createComposer({
     getState: () => state,
     rpc,
@@ -6347,6 +6778,9 @@ export default function factory(require) {
     // Host's attachment limits; the composer intersects them with its own
     // memory caps before it accepts a file.
     attachmentInfo: () => (state.info && state.info.attachments ? state.info.attachments : null),
+    streamUpload: true,
+    uploadHeldBlob,
+    onHeldChanged,
     // `/` skills and slash commands are separate Host capabilities: the
     // session skill catalog and the command registry. Like queueAction, a
     // missing capability keeps the palette blocked instead of faking rows.
@@ -8377,6 +8811,186 @@ export default function factory(require) {
     },
   }
 
+  // Held Messages ("待发消息") inline capsule + lazy-loaded 4-tab popover & undo toast.
+  const heldEntryUi = createHeldEntryButton({ h, React })
+  let realHeldPopoverMod = null
+  let realHeldPopoverUi = null
+  function ensureRealHeldPopover(mod) {
+    if (realHeldPopoverUi && realHeldPopoverMod === mod) return realHeldPopoverUi
+    realHeldPopoverMod = mod
+    realHeldPopoverUi = mod.createHeldPopover({ h, React })
+    return realHeldPopoverUi
+  }
+
+  function openHeldPopover({ winId, tab, anchorRect }) {
+    if (!winId) return
+    prewarmOverlayChunk()
+    clearHeldPulse(winId)
+    const cur = state.heldPopover
+    const nextTab = String(tab || 'session')
+    if (cur && cur.winId === winId && cur.tab === nextTab) {
+      flushHeldEditBeforeClose()
+      patch({ heldPopover: null })
+      return
+    }
+    if (cur) flushHeldEditBeforeClose()
+    patch({
+      heldPopover: {
+        winId,
+        tab: nextTab,
+        anchorRect: anchorRect || null,
+      },
+      menu: null,
+    })
+    loadHeldMessages().catch(() => {})
+  }
+
+  function getHeldCapsuleProps({ win, activeSessionId, isArchived, inputText, composerState }) {
+    if (!win || win.kind === 'trash') return null
+    const isNewMode = Boolean(win.newSessionMode === true || panelRuntime.isNewSessionMode(win.id))
+    const effectiveSid = isNewMode ? '' : String(activeSessionId || '')
+    const ctx = buildHeldClassificationContext(win, effectiveSid)
+    const counts = countHeldBuckets(state.heldMessages, ctx)
+    const refs = Array.isArray(composerState && composerState.references) ? composerState.references : []
+    const autoRef = String((composerState && composerState.autoFolderRef) || '')
+    const manualRefs = autoRef ? refs.filter((r) => r && !samePath(r.path, autoRef)) : refs
+    const atts = Array.isArray(composerState && composerState.attachments) ? composerState.attachments : []
+    const composerNonEmpty = hasHeldContent({ text: inputText, references: manualRefs, attachments: atts })
+    const turnEndPulse = Boolean(
+      effectiveSid && state.heldPulseByWindow && state.heldPulseByWindow[win.id] === effectiveSid,
+    )
+    const face = resolveCapsuleState({
+      isArchived,
+      composerNonEmpty,
+      sessionCount: counts.session,
+      workspaceCount: counts.workspace,
+      detachedCount: counts.detached,
+      allCount: counts.all,
+      activeSessionId: effectiveSid,
+      currentWorkspacePath: ctx.currentWorkspacePath,
+      turnEndPulse,
+    })
+    return {
+      mode: face.mode,
+      label: face.label,
+      badgeCount: face.badgeCount,
+      alwaysPinned: face.alwaysPinned,
+      turnEndPulse: face.turnEndPulse,
+      bumping: state.heldBumpWinId === win.id,
+      onHover: () => {
+        prewarmOverlayChunk()
+        if (turnEndPulse) clearHeldPulse(win.id)
+      },
+      onLeftClick: (anchorRect) => {
+        if (face.mode === 'save') {
+          composer.stashComposerToHeld(win.id).catch(() => {})
+        } else {
+          openHeldPopover({ winId: win.id, tab: face.defaultLeftTab, anchorRect })
+        }
+      },
+      onRightClick: (anchorRect) => {
+        openHeldPopover({ winId: win.id, tab: face.defaultRightTab, anchorRect })
+      },
+    }
+  }
+
+  const heldPopoverUi = {
+    HeldPopoverHost(props) {
+      const pop = props && props.popover
+      const items = props && props.items
+      const undo = props && props.undo
+      const enabled = Boolean(pop && pop.winId)
+      const chunk = useOverlayChunkWithFeedback(enabled, '待发消息')
+      const win = enabled ? windowById(pop.winId) : null
+      const isNewMode = Boolean(win && (win.newSessionMode === true || panelRuntime.isNewSessionMode(win.id)))
+      const activeSid = win && !isNewMode ? String(panelRuntime.activeSessionOf(win.id) || '') : ''
+      const classificationCtx = React.useMemo(
+        () => buildHeldClassificationContext(win, activeSid),
+        [
+          win ? win.id : '',
+          win ? win.path : '',
+          win ? win.workspaceId : '',
+          isNewMode,
+          activeSid,
+          state.sessions,
+          state.workspaces,
+          state.archivedIds,
+          state.sessionsReady,
+          state.workspacesReady,
+          state.windows,
+        ],
+      )
+      React.useEffect(() => {
+        if (enabled && !win) patch({ heldPopover: null })
+      }, [enabled, Boolean(win)])
+      if (
+        !enabled ||
+        !win ||
+        chunk.status !== 'ready' ||
+        !chunk.mod ||
+        typeof chunk.mod.createHeldPopover !== 'function'
+      ) {
+        return null
+      }
+      const archivedIds = Array.isArray(state.archivedIds) ? state.archivedIds : []
+      const isArchived = Boolean(activeSid && archivedIds.includes(activeSid))
+      const activeUnit = panelRuntime.activeUnitOf(win.id)
+      const activeSessionBusy = Boolean(
+        !isNewMode &&
+        ((activeUnit && activeUnit.ai && activeUnit.ai.busy) || (aiOfWindow(win) && aiOfWindow(win).busy)),
+      )
+      const imageLimits = (state.info && state.info.attachments && state.info.attachments.imageLimits) || null
+      return h(ensureRealHeldPopover(chunk.mod).HeldPopover, {
+        open: true,
+        items: Array.isArray(items) ? items : [],
+        activeTab: pop.tab || 'session',
+        anchorRect: pop.anchorRect || null,
+        classificationCtx,
+        isArchived,
+        activeSessionBusy,
+        imageLimits,
+        undo: undo || null,
+        drag,
+        flushRef: heldFlushRef,
+        onChangeTab: (nextTab) => {
+          if (!state.heldPopover) return
+          patch({ heldPopover: Object.assign({}, state.heldPopover, { tab: String(nextTab || 'session') }) })
+        },
+        onClose: () => {
+          if (state.heldPopover) patch({ heldPopover: null })
+        },
+        onCreate: createHeldItem,
+        onUpdate: updateHeldItem,
+        onDelete: (id) => deleteHeldItem(id, { soft: true }),
+        onRestore: restoreHeldItem,
+        onSend: (item) => composer.submitHeldMessage(win.id, item),
+        onLoadToComposer: async (item) => {
+          const res = await composer.loadHeldIntoComposer(win.id, item)
+          if (res && res.ok) patch({ heldPopover: null })
+          return res
+        },
+        onReassign: (id) => reassignHeldItem(id, win.id),
+        onJumpSession: (sid) => jumpHeldOriginSession(win.id, sid),
+        onUploadBlob: uploadHeldBlob,
+        onCheckRefs: checkHeldRefs,
+        onTip: setTip,
+      })
+    },
+    HeldUndoToastHost(props) {
+      const undo = props && props.undo
+      const enabled = Boolean(undo && undo.id)
+      const chunk = useOverlayChunkWithFeedback(enabled, '待发撤销提示')
+      if (!enabled || chunk.status !== 'ready' || !chunk.mod || typeof chunk.mod.createHeldPopover !== 'function') {
+        return null
+      }
+      return h(ensureRealHeldPopover(chunk.mod).HeldUndoToast, {
+        undo,
+        onRestore: restoreHeldItem,
+        onDismiss: clearHeldUndo,
+      })
+    },
+  }
+
   function resolveSessionTitleById(sessionId, fallbackWinId) {
     const sid = String(sessionId || '')
     const sess = (state.sessions || []).find((item) => item && item.sessionId === sid)
@@ -9777,11 +10391,20 @@ export default function factory(require) {
     samePath,
     sessionMeta,
     convCache,
-    switchWindowSession: sessionActions.switchWindowSession,
-    startNewSession: sessionActions.startNewSession,
+    switchWindowSession: (winId, sid) => {
+      clearHeldPulse(winId)
+      return sessionActions.switchWindowSession(winId, sid)
+    },
+    startNewSession: (winId) => {
+      clearHeldPulse(winId)
+      return sessionActions.startNewSession(winId)
+    },
     openConcurrentSession,
     openConcurrentNewSession,
-    onActivateUnit: sessionActions.activateWindowUnit,
+    onActivateUnit: (winId, unitId) => {
+      clearHeldPulse(winId)
+      return sessionActions.activateWindowUnit(winId, unitId)
+    },
     focusWindow: bringToFront,
     detachTab: detachSessionTab,
     sessionDrag,
@@ -10091,12 +10714,18 @@ export default function factory(require) {
     windowById: (id) => windowById(id),
     setWindowInput: composer.setWindowInput,
     submitWindowInput: composer.submitWindowInput,
-    activateWindowUnit: sessionActions.activateWindowUnit,
+    activateWindowUnit: (winId, unitId) => {
+      clearHeldPulse(winId)
+      return sessionActions.activateWindowUnit(winId, unitId)
+    },
     stopWindow: composer.stopWindow,
     withdrawQueued: composer.withdrawQueued,
     sendQueuedNow: composer.sendQueuedNow,
     editQueued: composer.editQueued,
     sidechatUi: sidechatBubbleUi,
+    heldUi: heldEntryUi,
+    getHeldCapsuleProps,
+    onStashHeld: composer.stashComposerToHeld,
     onOpenSidechatBubble: openSidechatBubble,
     onOpenSidechatHistoryMenu: openSidechatHistoryMenu,
     /** `@` path autocomplete: validated render model + keyboard/insert hooks. */
@@ -10675,6 +11304,7 @@ export default function factory(require) {
     sidechatFloatLayer,
     sidechatBubbleUi,
     sidechatActions,
+    heldPopoverUi,
     upstreamBoardFloatLayer,
     upstreamDiagModal,
     upstreamSelectionBar,
@@ -10713,6 +11343,7 @@ export default function factory(require) {
       if (!state.info) return
       polling.kickSync()
       loadWorkspaces().catch(() => {})
+      loadHeldMessages().catch(() => {})
       refreshDesktop().catch(() => {})
       toasterClient.refresh({ incremental: true }).catch(() => {})
       if (prismClient) prismClient.syncVisibleWindows().catch(() => {})
@@ -11520,6 +12151,20 @@ export default function factory(require) {
               upstreamClient.closeDiagnostics()
               return
             }
+            if (state.heldPopover) {
+              if (
+                typeof document !== 'undefined' &&
+                typeof document.querySelector === 'function' &&
+                document.querySelector('[data-fm-held-popover="1"]')
+              ) {
+                return
+              }
+              event.preventDefault()
+              event.stopPropagation()
+              flushHeldEditBeforeClose()
+              patch({ heldPopover: null })
+              return
+            }
             if (state.sidechatBubble) {
               event.preventDefault()
               event.stopPropagation()
@@ -11595,6 +12240,7 @@ export default function factory(require) {
               (state.upstreamDiag && state.upstreamDiag.open) ||
               state.sidechatBubble ||
               state.sidechatHistoryMenu ||
+              state.heldPopover ||
               state.toasterPopover ||
               (state.toasterManager && state.toasterManager.open) ||
               (state.toasterWizard && state.toasterWizard.open) ||
@@ -11673,6 +12319,19 @@ export default function factory(require) {
               upstreamClient.closeDiagnostics()
               return
             }
+            if (state.heldPopover) {
+              if (
+                typeof document !== 'undefined' &&
+                typeof document.querySelector === 'function' &&
+                document.querySelector('[data-fm-held-popover="1"]')
+              ) {
+                return
+              }
+              event.preventDefault()
+              flushHeldEditBeforeClose()
+              patch({ heldPopover: null })
+              return
+            }
             if (state.sidechatBubble) {
               event.preventDefault()
               patch({ sidechatBubble: null })
@@ -11734,6 +12393,7 @@ export default function factory(require) {
           )
           if (
             targetInToaster ||
+            state.heldPopover ||
             state.toasterPopover ||
             (state.toasterWizard && state.toasterWizard.open) ||
             (state.toasterManager && state.toasterManager.open)
@@ -12270,6 +12930,7 @@ export default function factory(require) {
           })
         }
         const onPageUnload = () => {
+          flushHeldEditBeforeClose()
           persistWindowLayoutNow()
         }
         const mqlLight =
@@ -12332,6 +12993,26 @@ export default function factory(require) {
             compactDiag.recordError('upstream-mouseup', err)
           }
         }
+        const onHeldWindowFocus = () => {
+          const now = Date.now()
+          if (now - heldFocusLastAt < 5000) return
+          heldFocusLastAt = now
+          loadHeldMessages().catch(() => {})
+        }
+        if (typeof BroadcastChannel === 'function') {
+          try {
+            heldChannel = new BroadcastChannel(HELD_BROADCAST_CHANNEL)
+            heldChannel.onmessage = (event) => {
+              const data = event && event.data
+              if (data && data.type === 'held-sync' && Number(data.revision) > Number(state.heldRevision || 0)) {
+                loadHeldMessages().catch(() => {})
+              }
+            }
+          } catch {
+            heldChannel = null
+          }
+        }
+        window.addEventListener('focus', onHeldWindowFocus)
         window.addEventListener('keydown', onKey, true)
         window.addEventListener('pointerdown', onPointer, true)
         window.addEventListener('pointerdown', onUpstreamPointerDown, true)
@@ -12380,6 +13061,23 @@ export default function factory(require) {
           toasterLiveStream.dispose()
           if (prismClient) prismClient.dispose()
           if (upstreamClient) upstreamClient.dispose()
+          if (heldUndoTimer) {
+            clearTimeout(heldUndoTimer)
+            heldUndoTimer = 0
+          }
+          if (heldBumpTimer) {
+            clearTimeout(heldBumpTimer)
+            heldBumpTimer = 0
+          }
+          if (heldChannel && typeof heldChannel.close === 'function') {
+            try {
+              heldChannel.close()
+            } catch {
+              /* already closed */
+            }
+            heldChannel = null
+          }
+          window.removeEventListener('focus', onHeldWindowFocus)
           window.removeEventListener('keydown', onKey, true)
           window.removeEventListener('pointerdown', onPointer, true)
           window.removeEventListener('pointerdown', onUpstreamPointerDown, true)

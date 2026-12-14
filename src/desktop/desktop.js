@@ -94,6 +94,7 @@ export function createDesktop(deps) {
   const sidechatFloatLayer = deps.sidechatFloatLayer || null
   const sidechatBubbleUi = deps.sidechatBubbleUi || null
   const sidechatActions = deps.sidechatActions || null
+  const heldPopoverUi = deps.heldPopoverUi || null
   const upstreamBoardFloatLayer = deps.upstreamBoardFloatLayer || null
   const upstreamDiagModal = deps.upstreamDiagModal || null
   const upstreamSelectionBar = deps.upstreamSelectionBar || null
@@ -1715,6 +1716,20 @@ export function createDesktop(deps) {
             onDeleteSingle: sidechatActions && sidechatActions.deleteSingle,
             onDeleteAll: sidechatActions && sidechatActions.confirmDeleteAll,
             onClose: sidechatActions && sidechatActions.closeHistoryMenu,
+          })
+        : null,
+      !managerOpen && heldPopoverUi && snapshot.heldPopover
+        ? h(heldPopoverUi.HeldPopoverHost, {
+            key: 'held-popover',
+            popover: snapshot.heldPopover,
+            items: snapshot.heldMessages,
+            undo: snapshot.heldUndo,
+          })
+        : null,
+      !managerOpen && heldPopoverUi && !snapshot.heldPopover && snapshot.heldUndo
+        ? h(heldPopoverUi.HeldUndoToastHost, {
+            key: 'held-undo-toast',
+            undo: snapshot.heldUndo,
           })
         : null,
       menuPres.mounted && menuPres.value

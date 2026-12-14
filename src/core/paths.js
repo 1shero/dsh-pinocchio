@@ -6,11 +6,16 @@
  * lower-case (Windows semantics). A drive root keeps its identity (`C:\` → `C:`),
  * so the root and a bare drive compare equal.
  */
-function pathComparisonKey(value) {
+export function normalizePathKey(value) {
   return String(value || '')
+    .trim()
     .replace(/[\\/]+/g, '\\')
     .replace(/\\+$/, '')
     .toLowerCase()
+}
+
+function pathComparisonKey(value) {
+  return normalizePathKey(value)
 }
 
 /** A drive root (`C:\`, `C:/`, `C:`), UNC share root (`\\server\share`), or POSIX root (`/`). */

@@ -7,9 +7,11 @@
  * gracefully degrade when `window` or `FileSystemEntry` APIs are absent.
  */
 
-export const AI_ATTACHMENT_MAX_BYTES = 8 * 1024 * 1024
+export const AI_ATTACHMENT_MAX_BYTES = 50 * 1024 * 1024
 export const IMAGE_EXTENSIONS = Object.freeze(['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'avif'])
 export const UPLOAD_ENDPOINT = '/api/pinocchio/upload'
+export const HELD_BLOB_ENDPOINT = '/api/pinocchio/held-blob'
+export const SESSION_UPLOAD_ENDPOINT = '/api/pinocchio/session-upload'
 
 function extOf(name) {
   const clean =
@@ -179,12 +181,16 @@ export async function collectDroppedFileItems(dataTransfer, globalObj = typeof w
 
 /**
  * Pure smart dispatcher for files/images dropped or pasted into the AI panel / composer:
- *   1. Images (including pasted screenshots without localPath) <= 8 MB -> `imageAttachments`
- *   2. Non-image items (or >8 MB images) with `localPath` -> `pathRefs` (`@` reference)
- *   3. Non-image items without `localPath` and <= 8 MB -> `fileAttachments`
- *   4. Items without `localPath` exceeding 8 MB -> `rejected`
+ *   1. Images (including pasted screenshots without localPath) <= Host maxImageBytes (default 50 MiB) -> `imageAttachments`
+ *   2. Non-image items (or oversized images) with `localPath` -> `pathRefs` (`@` reference)
+ *   3. Non-image items without `localPath` -> `fileAttachments` (DSH native: no generic file size cap)
+ *   4. Oversized images without `localPath` -> `rejected`
  */
-export function classifyAiDropItems(items) {
+export function classifyAiDropItems(items, options = {}) {
+  const maxImageBytes =
+    Number.isFinite(Number(options && options.maxImageBytes)) && Number(options.maxImageBytes) > 0
+      ? Math.floor(Number(options.maxImageBytes))
+      : AI_ATTACHMENT_MAX_BYTES
   const imageAttachments = []
   const fileAttachments = []
   const pathRefs = []
@@ -196,7 +202,7 @@ export function classifyAiDropItems(items) {
     const localPath = typeof raw.localPath === 'string' ? raw.localPath.trim() : ''
     const isImage = raw.isClipboardImage === true || isImageDescriptor(raw)
 
-    if (isImage && size <= AI_ATTACHMENT_MAX_BYTES) {
+    if (isImage && size <= maxImageBytes) {
       imageAttachments.push(raw)
       continue
     }
@@ -204,14 +210,15 @@ export function classifyAiDropItems(items) {
       pathRefs.push({ path: localPath, name: raw.name || localPath, dir: raw.dir === true })
       continue
     }
-    if (size <= AI_ATTACHMENT_MAX_BYTES) {
+    if (!isImage) {
       fileAttachments.push(raw)
       continue
     }
+    const maxMb = Math.round(maxImageBytes / (1024 * 1024))
     rejected.push({
-      name: raw.name || '文件',
+      name: raw.name || '图片',
       size,
-      reason: '超过 8MB 附件上限且无法读取本地路径',
+      reason: `图片超过 ${maxMb} MiB 上限且无法读取本地路径`,
     })
   }
 

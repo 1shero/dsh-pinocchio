@@ -24,18 +24,17 @@
 export const IMAGE_MEDIA_TYPES = Object.freeze(['image/png', 'image/jpeg', 'image/webp', 'image/gif'])
 
 /**
- * Client-side memory bounds. The Host's own defaults are much larger (50 MiB
- * per image, 20 images, 200 MiB per message); a browser composer must not hold
- * that much base64, so the effective limits are the intersection of these caps
- * and whatever the Host reports.
+ * Default image limits aligned with native `deepseek-harness`
+ * (`packages/attachment/attachment-local/src/index.ts`).
+ * Generic non-image files carry no client-side size or count cap (and allow
+ * 0-byte files), matching `AttachmentStore.saveFile` and `InputBar.tsx`.
  */
 export const CLIENT_IMAGE_LIMITS = Object.freeze({
-  maxImageBytes: 8 * 1024 * 1024,
-  maxImagesPerMessage: 4,
-  maxMessageImageBytes: 12 * 1024 * 1024,
-  maxFileBytes: 8 * 1024 * 1024,
-  maxFilesPerMessage: 4,
-  maxMessageFileBytes: 12 * 1024 * 1024,
+  maxImageBytes: 50 * 1024 * 1024,
+  maxImagesPerMessage: 20,
+  maxMessageImageBytes: 200 * 1024 * 1024,
+  maxImagePixels: 64_000_000,
+  maxImageDimension: 65_535,
 })
 
 /** Effective limits when the Host reports none (still bounded by the client). */
@@ -84,25 +83,17 @@ export function inferMediaType(name, declared) {
 }
 
 /**
- * Effective attachment limits: the Host's limits intersected with the client
- * memory caps. A Host media-type list only narrows the accepted formats.
+ * Effective image attachment limits: adopts Host `attachments.imageLimits`
+ * directly (no artificial client clamp), falling back to DSH native defaults
+ * when Host omits a field.
  * @param {object|null} host accepted Host `attachments.imageLimits` shape.
  * @returns {{maxImageBytes:number,maxImagesPerMessage:number,maxMessageImageBytes:number,mediaTypes:readonly string[]}}
  */
 export function resolveLimits(host) {
   const source = host && typeof host === 'object' ? host : {}
-  const maxImageBytes = Math.min(
-    positiveInteger(source.maxImageBytes) || CLIENT_IMAGE_LIMITS.maxImageBytes,
-    CLIENT_IMAGE_LIMITS.maxImageBytes,
-  )
-  const maxImagesPerMessage = Math.min(
-    positiveInteger(source.maxImagesPerMessage) || CLIENT_IMAGE_LIMITS.maxImagesPerMessage,
-    CLIENT_IMAGE_LIMITS.maxImagesPerMessage,
-  )
-  const maxMessageImageBytes = Math.min(
-    positiveInteger(source.maxMessageImageBytes) || CLIENT_IMAGE_LIMITS.maxMessageImageBytes,
-    CLIENT_IMAGE_LIMITS.maxMessageImageBytes,
-  )
+  const maxImageBytes = positiveInteger(source.maxImageBytes) || CLIENT_IMAGE_LIMITS.maxImageBytes
+  const maxImagesPerMessage = positiveInteger(source.maxImagesPerMessage) || CLIENT_IMAGE_LIMITS.maxImagesPerMessage
+  const maxMessageImageBytes = positiveInteger(source.maxMessageImageBytes) || CLIENT_IMAGE_LIMITS.maxMessageImageBytes
   let mediaTypes = IMAGE_MEDIA_TYPES
   if (Array.isArray(source.mediaTypes) && source.mediaTypes.length > 0) {
     const accepted = new Set(source.mediaTypes.map(normalizeMediaType))
@@ -196,9 +187,16 @@ function listSize(list) {
 
 /**
  * Validate one candidate against the list it would join.
- * @param {object} candidate `{name, mediaType, size, data}`
+ * Matches native `deepseek-harness` rules:
+ * - Only `kind === 'image'` entries count toward `maxImagesPerMessage`,
+ *   `maxImageBytes`, and `maxMessageImageBytes`.
+ * - Generic files (`kind === 'file'`) carry no size/count cap and accept
+ *   0-byte empty payloads.
+ * - Supports base64 (`data`), streaming `File`/`Blob` (`file`), or persisted
+ *   held blob references (`heldBlobId`).
+ * @param {object} candidate `{name, mediaType, size, data?, file?, heldBlobId?, fingerprint?}`
  * @param {object[]} list current attachments
- * @param {object} limits effective limits
+ * @param {object} limits effective image limits
  * @returns {{ok:boolean,code?:string,error?:string,candidate?:object}}
  */
 export function validateCandidate(candidate, list, limits) {
@@ -208,26 +206,25 @@ export function validateCandidate(candidate, list, limits) {
   const isImage = IMAGE_MEDIA_TYPES.indexOf(inferred) >= 0
   const mediaType = isImage ? inferred : inferred || 'application/octet-stream'
   const dataValue = typeof (candidate && candidate.data) === 'string' ? candidate.data : ''
-  if (isImage && !dataValue) {
+  const rawFile = candidate && candidate.file ? candidate.file : null
+  const heldBlobId = typeof (candidate && candidate.heldBlobId) === 'string' ? candidate.heldBlobId.trim() : ''
+  const hasStreamCarrier = Boolean(rawFile || heldBlobId)
+  if (isImage && !dataValue && !hasStreamCarrier) {
     return { ok: false, code: 'INVALID_IMAGE_DATA', error: '图片「' + name + '」内容为空或格式不可读' }
   }
   let size = Number(candidate && candidate.size)
   if (!Number.isFinite(size) || size < 0) size = Math.floor((dataValue.length * 3) / 4)
+  if (isImage && size <= 0) {
+    return { ok: false, code: 'INVALID_IMAGE_DATA', error: '图片「' + name + '」内容为空或格式不可读' }
+  }
   if (size < 0) {
-    return { ok: false, code: 'INVALID_FILE_DATA', error: '附件「' + name + '」内容为空' }
+    return { ok: false, code: 'INVALID_FILE_DATA', error: '附件「' + name + '」内容无效' }
   }
   if (isImage && limits.mediaTypes.indexOf(mediaType) < 0) {
     return { ok: false, code: 'UNSUPPORTED_TYPE', error: '图片「' + name + '」类型不支持（仅 PNG/JPEG/WebP/GIF）' }
   }
   if (!isImage && mediaType.indexOf('image/') === 0) {
     return { ok: false, code: 'UNSUPPORTED_TYPE', error: '图片「' + name + '」类型不支持（仅 PNG/JPEG/WebP/GIF）' }
-  }
-  if (!isImage && size > (limits.maxFileBytes || CLIENT_IMAGE_LIMITS.maxFileBytes)) {
-    return {
-      ok: false,
-      code: 'FILE_TOO_LARGE',
-      error: '附件「' + name + '」超过单个上限 ' + formatBytes(limits.maxFileBytes || CLIENT_IMAGE_LIMITS.maxFileBytes),
-    }
   }
   if (isImage && size > limits.maxImageBytes) {
     return {
@@ -236,45 +233,31 @@ export function validateCandidate(candidate, list, limits) {
       error: '图片「' + name + '」超过单张上限 ' + formatBytes(limits.maxImageBytes),
     }
   }
-  const fingerprint = fingerprintOf(mediaType, size, dataValue)
+  const declaredFp = typeof (candidate && candidate.fingerprint) === 'string' ? candidate.fingerprint.trim() : ''
+  const fingerprint =
+    declaredFp ||
+    (dataValue
+      ? fingerprintOf(mediaType, size, dataValue)
+      : heldBlobId
+        ? `${mediaType}:${size}:held:${heldBlobId}`
+        : `${mediaType}:${size}:${digestOf(name + ':' + (Number(candidate && candidate.lastModified) || 0))}`)
   if (current.some((entry) => entry && entry.fingerprint === fingerprint)) {
     return { ok: false, code: 'DUPLICATE_ATTACHMENT', error: '「' + name + '」已经在待发送列表里' }
   }
-  if (isImage && current.length >= limits.maxImagesPerMessage) {
-    return {
-      ok: false,
-      code: 'TOO_MANY_IMAGES',
-      error: '一条消息最多附加 ' + limits.maxImagesPerMessage + ' 张图片',
-    }
-  }
-  if (
-    !isImage &&
-    current.filter((entry) => entry && entry.kind === 'file').length >=
-      (limits.maxFilesPerMessage || CLIENT_IMAGE_LIMITS.maxFilesPerMessage)
-  ) {
-    return {
-      ok: false,
-      code: 'TOO_MANY_FILES',
-      error: '一条消息最多附加 ' + (limits.maxFilesPerMessage || CLIENT_IMAGE_LIMITS.maxFilesPerMessage) + ' 个文件',
-    }
-  }
-  if (isImage && listSize(current) + size > limits.maxMessageImageBytes) {
-    return {
-      ok: false,
-      code: 'IMAGES_TOO_LARGE',
-      error: '图片合计超过 ' + formatBytes(limits.maxMessageImageBytes) + ' 上限',
-    }
-  }
-  if (!isImage) {
-    const files = current.filter((entry) => entry && entry.kind === 'file')
-    if (listSize(files) + size > (limits.maxMessageFileBytes || CLIENT_IMAGE_LIMITS.maxMessageFileBytes)) {
+  if (isImage) {
+    const currentImages = current.filter((entry) => entry && entry.kind !== 'file')
+    if (currentImages.length >= limits.maxImagesPerMessage) {
       return {
         ok: false,
-        code: 'FILES_TOO_LARGE',
-        error:
-          '附件合计超过 ' +
-          formatBytes(limits.maxMessageFileBytes || CLIENT_IMAGE_LIMITS.maxMessageFileBytes) +
-          ' 上限',
+        code: 'TOO_MANY_IMAGES',
+        error: '一条消息最多附加 ' + limits.maxImagesPerMessage + ' 张图片',
+      }
+    }
+    if (listSize(currentImages) + size > limits.maxMessageImageBytes) {
+      return {
+        ok: false,
+        code: 'IMAGES_TOO_LARGE',
+        error: '图片合计超过 ' + formatBytes(limits.maxMessageImageBytes) + ' 上限',
       }
     }
   }
@@ -286,8 +269,10 @@ export function validateCandidate(candidate, list, limits) {
       mediaType,
       size,
       data: dataValue,
+      ...(rawFile ? { file: rawFile } : {}),
+      ...(heldBlobId ? { heldBlobId } : {}),
       fingerprint,
-      digest: digestOf(dataValue),
+      digest: dataValue ? digestOf(dataValue) : '',
     },
   }
 }
@@ -390,6 +375,7 @@ export function applyUploadResult(list, id, result) {
       image: result && result.image && typeof result.image === 'object' ? result.image : null,
       error: '',
       data: '',
+      file: null,
     })
   })
 }

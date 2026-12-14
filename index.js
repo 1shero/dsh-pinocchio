@@ -72,6 +72,7 @@ import { createAiPhaseService } from './lib/ai-phase-service.js'
 import { createAiTurnDiffService } from './lib/ai-turn-diff.js'
 import { createAiTurnSearchService } from './lib/ai-turn-search.js'
 import { createAiSidechatStore, createAiSidechatService } from './lib/ai-sidechat-store.js'
+import { createAiHeldStore } from './lib/ai-held-store.js'
 import { createOrphanSessionPatrol, safeRemoveDisposableRunDir } from './lib/orphan-session-patrol.js'
 import { allHiddenInternalRoots, createInternalWorkspaceManager, isAnyInternalPath } from './lib/internal-workspaces.js'
 import { pickDirectory } from './lib/folder-picker.js'
@@ -193,12 +194,14 @@ function attachmentCapability() {
       : null
   const upload = Boolean(uploads && typeof uploads.uploadImageStream === 'function')
   const fileUpload = Boolean(uploads && typeof uploads.upload === 'function')
+  const fileStream = Boolean(uploads && typeof uploads.uploadStream === 'function')
   const prompt = Boolean(controller && typeof controller.prompt === 'function')
   return {
     available: upload && prompt && Boolean(limits),
     upload,
     fileUpload,
-    files: fileUpload && prompt,
+    fileStream,
+    files: (fileStream || fileUpload) && prompt,
     prompt,
     limits,
   }
@@ -1390,6 +1393,15 @@ let sessionTransferService = null
 
 const aiSidechatStore = createAiSidechatStore({
   dataDir: DATA_DIR,
+  onLog: (event) => appendLog(event),
+})
+
+const aiHeldStore = createAiHeldStore({
+  dataDir: DATA_DIR,
+  getImageLimits: () => {
+    const cap = attachmentCapability()
+    return cap && cap.limits ? cap.limits : null
+  },
   onLog: (event) => appendLog(event),
 })
 
@@ -4172,6 +4184,128 @@ async function dispatch(action, payload) {
         all: body.all === true,
       })
     }
+    case 'aiHeldList': {
+      if (!aiActive()) return { ok: true, revision: 0, items: [], disabled: true }
+      return aiHeldStore.list(body)
+    }
+    case 'aiHeldCreate': {
+      if (!aiActive()) return { ok: false, disabled: true, error: 'AI 面板组件未启用' }
+      return aiHeldStore.create({
+        text: body.text,
+        references: body.references,
+        blobRefs: body.blobRefs,
+        attachments: body.attachments,
+        sessionId: body.sessionId,
+        sessionTitle: body.sessionTitle,
+        workspacePath: body.workspacePath,
+        workspaceTitle: body.workspaceTitle,
+        pinned: body.pinned === true,
+      })
+    }
+    case 'aiHeldUpdate': {
+      if (!aiActive()) return { ok: false, disabled: true, error: 'AI 面板组件未启用' }
+      return aiHeldStore.update({
+        id: body.id,
+        text: body.text,
+        references: body.references,
+        keepAttachmentIds: body.keepAttachmentIds,
+        addBlobRefs: body.addBlobRefs,
+        addAttachments: body.addAttachments,
+        pinned: body.pinned,
+        sessionId: body.sessionId,
+        sessionTitle: body.sessionTitle,
+        workspacePath: body.workspacePath,
+        workspaceTitle: body.workspaceTitle,
+      })
+    }
+    case 'aiHeldDelete': {
+      if (!aiActive()) return { ok: false, disabled: true, error: 'AI 面板组件未启用' }
+      return aiHeldStore.remove({
+        id: body.id,
+        soft: body.soft !== false,
+      })
+    }
+    case 'aiHeldRestore': {
+      if (!aiActive()) return { ok: false, disabled: true, error: 'AI 面板组件未启用' }
+      return aiHeldStore.restore({
+        id: body.id,
+        undoToken: body.undoToken,
+      })
+    }
+    case 'aiHeldStageForSession': {
+      if (!aiActive()) return { ok: false, disabled: true, error: 'AI 面板组件未启用' }
+      const itemId = String(body.id || '').trim()
+      const sessionId = String(body.sessionId || '').trim()
+      if (!itemId || !sessionId) throw new Error('缺少待发条目 id 或 sessionId')
+      const item = aiHeldStore.get(itemId)
+      if (!item) throw new Error('待发消息不存在或已被移除')
+      const attachments = Array.isArray(item.attachments) ? item.attachments : []
+      if (attachments.length === 0) return { ok: true, id: itemId, receipts: [] }
+      const uploads = hostGet('fileUploads')
+      const receipts = []
+      for (const att of attachments) {
+        const resolved = await aiHeldStore.resolveBlobFile(att.blobId)
+        const isImage = att.kind === 'image'
+        if (isImage) {
+          if (!uploads || typeof uploads.uploadImageStream !== 'function') {
+            throw new Error('宿主没有可用的图片上传服务（fileUploads.uploadImageStream）')
+          }
+          const value = await uploads.uploadImageStream({
+            sessionId,
+            data: fs.createReadStream(resolved.file),
+            mediaType: resolved.mime,
+            ...(resolved.name ? { name: resolved.name } : {}),
+          })
+          if (!value || !value.receiptId) throw new Error('Host 没有返回图片上传收据')
+          receipts.push({
+            blobId: att.blobId,
+            kind: 'image',
+            receiptId: String(value.receiptId),
+            name: resolved.name,
+            size: resolved.size,
+            image: value.image || null,
+          })
+        } else {
+          if (!uploads || (typeof uploads.uploadStream !== 'function' && typeof uploads.upload !== 'function')) {
+            throw new Error('宿主没有可用的文件上传服务（fileUploads.uploadStream / upload）')
+          }
+          let value
+          if (typeof uploads.uploadStream === 'function') {
+            value = await uploads.uploadStream({
+              sessionId,
+              data: fs.createReadStream(resolved.file),
+              ...(resolved.name ? { name: resolved.name } : {}),
+            })
+          } else {
+            const agent = await hostAgentForSession(sessionId)
+            if (!agent) throw new Error('会话没有可用的 live agent')
+            const rawBytes = await rawFsp.readFile(resolved.file)
+            value = await uploads.upload(
+              agent,
+              {
+                data: rawBytes.toString('base64'),
+                ...(resolved.name ? { name: resolved.name } : {}),
+              },
+              new AbortController().signal,
+            )
+          }
+          if (!value || !value.receiptId) throw new Error('Host 没有返回文件上传收据')
+          receipts.push({
+            blobId: att.blobId,
+            kind: 'file',
+            receiptId: String(value.receiptId),
+            name: resolved.name,
+            size: resolved.size,
+            file: value.file || null,
+          })
+        }
+      }
+      return { ok: true, id: itemId, receipts }
+    }
+    case 'aiHeldCheckRefs': {
+      if (!aiActive()) return { ok: true, exists: {}, disabled: true }
+      return aiHeldStore.checkRefPaths(body.paths)
+    }
     case 'orphanSessionPatrolScan': {
       if (!workspaceManagerActive()) return { ok: false, disabled: true, error: '工作区总管组件未启用' }
       if (!orphanSessionPatrol) throw new Error('孤儿会话巡查服务未就绪')
@@ -4861,6 +4995,7 @@ function activate(
   startWorkspacePump()
   reportModelSelectionShape()
   reportProtocolStatus()
+  aiHeldStore.sweepOrphanBlobs().catch(() => {})
   const pumpSweepTimer = setInterval(() => sweepPumps(), 60_000)
   if (typeof pumpSweepTimer.unref === 'function') pumpSweepTimer.unref()
 
@@ -4998,6 +5133,11 @@ function activate(
       if (notificationStore === notificationStoreForActivation) notificationStore = null
     }
     try {
+      aiHeldStore.dispose()
+    } catch {
+      /* Best effort. */
+    }
+    try {
       dirWatchService.dispose()
     } catch {
       /* Best effort. */
@@ -5010,6 +5150,59 @@ function activate(
       appendLog,
       handle,
       resolveWallpaper: (id) => wallpaperStore.resolveFile(id),
+      saveHeldBlob: (opts) => {
+        if (!aiActive()) throw Object.assign(new Error('AI 面板组件未启用'), { code: 'EBADREQ' })
+        return aiHeldStore.saveBlobStream(opts)
+      },
+      resolveHeldBlob: (id) => aiHeldStore.resolveBlobFile(id),
+      uploadSessionStream: async ({ sessionId, name, mediaType, kind, stream }) => {
+        const uploads = hostGet('fileUploads')
+        const cleanMedia = String(mediaType || '')
+          .trim()
+          .toLowerCase()
+        const isImage = kind === 'image' || cleanMedia.startsWith('image/')
+        if (isImage) {
+          if (!uploads || typeof uploads.uploadImageStream !== 'function') {
+            throw new Error('宿主没有可用的图片上传服务（fileUploads.uploadImageStream）')
+          }
+          const value = await uploads.uploadImageStream({
+            sessionId,
+            data: stream,
+            mediaType: cleanMedia === 'image/jpg' ? 'image/jpeg' : cleanMedia,
+            ...(name ? { name: String(name) } : {}),
+          })
+          if (!value || !value.receiptId) throw new Error('Host 没有返回图片上传收据')
+          return { receiptId: String(value.receiptId), image: value.image || null }
+        }
+        if (!uploads || (typeof uploads.uploadStream !== 'function' && typeof uploads.upload !== 'function')) {
+          throw new Error('宿主没有可用的文件上传服务（fileUploads.uploadStream / upload）')
+        }
+        if (typeof uploads.uploadStream === 'function') {
+          const value = await uploads.uploadStream({
+            sessionId,
+            data: stream,
+            ...(name ? { name: String(name) } : {}),
+          })
+          if (!value || !value.receiptId) throw new Error('Host 没有返回文件上传收据')
+          return { receiptId: String(value.receiptId), file: value.file || null }
+        }
+        const chunks = []
+        for await (const chunk of stream) {
+          chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
+        }
+        const agent = await hostAgentForSession(sessionId)
+        if (!agent) throw new Error('会话没有可用的 live agent')
+        const value = await uploads.upload(
+          agent,
+          {
+            data: Buffer.concat(chunks).toString('base64'),
+            ...(name ? { name: String(name) } : {}),
+          },
+          new AbortController().signal,
+        )
+        if (!value || !value.receiptId) throw new Error('Host 没有返回文件上传收据')
+        return { receiptId: String(value.receiptId), file: value.file || null }
+      },
       beforeOverwrite: (paths) => prepareToasterFileMutation(paths),
       beginWrite: (dirs) => beginToasterInAppWrite(dirs),
       endWrite: (dirs) => endToasterInAppWrite(dirs),

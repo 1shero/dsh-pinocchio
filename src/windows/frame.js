@@ -184,6 +184,9 @@ export function createWindowFrame(deps) {
   const sendQueuedNow = typeof deps.sendQueuedNow === 'function' ? deps.sendQueuedNow : null
   const editQueued = typeof deps.editQueued === 'function' ? deps.editQueued : null
   const sidechatUi = deps.sidechatUi || null
+  const heldUi = deps.heldUi || null
+  const getHeldCapsuleProps = typeof deps.getHeldCapsuleProps === 'function' ? deps.getHeldCapsuleProps : null
+  const onStashHeld = typeof deps.onStashHeld === 'function' ? deps.onStashHeld : null
   const onOpenSidechatBubble = typeof deps.onOpenSidechatBubble === 'function' ? deps.onOpenSidechatBubble : null
   const onOpenSidechatHistoryMenu =
     typeof deps.onOpenSidechatHistoryMenu === 'function' ? deps.onOpenSidechatHistoryMenu : null
@@ -239,6 +242,7 @@ export function createWindowFrame(deps) {
     setTip,
     setWindowInput,
     submitWindowInput,
+    onStashHeld,
     stopWindow,
     addAttachments,
     removeAttachment,
@@ -729,7 +733,7 @@ export function createWindowFrame(deps) {
     const activeSessionIdForComposer = String(activeAiForComposer.sessionId || '')
     const archivedIdsForComposer = Array.isArray(getState().archivedIds) ? getState().archivedIds : []
     const isArchivedForComposer = Boolean(
-      aiVisible && activeSessionIdForComposer && archivedIdsForComposer.includes(activeSessionIdForComposer),
+      activeSessionIdForComposer && archivedIdsForComposer.includes(activeSessionIdForComposer),
     )
     const phaseChaptersEnabledForComposer = !(
       getState().settings &&
@@ -784,7 +788,19 @@ export function createWindowFrame(deps) {
             },
           })
         : null
-    const sidechatFloatingEntry = phaseIncFloatingBtn || sidechatBtnNode ? [phaseIncFloatingBtn, sidechatBtnNode] : null
+    const heldCapsule =
+      showAiSessionChrome && heldUi && typeof heldUi.HeldEntryButton === 'function' && getHeldCapsuleProps
+        ? getHeldCapsuleProps({
+            win,
+            activeSessionId: activeSessionIdForComposer,
+            isArchived: isArchivedForComposer,
+            inputText: String(view.input || ''),
+            composerState,
+          })
+        : null
+    const heldBtnNode = heldCapsule ? h(heldUi.HeldEntryButton, Object.assign({ key: 'held-btn' }, heldCapsule)) : null
+    const sidechatFloatingNodes = [phaseIncFloatingBtn, sidechatBtnNode, heldBtnNode].filter(Boolean)
+    const sidechatFloatingEntry = sidechatFloatingNodes.length > 0 ? sidechatFloatingNodes : null
     const composerBar = composerBarApi.useComposerBar({
       enabled: showAiSessionChrome,
       targetId: win.id,
@@ -798,6 +814,8 @@ export function createWindowFrame(deps) {
       compactComposer,
       widthKey: win.w,
       floatingEntry: sidechatFloatingEntry,
+      hasSessionTabs: showAiSessionChrome,
+      onStashHeld,
     })
     const effectiveToolbarWidth = measuredToolbarW > 0 ? measuredToolbarW : filesPanelWidth
     const toolbarResponsive = computeToolbarResponsive({

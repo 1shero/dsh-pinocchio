@@ -10,7 +10,6 @@
 // `boot()`'s `info` probe returns, and window state is read through injected
 // accessors.
 import {
-  CLIENT_IMAGE_LIMITS,
   IMAGE_MEDIA_TYPES,
   addCandidates,
   applyUploadResult,
@@ -25,6 +24,7 @@ import {
   setAttachmentStatus,
   validateCandidate,
 } from './attachments.js'
+import { HELD_BLOB_ENDPOINT, SESSION_UPLOAD_ENDPOINT } from '../files/external-drop.js'
 
 /**
  * @param {object} deps
@@ -48,6 +48,43 @@ export function createComposerAttachments(deps) {
   // actions: the composer is built before boot()'s `info` probe returns. It
   // reports the real Host upload channel and its image limits, never a guess.
   const attachmentInfo = typeof config.attachmentInfo === 'function' ? config.attachmentInfo : () => null
+  const streamUploadEnabled = config.streamUpload === true
+  const fetchImpl =
+    typeof config.fetchImpl === 'function' ? config.fetchImpl : typeof fetch === 'function' ? fetch : null
+
+  async function defaultUploadSessionStream({ sessionId, name, mediaType, kind, body }) {
+    if (!fetchImpl) throw new Error('当前环境不支持流式上传')
+    const qs = new URLSearchParams({
+      sessionId: String(sessionId || ''),
+      name: String(name || '附件'),
+      kind: kind === 'image' ? 'image' : 'file',
+    })
+    if (kind === 'image' && mediaType) qs.set('mediaType', String(mediaType))
+    const res = await fetchImpl(`${SESSION_UPLOAD_ENDPOINT}?${qs.toString()}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/octet-stream' },
+      body,
+    })
+    const json = await res.json().catch(() => null)
+    if (!res.ok || !json || json.ok === false) {
+      throw new Error((json && json.error) || `附件上传失败 (${res.status})`)
+    }
+    return json.value
+  }
+  const uploadSessionStream =
+    typeof config.uploadSessionStream === 'function'
+      ? config.uploadSessionStream
+      : streamUploadEnabled && fetchImpl
+        ? defaultUploadSessionStream
+        : null
+
+  function canUploadKind(capability, isImage) {
+    if (!capability) return false
+    if (isImage) return capability.available === true
+    // Legacy test stubs omit `files` when mocking `available: true`; real Host
+    // always sends an explicit boolean `files`.
+    return capability.files !== false && (capability.files === true || capability.available === true)
+  }
 
   function attachmentCapability() {
     let value = null
@@ -148,14 +185,32 @@ export function createComposerAttachments(deps) {
     const current = attachmentListOf(win)
     const candidates = []
     const rejected = []
-    // A provisional list lets each read be judged against the files already
-    // accepted from this same pick. Duplicates never consume a slot or bytes.
+    // Provisional list tracks accepted images in this pick so count/bytes/dedupe stay accurate.
     let working = current.slice()
-    let workingBytes = current.reduce((sum, entry) => sum + (Number(entry && entry.size) || 0), 0)
+    let workingImageCount = current.filter((entry) => entry && entry.kind !== 'file').length
+    let workingImageBytes = current
+      .filter((entry) => entry && entry.kind !== 'file')
+      .reduce((sum, entry) => sum + (Number(entry && entry.size) || 0), 0)
     for (const file of picked) {
       const name = String((file && file.name) || '附件')
       const mediaType = inferMediaType(name, file && file.type)
-      const isImage = mediaType.indexOf('image/') === 0
+      const isImage = IMAGE_MEDIA_TYPES.indexOf(mediaType) >= 0
+      if (!isImage && mediaType.indexOf('image/') === 0) {
+        rejected.push({
+          name,
+          code: 'UNSUPPORTED_TYPE',
+          error: '图片「' + name + '」类型不支持（仅 PNG/JPEG/WebP/GIF）',
+        })
+        continue
+      }
+      if (!canUploadKind(capability, isImage)) {
+        rejected.push({
+          name,
+          code: 'UPLOAD_UNAVAILABLE',
+          error: isImage ? '宿主没有可用的图片上传通道' : '宿主没有可用的文件上传通道',
+        })
+        continue
+      }
       if (isImage && limits.mediaTypes.indexOf(mediaType) < 0) {
         rejected.push({
           name,
@@ -165,49 +220,44 @@ export function createComposerAttachments(deps) {
         continue
       }
       const size = Number(file && file.size) || 0
-      const maxBytes = isImage ? limits.maxImageBytes : limits.maxFileBytes || CLIENT_IMAGE_LIMITS.maxFileBytes
-      if (size > maxBytes) {
+      if (isImage && size > limits.maxImageBytes) {
         rejected.push({
           name,
-          code: isImage ? 'IMAGE_TOO_LARGE' : 'FILE_TOO_LARGE',
-          error:
-            (isImage ? '图片「' + name + '」超过单张上限 ' : '附件「' + name + '」超过单个上限 ') +
-            formatBytes(maxBytes),
+          code: 'IMAGE_TOO_LARGE',
+          error: '图片「' + name + '」超过单张上限 ' + formatBytes(limits.maxImageBytes),
         })
         continue
       }
-      const maxCount = isImage
-        ? limits.maxImagesPerMessage
-        : limits.maxFilesPerMessage || CLIENT_IMAGE_LIMITS.maxFilesPerMessage
-      const fileCount = working.filter((entry) => entry && entry.kind === 'file').length
-      if (isImage ? working.length >= maxCount : fileCount >= maxCount) {
+      if (isImage && workingImageCount >= limits.maxImagesPerMessage) {
         rejected.push({
           name,
-          code: isImage ? 'TOO_MANY_IMAGES' : 'TOO_MANY_FILES',
-          error: isImage ? '一条消息最多附加 ' + maxCount + ' 张图片' : '一条消息最多附加 ' + maxCount + ' 个文件',
+          code: 'TOO_MANY_IMAGES',
+          error: '一条消息最多附加 ' + limits.maxImagesPerMessage + ' 张图片',
         })
         continue
       }
-      const maxTotal = isImage
-        ? limits.maxMessageImageBytes
-        : limits.maxMessageFileBytes || CLIENT_IMAGE_LIMITS.maxMessageFileBytes
-      const usedBytes = isImage
-        ? workingBytes
-        : working
-            .filter((entry) => entry && entry.kind === 'file')
-            .reduce((sum, entry) => sum + (Number(entry && entry.size) || 0), 0)
-      if (usedBytes + size > maxTotal) {
+      if (isImage && workingImageBytes + size > limits.maxMessageImageBytes) {
         rejected.push({
           name,
-          code: isImage ? 'IMAGES_TOO_LARGE' : 'FILES_TOO_LARGE',
-          error: '附件合计超过 ' + formatBytes(maxTotal) + ' 上限',
+          code: 'IMAGES_TOO_LARGE',
+          error: '图片合计超过 ' + formatBytes(limits.maxMessageImageBytes) + ' 上限',
         })
         continue
       }
       try {
-        const candidate = await readAttachmentFile(file)
-        // The re-check catches a duplicate (no slot/bytes) and the real byte
-        // length differing from the declared `File.size`.
+        const useRawBlob = Boolean(uploadSessionStream) && typeof Blob !== 'undefined' && file instanceof Blob
+        const candidate = useRawBlob
+          ? {
+              kind: isImage ? 'image' : 'file',
+              name,
+              mediaType: isImage ? mediaType : mediaType || 'application/octet-stream',
+              size,
+              lastModified: Number(file.lastModified) || 0,
+              data: '',
+              file,
+            }
+          : await readAttachmentFile(file)
+        // The re-check catches duplicates and real byte lengths differing from declared `File.size`.
         const verdict = validateCandidate(candidate, working, limits)
         if (!verdict.ok) {
           rejected.push({ name, code: verdict.code, error: verdict.error })
@@ -217,15 +267,21 @@ export function createComposerAttachments(deps) {
         working = working.concat([
           {
             id: verdict.candidate.fingerprint,
+            kind: verdict.candidate.kind,
+            fingerprint: verdict.candidate.fingerprint,
             size: verdict.candidate.size,
           },
         ])
-        workingBytes += verdict.candidate.size
+        if (verdict.candidate.kind !== 'file') {
+          workingImageCount += 1
+          workingImageBytes += verdict.candidate.size
+        }
       } catch (error) {
         rejected.push({
           name,
           code: 'READ_FAILED',
-          error: '读取图片「' + name + '」失败：' + String((error && error.message) || error),
+          error:
+            (isImage ? '读取图片「' : '读取文件「') + name + '」失败：' + String((error && error.message) || error),
         })
       }
     }
@@ -274,6 +330,17 @@ export function createComposerAttachments(deps) {
    * entered the model context when it did not.
    */
   async function preparePromptContent(id, sessionId, text, options = {}) {
+    const touchComposer = options && options.touchComposer !== false
+    if (Array.isArray(options && options.preStagedReceipts)) {
+      const staged = options.preStagedReceipts.map((r) => ({
+        kind: r.kind === 'file' ? 'file' : 'image',
+        name: String(r.name || '附件'),
+        receiptId: String(r.receiptId || ''),
+      }))
+      const built = buildPromptContent(staged, text)
+      if (!built.ok) throw new Error(built.error)
+      return built.content
+    }
     const snapshotList = Array.isArray(options && options.snapshotAttachments) ? options.snapshotAttachments : null
     let attachments = snapshotList ? snapshotList : attachmentListOf(windowById(id) || {})
     const syncSnapshot = () => {
@@ -291,43 +358,65 @@ export function createComposerAttachments(deps) {
         throw failWithAttachments(failure)
       }
       const limits = resolveLimits(capability.limits)
-      // Index loop, not for...of: replacing `attachments` after each upload
-      // lets the earlier base64 payloads be collected instead of pinning the
-      // whole snapshot for the length of the send.
       for (let index = 0; index < attachments.length; index += 1) {
         const source = attachments[index]
         if (source.receiptId) continue
-        if (!source.data) {
+        const isImage = source.kind === 'image' || IMAGE_MEDIA_TYPES.indexOf(source.mediaType) >= 0
+        if (!canUploadKind(capability, isImage)) {
+          const failure = new Error(isImage ? '宿主没有可用的图片上传通道' : '宿主没有可用的文件上传通道')
+          failure.blocked = true
+          failure.attachmentId = source.id
+          throw failWithAttachments(failure)
+        }
+        const hasValidZeroFile = !isImage && Number(source.size) === 0 && typeof source.data === 'string'
+        const hasStreamOrHeld = Boolean(source.file || source.heldBlobId)
+        if (!source.data && !hasValidZeroFile && !hasStreamOrHeld) {
           const failure = new Error('附件「' + source.name + '」的本地数据已释放，请重新选择')
           failure.attachmentId = source.id
           throw failWithAttachments(failure)
         }
-        const isImage = source.kind === 'image' || IMAGE_MEDIA_TYPES.indexOf(source.mediaType) >= 0
-        const maxBytes = isImage ? limits.maxImageBytes : limits.maxFileBytes
-        if (source.size > maxBytes) {
-          const failure = new Error('附件「' + source.name + '」超过单个上限 ' + formatBytes(maxBytes))
+        if (isImage && source.size > limits.maxImageBytes) {
+          const failure = new Error('图片「' + source.name + '」超过单张上限 ' + formatBytes(limits.maxImageBytes))
           failure.attachmentId = source.id
           throw failWithAttachments(failure)
         }
-        // Show the real in-flight state before awaiting the Host.
         attachments = setAttachmentStatus(attachments, source.id, 'uploading', { error: '' })
         syncSnapshot()
-        patchAttachmentEntry(id, sessionId, source.id, { status: 'uploading', error: '' })
+        if (touchComposer) patchAttachmentEntry(id, sessionId, source.id, { status: 'uploading', error: '' })
         let value
         try {
-          value = await rpc(isImage ? 'sessionUploadImage' : 'sessionUploadFile', {
-            sessionId,
-            name: source.name,
-            ...(isImage ? { mediaType: source.mediaType } : {}),
-            data: source.data,
-          })
+          let uploadBody = source.file || null
+          if (!uploadBody && source.heldBlobId && fetchImpl) {
+            const resp = await fetchImpl(`${HELD_BLOB_ENDPOINT}?id=${encodeURIComponent(source.heldBlobId)}`)
+            if (!resp.ok) throw new Error(`读取已暂存附件失败 (${resp.status})`)
+            uploadBody = await resp.blob()
+          }
+          if (uploadBody && uploadSessionStream) {
+            value = await uploadSessionStream({
+              sessionId,
+              name: source.name,
+              mediaType: source.mediaType,
+              kind: isImage ? 'image' : 'file',
+              body: uploadBody,
+            })
+          } else {
+            let encoded = typeof source.data === 'string' ? source.data : ''
+            if (!encoded && uploadBody && typeof uploadBody.arrayBuffer === 'function') {
+              const read = await readAttachmentFile(uploadBody)
+              encoded = read.data
+            }
+            value = await rpc(isImage ? 'sessionUploadImage' : 'sessionUploadFile', {
+              sessionId,
+              name: source.name,
+              ...(isImage ? { mediaType: source.mediaType } : {}),
+              data: encoded,
+            })
+          }
         } catch (error) {
           const failure = new Error(describeAttachmentError(describeError(error)))
           failure.attachmentId = source.id
           throw failWithAttachments(failure)
         }
-        // A reply without a receipt is not an upload: the Host never confirmed
-        // that a durable attachment exists, so the prompt must not be sent.
         if (!value || typeof value.receiptId !== 'string' || !value.receiptId) {
           const failure = new Error('宿主没有确认附件上传（缺少 receiptId），附件没有进入模型上下文')
           failure.attachmentId = source.id
@@ -335,13 +424,16 @@ export function createComposerAttachments(deps) {
         }
         attachments = applyUploadResult(attachments, source.id, value)
         syncSnapshot()
-        patchAttachmentEntry(id, sessionId, source.id, {
-          status: 'uploaded',
-          receiptId: String(value.receiptId),
-          image: value.image && typeof value.image === 'object' ? value.image : null,
-          error: '',
-          data: '',
-        })
+        if (touchComposer) {
+          patchAttachmentEntry(id, sessionId, source.id, {
+            status: 'uploaded',
+            receiptId: String(value.receiptId),
+            image: value.image && typeof value.image === 'object' ? value.image : null,
+            error: '',
+            data: '',
+            file: null,
+          })
+        }
       }
     }
     const built = buildPromptContent(attachments, text)
