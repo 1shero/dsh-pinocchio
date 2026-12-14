@@ -167,6 +167,11 @@ await run('Review Focus #4: fixed 3-day buckets anchored to todayIso across scro
   assert.ok(win.rangeStartMs < win.rangeEndMs)
   assert.ok(win.monthStartMs <= win.rangeStartMs)
   assert.ok(win.monthEndMs >= win.rangeEndMs)
+  // monthStartMs..monthEndMs must span the full buffered getAgendaDates (-21d..+35d), not just 42-day mini-month grid
+  const expectedStartMs = new Date(2026, 10, 10, 0, 0, 0, 0).getTime() // 2026-11-10
+  const expectedEndMs = new Date(2027, 1, 5, 0, 0, 0, 0).getTime() - 1 // 2027-02-04 23:59:59.999
+  assert.equal(win.monthStartMs, expectedStartMs, 'monthStartMs must align to full agenda leading buffer (2026-11-10)')
+  assert.equal(win.monthEndMs, expectedEndMs, 'monthEndMs must align to full agenda trailing buffer (2027-02-04)')
 })
 
 await run('Review Focus #3: getActiveWorkspaceIdsInWindow ignores workspace checkbox visibility', async () => {

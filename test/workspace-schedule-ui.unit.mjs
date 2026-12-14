@@ -1016,8 +1016,9 @@ await run(
     const orgBtnRunning = walk(tree).find((n) => n.props['data-fm-sched-action'] === 'organize-phases')
     assert.ok(textOf(orgBtnRunning).includes('第 2/4 段'))
 
-    // 3. Clicking cancel calls aiPhaseOrganizeCancel
+    // 3. Clicking cancel calls aiPhaseOrganizeCancel & settles to cancelled on success
     cancelBtn.props.onClick()
+    await Promise.resolve()
     await Promise.resolve()
     tree = renderNow()
     assert.ok(
@@ -1025,7 +1026,7 @@ await run(
       'cancel button must invoke aiPhaseOrganizeCancel',
     )
 
-    // 4. Clicking organize on 544-turn raw session sends scope: 'all' (full unorganized history) & allowTailCap: true
+    // 4. Clicking organize on 544-turn raw session delegates cross-month detection to Host via scope: 'full-unorganized' & allowTailCap: true
     runningStatus = {
       status: 'done',
       addedCount: 6,
@@ -1039,7 +1040,12 @@ await run(
     tree = renderNow()
     const orgCall = rpcCalls.find((c) => c.action === 'aiPhaseOrganizeHistory')
     assert.ok(orgCall, 'must invoke aiPhaseOrganizeHistory')
-    assert.equal(orgCall.payload.scope, 'all', 'must organize entire unorganized history (scope: all)')
+    assert.equal(
+      orgCall.payload.scope,
+      'full-unorganized',
+      'raw block must delegate cross-month existing-phase detection to Host via scope: full-unorganized',
+    )
+    assert.equal(orgCall.payload.fromTurn, 1, 'raw block must pass fromTurn hint')
     assert.equal(orgCall.payload.allowTailCap, true, 'archived session must pass allowTailCap: true')
     const msgNode = walk(tree).find((n) => hasClass(n, 'fm-sched-pop-org-msg'))
     assert.ok(msgNode && textOf(msgNode).includes('并同步至 15 个关联 fork'))
@@ -1212,12 +1218,23 @@ await run(
     const moreBtn = walk(denseCard).find((n) => hasClass(n, 'fm-sched-ch-more'))
     assert.ok(moreBtn && textOf(moreBtn).includes('+ 其余'), 'dense card must render + 其余 N 个章节 overflow row')
 
-    // Hovering a chapter row displays A2-style floating tooltip, mouseLeave clears it
+    // Hovering a chapter row displays A2-style floating tooltip; onMouseMove mutates DOM ref directly without setState!
     const firstDenseRow = walk(denseCard).find((n) => n.props['data-fm-sched-block-id'] === 'd-1')
     firstDenseRow.props.onMouseEnter({ clientX: 420, clientY: 240 })
     tree = renderNow()
     const tipNode = walk(tree).find((n) => hasClass(n, 'fm-sched-ch-tip'))
     assert.ok(tipNode && textOf(tipNode).includes('第1章标题') && textOf(tipNode).includes('第1章复盘摘要'))
+    const fakeTipEl = { style: { left: tipNode.props.style.left, top: tipNode.props.style.top } }
+    tipNode.props.ref.current = fakeTipEl
+    const leftBeforeMove = fakeTipEl.style.left
+    walk(tree)
+      .find((n) => n.props['data-fm-sched-block-id'] === 'd-1')
+      .props.onMouseMove({ clientX: 520, clientY: 310 })
+    assert.notEqual(
+      fakeTipEl.style.left,
+      leftBeforeMove,
+      'onMouseMove must directly mutate chapterTipRef.current.style without calling setState',
+    )
     walk(tree)
       .find((n) => n.props['data-fm-sched-block-id'] === 'd-1')
       .props.onMouseLeave()
@@ -1269,6 +1286,217 @@ await run(
     assert.equal(popEl.props.style.left, '258px', 'popover must anchor right beside left agenda item (248 + 10px gap)')
 
     fakeReact.dispose()
+  },
+)
+
+await run(
+  'Review fixes: cancelOrganizePhases surfaces RPC failure cleanly, onMouseMove does zero setState, & mini-prev re-pins day 1 after async blocks shift offsets',
+  async () => {
+    // 1. Cancel RPC failure must surface error instead of falsely reporting cancelled
+    const fakeReact1 = createFakeReact()
+    const view1 = createWorkspaceScheduleView({
+      h,
+      React: fakeReact1.api,
+      rpc: async (action) => {
+        if (action === 'workspaceScheduleDetail') {
+          return { ok: true, session: { id: 's2', archived: true, totalTurns: 5 }, phase: null, turns: [], files: [] }
+        }
+        if (action === 'aiPhaseOrganizeStatus') {
+          return { ok: true, job: { status: 'running', stageLabel: '分析中…' } }
+        }
+        if (action === 'aiPhaseOrganizeCancel') {
+          throw new Error('cancel-rpc-timeout')
+        }
+        return { ok: true }
+      },
+      now: () => Date.parse('2026-12-13T16:30:00+08:00'),
+    })
+    const render1 = () => {
+      fakeReact1.reset()
+      return expandTree(
+        view1.WorkspaceScheduleView({
+          snapshot: { scheduleFixture: sampleFixture },
+          theme: 'light',
+          scheduleUi: DEFAULT_WORKSPACE_SCHEDULE_UI,
+          onUpdateScheduleUi: () => {},
+        }),
+        new Map(),
+      )
+    }
+    let tree1 = render1()
+    walk(tree1)
+      .find((n) => n.props['data-fm-sched-block-id'] === 'b-overlap-arch')
+      .props.onClick({
+        stopPropagation: () => {},
+        clientX: 300,
+        currentTarget: { getBoundingClientRect: () => ({ left: 200, right: 360, top: 150, bottom: 200 }) },
+      })
+    await Promise.resolve()
+    await Promise.resolve()
+    tree1 = render1()
+    const cancelBtn = walk(tree1).find((n) => n.props['data-fm-sched-action'] === 'cancel-organize')
+    assert.ok(cancelBtn)
+    cancelBtn.props.onClick()
+    await Promise.resolve()
+    await Promise.resolve()
+    tree1 = render1()
+    const errNode = walk(tree1).find((n) => hasClass(n, 'fm-sched-pop-org-err'))
+    assert.ok(
+      errNode && textOf(errNode).includes('cancel-rpc-timeout'),
+      'cancel RPC error must render explicit error notice instead of falsely claiming cancelled',
+    )
+    assert.equal(
+      walk(tree1).some((n) => hasClass(n, 'fm-sched-pop-org-msg') && textOf(n).includes('已停止章节划分')),
+      false,
+    )
+    fakeReact1.dispose()
+
+    // 2. Verify high-frequency onMouseMove executes ZERO React setState calls (pitfalls.md #17)
+    let setStateCount = 0
+    const rawReact = createFakeReact()
+    const countedReactApi = Object.assign({}, rawReact.api, {
+      useState(initial) {
+        const [val, setVal] = rawReact.api.useState(initial)
+        return [
+          val,
+          (next) => {
+            setStateCount += 1
+            return setVal(next)
+          },
+        ]
+      },
+    })
+    const multiBlocks = [0, 1].map((idx) => ({
+      id: `mm-${idx + 1}`,
+      groupKey: `s-mm:phase:p${idx + 1}`,
+      kind: 'phase',
+      workspaceId: 'w1',
+      workspaceName: 'dsh-pinocchio',
+      workspacePath: 'D:\\demo-repo',
+      sessionId: 's-mm',
+      sessionTitle: '鼠标移动测试',
+      archived: false,
+      isLive: false,
+      isSidechat: false,
+      isSubagent: false,
+      forkInfo: null,
+      phaseId: `p${idx + 1}`,
+      phaseType: 'implement',
+      title: `章节${idx + 1}`,
+      snippet: `摘要${idx + 1}`,
+      date: '2026-12-13',
+      startTs: Date.parse('2026-12-13T10:00:00+08:00') + idx * 1800000,
+      endTs: Date.parse('2026-12-13T10:30:00+08:00') + idx * 1800000,
+      startMin: 600 + idx * 30,
+      endMin: 630 + idx * 30,
+      durationMin: 30,
+      turnCount: 2,
+      firstTurn: idx * 2 + 1,
+      firstSeq: idx * 10 + 1,
+      startSeq: idx * 10 + 1,
+      endSeq: idx * 10 + 10,
+      fileCount: 1,
+      partIdx: 1,
+      partTotal: 1,
+      isShort: false,
+    }))
+    const viewMove = createWorkspaceScheduleView({
+      h,
+      React: countedReactApi,
+      rpc: null,
+      now: () => Date.parse('2026-12-13T16:30:00+08:00'),
+    })
+    const renderMove = () => {
+      rawReact.reset()
+      return expandTree(
+        viewMove.WorkspaceScheduleView({
+          snapshot: { scheduleFixture: Object.assign({}, sampleFixture, { blocks: multiBlocks }) },
+          theme: 'light',
+          scheduleUi: DEFAULT_WORKSPACE_SCHEDULE_UI,
+          onUpdateScheduleUi: () => {},
+        }),
+        new Map(),
+      )
+    }
+    let treeMove = renderMove()
+    walk(treeMove)
+      .find((n) => n.props['data-fm-sched-block-id'] === 'mm-1')
+      .props.onMouseEnter({ clientX: 300, clientY: 200 })
+    treeMove = renderMove()
+    const tipElNode = walk(treeMove).find((n) => hasClass(n, 'fm-sched-ch-tip'))
+    const domTip = { style: { left: tipElNode.props.style.left, top: tipElNode.props.style.top } }
+    tipElNode.props.ref.current = domTip
+    const callsBeforeMove = setStateCount
+    const rowMove = walk(treeMove).find((n) => n.props['data-fm-sched-block-id'] === 'mm-1')
+    rowMove.props.onMouseMove({ clientX: 380, clientY: 250 })
+    rowMove.props.onMouseMove({ clientX: 460, clientY: 310 })
+    assert.equal(setStateCount, callsBeforeMove, 'onMouseMove must trigger ZERO React setState calls')
+    assert.notEqual(
+      domTip.style.left,
+      tipElNode.props.style.left,
+      'DOM ref style.left must update directly on mousemove',
+    )
+    rawReact.dispose()
+
+    // 3. Async blocks arriving after mini-prev re-pin 2026-11-01 to its shifted offsetTop
+    const fakeReact2 = createFakeReact()
+    let nowTs = Date.parse('2026-12-13T10:00:00+08:00')
+    let fixture = { ok: true, available: true, revision: 1, blocks: [], workspaces: [], monthPips: {} }
+    const view2 = createWorkspaceScheduleView({
+      h,
+      React: fakeReact2.api,
+      rpc: null,
+      now: () => nowTs,
+    })
+    const render2 = () => {
+      fakeReact2.reset()
+      return expandTree(
+        view2.WorkspaceScheduleView({
+          snapshot: { scheduleFixture: fixture },
+          theme: 'light',
+          scheduleUi: Object.assign({}, DEFAULT_WORKSPACE_SCHEDULE_UI, { sideTab: 'agenda' }),
+          onUpdateScheduleUi: () => {},
+        }),
+        new Map(),
+      )
+    }
+    let nov1Offset = 800
+    const mockContainer = {
+      scrollTop: 0,
+      querySelector: (sel) =>
+        sel === '[data-fm-sched-date="2026-11-01"]'
+          ? { offsetTop: nov1Offset, getAttribute: () => '2026-11-01' }
+          : null,
+      querySelectorAll: () => [],
+    }
+    let tree2 = render2()
+    walk(tree2).find((n) => hasClass(n, 'fm-sched-agenda-scroll')).props.ref.current = mockContainer
+    walk(tree2)
+      .find((n) => n.props['data-fm-sched-action'] === 'mini-prev')
+      .props.onClick()
+    tree2 = render2()
+    assert.equal(mockContainer.scrollTop, 800, 'initial mini-prev lands on pre-RPC 2026-11-01 offsetTop')
+
+    // Leading October blocks arrive asynchronously, shifting 2026-11-01 down from 800 -> 1340
+    nov1Offset = 1340
+    fixture = {
+      ok: true,
+      available: true,
+      revision: 2,
+      workspaces: sampleFixture.workspaces,
+      blocks: [
+        Object.assign({}, sampleFixture.blocks[0], { id: 'oct-lead-1', date: '2026-10-20' }),
+        Object.assign({}, sampleFixture.blocks[0], { id: 'oct-lead-2', date: '2026-10-25' }),
+      ],
+      monthPips: {},
+    }
+    tree2 = render2()
+    assert.equal(
+      mockContainer.scrollTop,
+      1340,
+      'after async leading prior-month blocks arrive, useLayoutEffect must re-pin 2026-11-01 to shifted offsetTop (1340)',
+    )
+    fakeReact2.dispose()
   },
 )
 

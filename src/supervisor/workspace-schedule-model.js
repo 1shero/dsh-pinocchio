@@ -184,15 +184,20 @@ function localDayEndMs(iso) {
 
 /**
  * Compute `[rangeStartMs, rangeEndMs]` and `[monthStartMs, monthEndMs]` aligned to local midnights.
+ * `monthStartMs..monthEndMs` spans the full buffered `getAgendaDates(miniYear, miniMonth0, dates)`
+ * range (`-21d..+35d` around the mini-month union `visibleDates`) so leading/trailing agenda dates
+ * always receive Host blocks and pips without blank gaps when scrolling across month boundaries.
  */
 export function computeRequestWindowMs(visibleDates, miniYear, miniMonth0) {
   const dates = Array.isArray(visibleDates) && visibleDates.length > 0 ? visibleDates : [toLocalIsoDate()]
-  const grid = getMonthGridDates(miniYear, miniMonth0)
+  const agendaDates = getAgendaDates(miniYear, miniMonth0, dates)
+  const firstAgendaIso = agendaDates[0] || dates[0]
+  const lastAgendaIso = agendaDates[agendaDates.length - 1] || dates[dates.length - 1]
   return {
     rangeStartMs: localDayStartMs(dates[0]),
     rangeEndMs: localDayEndMs(dates[dates.length - 1]),
-    monthStartMs: localDayStartMs(grid[0].iso),
-    monthEndMs: localDayEndMs(grid[grid.length - 1].iso),
+    monthStartMs: localDayStartMs(firstAgendaIso),
+    monthEndMs: localDayEndMs(lastAgendaIso),
     tzOffsetMin: new Date().getTimezoneOffset(),
   }
 }

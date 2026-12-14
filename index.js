@@ -4223,7 +4223,8 @@ async function dispatch(action, payload) {
       return aiPhaseService.cancelOrganize(body.sessionId)
     }
     case 'aiPhaseDetectBoundary': {
-      if (!aiActive() || !aiPhaseService) return { ok: true, ended: false, cutAfterTurn: null, cutAfterSeq: 0 }
+      if ((!aiActive() && !workspaceManagerActive()) || !aiPhaseService)
+        return { ok: true, ended: false, cutAfterTurn: null, cutAfterSeq: 0 }
       return aiPhaseService.detectBoundary({
         sessionId: body.sessionId,
         workspaceId: body.workspaceId,
@@ -4232,7 +4233,8 @@ async function dispatch(action, payload) {
       })
     }
     case 'aiPhaseSummarizeSpan': {
-      if (!aiActive() || !aiPhaseService) return { ok: false, error: '阶段总结服务不可用', phases: [] }
+      if ((!aiActive() && !workspaceManagerActive()) || !aiPhaseService)
+        return { ok: false, error: '阶段总结服务不可用', phases: [] }
       return aiPhaseService.summarizeSpans({
         sessionId: body.sessionId,
         workspaceId: body.workspaceId,
@@ -4241,7 +4243,8 @@ async function dispatch(action, payload) {
       })
     }
     case 'aiPhaseSaveManual': {
-      if (!aiActive() || !aiPhaseService) return { ok: false, error: '阶段存储服务不可用', phases: [] }
+      if ((!aiActive() && !workspaceManagerActive()) || !aiPhaseService)
+        return { ok: false, error: '阶段存储服务不可用', phases: [] }
       return aiPhaseService.saveManual({
         sessionId: body.sessionId,
         phases: Array.isArray(body.phases) ? body.phases : [],
@@ -4249,7 +4252,7 @@ async function dispatch(action, payload) {
       })
     }
     case 'aiPhaseRejectCut': {
-      if (!aiActive() || !aiPhaseService) return { ok: true, recorded: false }
+      if ((!aiActive() && !workspaceManagerActive()) || !aiPhaseService) return { ok: true, recorded: false }
       return aiPhaseService.rejectCut({
         sessionId: body.sessionId,
         cutAfterSeq: body.cutAfterSeq,

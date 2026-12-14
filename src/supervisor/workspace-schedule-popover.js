@@ -232,9 +232,10 @@ export function renderSchedulePopover({
                         type: 'button',
                         className: 'fm-sched-btn',
                         'data-fm-sched-action': 'cancel-organize',
+                        disabled: Boolean(organizeJob && organizeJob.cancelling),
                         onClick: () => onCancelOrganize(block),
                       },
-                      '停止',
+                      organizeJob && organizeJob.cancelling ? '停止中…' : '停止',
                     )
                   : null,
               ),
@@ -243,7 +244,7 @@ export function renderSchedulePopover({
                 organizeJob.message
                 ? h('div', { className: 'fm-sched-pop-org-msg' }, organizeJob.message)
                 : null,
-              organizeJob && organizeJob.status === 'error' && organizeJob.error
+              organizeJob && organizeJob.error
                 ? h('div', { className: 'fm-sched-pop-org-err' }, organizeJob.error)
                 : null,
             )

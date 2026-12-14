@@ -1083,6 +1083,26 @@ try {
         true,
       )
       assert.equal(isPathInsideRunDir(runDir, 'runs/phase-abc12345/session-turns.json', tempWorkspaceDir), true)
+      assert.equal(
+        isPathInsideRunDir(runDir, 'runs/phase-OTHER/session-turns.json', tempWorkspaceDir),
+        false,
+        'sibling runDir relative to tempWorkspaceDir must be rejected',
+      )
+      assert.equal(
+        isPathInsideRunDir(runDir, 'runs', tempWorkspaceDir),
+        false,
+        'runs directory itself relative to tempWorkspaceDir must be rejected',
+      )
+      assert.equal(
+        isPathInsideRunDir(runDir, 'session-turns.json', tempWorkspaceDir),
+        false,
+        'bare relative path resolves against workspaceCwd (outside runDir) and must NOT fall back to runDir',
+      )
+      assert.equal(
+        isPathInsideRunDir(runDir, 'session-turns.json'),
+        true,
+        'when workspaceCwd is omitted, relative path resolves inside runDir',
+      )
       assert.equal(isPathInsideRunDir(runDir, '.', tempWorkspaceDir), false, 'ls(".") on temp root must be rejected')
       assert.equal(isPathInsideRunDir(runDir, tempWorkspaceDir, tempWorkspaceDir), false)
       assert.equal(isPathInsideRunDir(runDir, path.join(root, 'user-project', 'index.js'), tempWorkspaceDir), false)
@@ -1171,8 +1191,8 @@ try {
         async state() {
           return { running: false }
         },
-        async cancel() {
-          return { ok: true }
+        cancel() {
+          return undefined
         },
       }
 
@@ -1210,6 +1230,234 @@ try {
         assert.equal(manualRes.syncedForkCount, 2)
         const sibAfterRename = await store.getSessionPhases({ sessionId: 's-arch-sibling' })
         assert.equal(sibAfterRename.phases[0].title18, '手动改名归档章')
+      } finally {
+        svc.dispose()
+        await store.close()
+      }
+    },
+  )
+
+  await run(
+    'Review fixes: summarizeSpans never truncates schedule_turn_index, capped getPhases skips indexing, and full-unorganized scope honors cross-month phases',
+    async () => {
+      const dir = path.join(root, 'review-fixes-service')
+      const store = createAiTurnSummaryStore({ getSummaryDir: async () => dir })
+      const baseTs = 1797220000000
+      const sixEvents = []
+      for (let t = 1; t <= 6; t += 1) {
+        sixEvents.push({
+          seq: t * 10 - 1,
+          type: 'user/message',
+          time: baseTs + t * 60000,
+          data: { source: { kind: 'user' }, content: [{ type: 'text', text: `第 ${t} 轮任务` }] },
+        })
+        sixEvents.push({
+          seq: t * 10,
+          type: 'assistant/message',
+          time: baseTs + t * 60000 + 20000,
+          data: {
+            turn: t,
+            message: { role: 'assistant', content: [{ type: 'text', text: `第 ${t} 轮完成。` }] },
+          },
+        })
+      }
+
+      let agentPromptCalls = 0
+      let agentSeq = 0
+      const fakeCtrl = {
+        async events(req) {
+          const sid = req && req.address ? req.address.sessionId : ''
+          if (sid === 's-full-unorg') return { records: sixEvents, hasMore: false }
+          if (sid === 's-capped') {
+            // Simulate hitting the 80-page cap (paginating backward via beforeSeq) so loadAllSessionTurns returns complete: false
+            const top = Number(req.beforeSeq) || 10000
+            return {
+              records: [
+                {
+                  seq: top - 2,
+                  type: 'user/message',
+                  time: baseTs + (top - 2) * 1000,
+                  data: { source: { kind: 'user' }, content: [{ type: 'text', text: `页 ${top - 2}` }] },
+                },
+                {
+                  seq: top - 1,
+                  type: 'assistant/message',
+                  time: baseTs + (top - 1) * 1000,
+                  data: {
+                    turn: 1,
+                    message: { role: 'assistant', content: [{ type: 'text', text: '分页未完。' }] },
+                  },
+                },
+              ],
+              hasMore: true,
+            }
+          }
+          return {
+            records: [
+              {
+                seq: 1,
+                type: 'assistant/message',
+                data: {
+                  message: {
+                    role: 'assistant',
+                    content: [
+                      {
+                        type: 'text',
+                        text: JSON.stringify({
+                          phases: [
+                            {
+                              startTurn: 3,
+                              endTurn: 5,
+                              phaseType: 'implement',
+                              title18: '新增增量章节',
+                              status: 'done',
+                              oneLine36: '增量整理3到5轮',
+                              recap200: '保留历史旧章并增量新增3到5轮。',
+                            },
+                          ],
+                        }),
+                      },
+                    ],
+                  },
+                },
+              },
+            ],
+            hasMore: false,
+          }
+        },
+        async create() {
+          agentSeq += 1
+          return { sessionId: `agent-fu-${agentSeq}` }
+        },
+        async prompt() {
+          agentPromptCalls += 1
+          return { ok: true }
+        },
+        async state() {
+          return { running: false }
+        },
+        cancel() {
+          return undefined
+        },
+      }
+
+      const svc = createAiPhaseService({
+        store,
+        dataDir: dir,
+        sessionController: fakeCtrl,
+        requireReadonlySandbox: false,
+        readSettings: async () => ({ ai: { summaryModel: 'deepseek::deepseek-flash' } }),
+        llm: makeFakeLlm(() =>
+          JSON.stringify({
+            spans: [
+              {
+                phaseId: 'ph-sub',
+                phaseType: 'debug',
+                title18: '局部总结',
+                status: 'done',
+                oneLine36: '局部总结一轮',
+                recap200: '仅总结局部一轮',
+              },
+            ],
+          }),
+        ),
+        retryDelayMs: 0,
+        sleep: async () => {},
+        agentPollMs: 5,
+        agentIdleStartMaxTicks: 2,
+      })
+
+      try {
+        // 1. summarizeSpans with partial client turns MUST NOT overwrite full schedule_turn_index
+        await store.replaceScheduleSessionTurns({
+          sessionId: 's-partial-idx',
+          asOfSeq: 30,
+          turns: [
+            {
+              seq: 10,
+              startSeq: 9,
+              endSeq: 10,
+              turn: 1,
+              startTs: baseTs + 1000,
+              endTs: baseTs + 2000,
+              userPreview: 'T1',
+            },
+            {
+              seq: 20,
+              startSeq: 19,
+              endSeq: 20,
+              turn: 2,
+              startTs: baseTs + 3000,
+              endTs: baseTs + 4000,
+              userPreview: 'T2',
+            },
+            {
+              seq: 30,
+              startSeq: 29,
+              endSeq: 30,
+              turn: 3,
+              startTs: baseTs + 5000,
+              endTs: baseTs + 6000,
+              userPreview: 'T3',
+            },
+          ],
+        })
+        await svc.summarizeSpans({
+          sessionId: 's-partial-idx',
+          turns: [makeTurn(1)],
+          spans: [{ phaseId: 'ph-sub', startTurn: 1, endTurn: 1 }],
+        })
+        const indexedAfterSummarize = await store.getScheduleTurnsInWindow({
+          sessionIds: ['s-partial-idx'],
+          startMs: 0,
+          endMs: Number.MAX_SAFE_INTEGER,
+        })
+        assert.equal(
+          indexedAfterSummarize.length,
+          3,
+          'summarizeSpans with partial turns must NOT truncate existing 3-turn schedule_turn_index',
+        )
+
+        // 2. Truncated getPhases lazy load (hit page cap -> complete: false) MUST NOT write partial schedule_turn_index
+        await svc.getPhases({ sessionId: 's-capped' })
+        assert.equal(
+          await store.hasScheduleSessionIndex('s-capped'),
+          false,
+          'incomplete page-capped getPhases lazy load must NOT persist truncated turns into schedule_turn_index',
+        )
+
+        // 3. scope: 'full-unorganized' with pre-existing earlier phase [1..2] + fromTurn: 3 chooses incremental & preserves [1..2]
+        await store.replacePhasesInRange({
+          sessionId: 's-full-unorg',
+          fromSeq: 9,
+          toSeq: 20,
+          phases: [
+            {
+              phaseId: 'ph-earlier-month',
+              startTurn: 1,
+              endTurn: 2,
+              startSeq: 9,
+              endSeq: 20,
+              title18: '上个月旧章节',
+              frozen: true,
+            },
+          ],
+        })
+        await svc.startOrganizeHistory({
+          sessionId: 's-full-unorg',
+          scope: 'full-unorganized',
+          fromTurn: 3,
+        })
+        const job = await waitJobDone(svc, 's-full-unorg')
+        assert.equal(job.status, 'done')
+        assert.equal(job.scope, 'incremental', 'full-unorganized after lastClosedPhase must resolve to incremental')
+        const storedAfter = await store.getSessionPhases({ sessionId: 's-full-unorg' })
+        assert.deepEqual(
+          storedAfter.phases.map((p) => p.title18),
+          ['上个月旧章节', '新增增量章节'],
+          'cross-month earlier chapter must be preserved by full-unorganized scope',
+        )
+        assert.equal(agentPromptCalls, 1)
       } finally {
         svc.dispose()
         await store.close()

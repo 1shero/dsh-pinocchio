@@ -1292,6 +1292,103 @@ try {
       }
     },
   )
+
+  await run(
+    'Review fix: promoted Sidechat retains forkAtSeq cutoff even when archived parent is hidden (includeArchived: false)',
+    async () => {
+      const store = createAiTurnSummaryStore({ getSummaryDir: async () => path.join(root, 'promoted-sidechat-cutoff') })
+      try {
+        await store.recordFork({
+          childSessionId: 'sc-promoted',
+          parentSessionId: 'parent-archived',
+          forkAtSeq: 10,
+          isSidechat: true,
+        })
+
+        const parentTurn = [
+          {
+            seq: 1,
+            type: 'user/message',
+            time: tsCn('2026-12-13T09:00:00'),
+            data: { source: { kind: 'user' }, content: [{ type: 'text', text: '已归档父会话的历史轮次' }] },
+          },
+          {
+            seq: 10,
+            type: 'assistant/message',
+            time: tsCn('2026-12-13T09:20:00'),
+            data: { turn: 1, message: { role: 'assistant', content: [{ type: 'text', text: '父会话完成。' }] } },
+          },
+        ]
+        const ownTurn = [
+          {
+            seq: 11,
+            type: 'user/message',
+            time: tsCn('2026-12-13T11:00:00'),
+            data: { source: { kind: 'user' }, content: [{ type: 'text', text: '转正边聊自己的新提问' }] },
+          },
+          {
+            seq: 20,
+            type: 'assistant/message',
+            time: tsCn('2026-12-13T11:15:00'),
+            data: { turn: 2, message: { role: 'assistant', content: [{ type: 'text', text: '边聊独立回复。' }] } },
+          },
+        ]
+
+        const fakeCtrl = {
+          async list(_r, signal) {
+            signal.throwIfAborted()
+            return [
+              {
+                sessionId: 'parent-archived',
+                cwd: 'D:\\proj-a',
+                createdAt: tsCn('2026-12-13T09:00:00'),
+                updatedAt: tsCn('2026-12-13T09:20:00'),
+                running: false,
+                projections: { asOfSeq: 10, values: { title: '归档主会话' } },
+              },
+              {
+                sessionId: 'sc-promoted',
+                cwd: 'D:\\proj-a',
+                createdAt: tsCn('2026-12-13T10:50:00'),
+                updatedAt: tsCn('2026-12-13T11:15:00'),
+                running: false,
+                projections: { asOfSeq: 20, values: { title: '转正边聊' } },
+              },
+            ]
+          },
+          async events(req, signal) {
+            signal.throwIfAborted()
+            if (req.address.sessionId === 'parent-archived') return { records: parentTurn, hasMore: false }
+            return { records: [...parentTurn, ...ownTurn], hasMore: false }
+          },
+        }
+
+        const svc = createWorkspaceScheduleService({
+          sessionController: () => fakeCtrl,
+          workspaceViews: () => [
+            { id: 'ws-a', path: 'D:\\proj-a', title: 'proj-a', sessionIds: ['parent-archived', 'sc-promoted'] },
+          ],
+          archivedSessionIds: () => ['parent-archived'],
+          turnSummaryStore: store,
+        })
+
+        const res = await svc.getSchedule({
+          rangeStartMs: tsCn('2026-12-13T00:00:00'),
+          rangeEndMs: tsCn('2026-12-13T23:59:59'),
+          monthStartMs: tsCn('2026-12-01T00:00:00'),
+          monthEndMs: tsCn('2026-12-31T23:59:59'),
+          tzOffsetMin: TZ_CN,
+          includeArchived: false,
+        })
+        assert.equal(res.blocks.length, 1, 'promoted Sidechat must NOT leak hidden archived parent turns')
+        assert.equal(res.blocks[0].sessionId, 'sc-promoted')
+        assert.equal(res.blocks[0].startSeq, 11)
+        assert.ok(res.blocks[0].title.includes('转正边聊自己的新提问'))
+      } finally {
+        await store.close()
+      }
+    },
+  )
 } finally {
   await fsp.rm(root, { recursive: true, force: true }).catch(() => {})
 }

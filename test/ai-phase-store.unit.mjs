@@ -542,9 +542,8 @@ try {
           { phaseId: 'ph-3', startTurn: 3, endTurn: 3, startSeq: 21, endSeq: 30, title18: '主干独有章', frozen: true },
         ]
         await store.replacePhasesInRange({ sessionId: 'fork-main', fromSeq: 1, toSeq: 30, phases: mainPhases })
-        const syncRes = await store.syncSessionPhasesToForks({
+        const syncRes = await store.syncRangePhasesToForks({
           sessionId: 'fork-main',
-          mode: 'range',
           fromSeq: 1,
           toSeq: 30,
           phases: mainPhases,
@@ -569,9 +568,8 @@ try {
         // Manual edit on fork-main (rename ph-2 & delete ph-1):
         // - fork-old receives rename AND deletion because its rows had syncedFrom
         // - fork-alt receives rename on ph-2, while its LOCAL manual lock on [1..10] stays protected!
-        const manualSync = await store.syncSessionPhasesToForks({
+        const manualSync = await store.syncManualPhasesToForks({
           sessionId: 'fork-main',
-          mode: 'manual',
           phases: [
             {
               phaseId: 'ph-2',
@@ -618,6 +616,169 @@ try {
           endSeq: 10,
         })
         assert.equal(sharedCount, 3, 'fork-main shares Turn 1 with fork-old, fork-alt, and fork-new')
+      } finally {
+        await store.close()
+      }
+    },
+  )
+
+  await run(
+    'Review fixes: blocked-span protection in syncRangePhasesToForks & atomic saveManualPhasesAndSync',
+    async () => {
+      const dir = path.join(root, 'fork-sync-review-fixes')
+      const store = createAiTurnSummaryStore({ getSummaryDir: async () => dir })
+      try {
+        const baseTs = 1797210000000
+        const t1 = {
+          seq: 10,
+          startSeq: 1,
+          endSeq: 10,
+          turn: 1,
+          startTs: baseTs,
+          endTs: baseTs + 60000,
+          userPreview: '共享第1轮：设计方案',
+        }
+        const t2 = {
+          seq: 20,
+          startSeq: 11,
+          endSeq: 20,
+          turn: 2,
+          startTs: baseTs + 120000,
+          endTs: baseTs + 180000,
+          userPreview: '共享第2轮：实现细节',
+        }
+        await store.replaceScheduleSessionsBatch([
+          { sessionId: 'fb-src', asOfSeq: 20, turns: [t1, t2] },
+          { sessionId: 'fb-peer', asOfSeq: 20, turns: [t1, t2] },
+        ])
+
+        // fb-peer has a LOCAL manual lock on [1..10] AND an unlocked chapter on [11..20].
+        await store.saveManualPhases({
+          sessionId: 'fb-peer',
+          phases: [
+            {
+              phaseId: 'peer-lock-1',
+              startTurn: 1,
+              endTurn: 1,
+              startSeq: 1,
+              endSeq: 10,
+              title18: '本地锁定第一章',
+              titleManual: true,
+              boundaryLocked: true,
+              frozen: true,
+            },
+            {
+              phaseId: 'peer-open-2',
+              startTurn: 2,
+              endTurn: 2,
+              startSeq: 11,
+              endSeq: 20,
+              title18: '原有未锁第二章',
+              titleManual: false,
+              boundaryLocked: false,
+              frozen: true,
+            },
+          ],
+        })
+
+        // fb-src syncs a merged [1..20] chapter -> blocked by peer-lock-1 on [1..10].
+        // MUST NOT delete fb-peer's unlocked [11..20] chapter (no orphaned gap)!
+        await store.syncRangePhasesToForks({
+          sessionId: 'fb-src',
+          fromSeq: 1,
+          toSeq: 20,
+          phases: [
+            {
+              phaseId: 'src-merged',
+              startTurn: 1,
+              endTurn: 2,
+              startSeq: 1,
+              endSeq: 20,
+              title18: '合并整段大章',
+              frozen: true,
+            },
+          ],
+        })
+        const peerAfterBlocked = await store.getSessionPhases({ sessionId: 'fb-peer' })
+        assert.deepEqual(
+          peerAfterBlocked.phases.map((p) => p.title18),
+          ['本地锁定第一章', '原有未锁第二章'],
+          'blocked source chapter overlapping a local lock must NOT delete unlocked peer rows inside that blocked span',
+        )
+
+        // Atomic saveManualPhasesAndSync: strip syncedFrom ONLY on locally edited row while preserving untouched syncedFrom
+        await store.replacePhasesInRange({
+          sessionId: 'fb-src',
+          fromSeq: 1,
+          toSeq: 20,
+          phases: [
+            {
+              phaseId: 's-1',
+              startTurn: 1,
+              endTurn: 1,
+              startSeq: 1,
+              endSeq: 10,
+              title18: '同步章1',
+              frozen: true,
+              rationale: { source: 'agent', syncedFrom: 'fb-origin' },
+            },
+            {
+              phaseId: 's-2',
+              startTurn: 2,
+              endTurn: 2,
+              startSeq: 11,
+              endSeq: 20,
+              title18: '同步章2',
+              frozen: true,
+              rationale: { source: 'agent', syncedFrom: 'fb-origin' },
+            },
+          ],
+        })
+        const atomicRes = await store.saveManualPhasesAndSync({
+          sessionId: 'fb-src',
+          phases: [
+            {
+              phaseId: 's-1',
+              startTurn: 1,
+              endTurn: 1,
+              startSeq: 1,
+              endSeq: 10,
+              title18: '同步章1',
+              frozen: true,
+              rationale: { source: 'agent', syncedFrom: 'fb-origin' },
+            },
+            {
+              phaseId: 's-2',
+              startTurn: 2,
+              endTurn: 2,
+              startSeq: 11,
+              endSeq: 20,
+              title18: '手改章2标题',
+              titleManual: true,
+              boundaryLocked: true,
+              frozen: true,
+              rationale: { source: 'agent', syncedFrom: 'fb-origin' },
+            },
+          ],
+        })
+        assert.equal(atomicRes.syncedForkCount, 1)
+        const srcAfterAtomic = await store.getSessionPhases({ sessionId: 'fb-src' })
+        assert.equal(
+          srcAfterAtomic.phases[0].rationale && srcAfterAtomic.phases[0].rationale.syncedFrom,
+          'fb-origin',
+          'untouched row must retain syncedFrom',
+        )
+        assert.equal(
+          Boolean(srcAfterAtomic.phases[1].rationale && srcAfterAtomic.phases[1].rationale.syncedFrom),
+          false,
+          'locally edited row must strip syncedFrom inside store',
+        )
+        const peerAfterAtomic = await store.getSessionPhases({ sessionId: 'fb-peer' })
+        assert.deepEqual(
+          peerAfterAtomic.phases.map((p) => p.title18),
+          ['本地锁定第一章', '手改章2标题'],
+          'atomic saveManualPhasesAndSync must propagate edit to unlocked peer row while protecting peer lock',
+        )
       } finally {
         await store.close()
       }
