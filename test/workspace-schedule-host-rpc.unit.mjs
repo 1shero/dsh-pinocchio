@@ -69,6 +69,11 @@ await run('index.js gates workspaceSchedule & workspaceScheduleDetail behind wor
   assert.ok(schedCase[1].includes('!workspaceManagerActive()'), 'workspaceSchedule must check workspaceManagerActive()')
   assert.ok(schedCase[1].includes('disabled: true'), 'workspaceSchedule must return disabled: true when component off')
   assert.ok(schedCase[1].includes('workspaceScheduleService.getSchedule'), 'workspaceSchedule must delegate to workspaceScheduleService')
+  assert.ok(schedCase[1].includes('includeInternal:'), 'workspaceSchedule RPC must forward includeInternal flag')
+  assert.ok(
+    indexSource.includes('allWorkspaceViewsForSchedule') && indexSource.includes('internalWorkspaceIds:'),
+    'workspaceScheduleService must receive unfiltered workspace views & dynamic internalWorkspaceIds independent of global showInternalWorkspaces',
+  )
 
   const detailCase = /case 'workspaceScheduleDetail':\s*\{([\s\S]*?)\n    \}/.exec(indexSource)
   assert.ok(detailCase, 'index.js must handle case workspaceScheduleDetail')

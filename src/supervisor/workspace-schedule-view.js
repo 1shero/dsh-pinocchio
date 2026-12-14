@@ -255,6 +255,7 @@ export function createWorkspaceScheduleView(deps = {}) {
             hideShortBlocks: scheduleUi.hideShortBlocks,
             includeSidechat: scheduleUi.includeSidechat,
             includeSubagent: scheduleUi.includeSubagent,
+            includeInternal: scheduleUi.includeInternal,
             budgetMs: 1500,
           }),
         )
@@ -319,6 +320,7 @@ export function createWorkspaceScheduleView(deps = {}) {
       scheduleUi.hideShortBlocks,
       scheduleUi.includeSidechat,
       scheduleUi.includeSubagent,
+      scheduleUi.includeInternal,
       props.refreshToken,
       localRefreshSeq,
     ])
@@ -1086,6 +1088,7 @@ export function createWorkspaceScheduleView(deps = {}) {
                     { key: 'showTurnBadge', label: '卡片显示轮数徽章' },
                     { key: 'includeSidechat', label: '包含顺便问（Sidechat）' },
                     { key: 'includeSubagent', label: '包含子智能体' },
+                    { key: 'includeInternal', label: '包含内部 Agent 会话' },
                     { key: 'showNight', label: '显示 00:00–24:00 全天' },
                   ].map((opt) =>
                     h(

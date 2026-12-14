@@ -65,6 +65,7 @@ await run('DEFAULT_WORKSPACE_SCHEDULE_UI matches Spec §6.5 verbatim and round-t
   assert.equal(DEFAULT_WORKSPACE_SCHEDULE_UI.showTurnBadge, false)
   assert.equal(DEFAULT_WORKSPACE_SCHEDULE_UI.includeSidechat, false)
   assert.equal(DEFAULT_WORKSPACE_SCHEDULE_UI.includeSubagent, false)
+  assert.equal(DEFAULT_WORKSPACE_SCHEDULE_UI.includeInternal, false)
   assert.equal(DEFAULT_WORKSPACE_SCHEDULE_UI.sideCollapsed, null)
   assert.equal(DEFAULT_WORKSPACE_SCHEDULE_UI.sideTab, 'agenda')
   assert.equal(DEFAULT_WORKSPACE_SCHEDULE_UI.wsShowAll, false)
@@ -84,6 +85,7 @@ await run('DEFAULT_WORKSPACE_SCHEDULE_UI matches Spec §6.5 verbatim and round-t
     gapMinutes: 45,
     hideShortBlocks: true,
     showTurnBadge: true,
+    includeInternal: true,
     sideTab: 'invalid',
     wsSortKey: 'random',
     wsSortDir: 'sideways',
@@ -97,6 +99,7 @@ await run('DEFAULT_WORKSPACE_SCHEDULE_UI matches Spec §6.5 verbatim and round-t
   assert.equal(clean.gapMinutes, 30)
   assert.equal(clean.hideShortBlocks, true)
   assert.equal(clean.showTurnBadge, true)
+  assert.equal(clean.includeInternal, true)
   assert.equal(clean.sideTab, 'agenda')
   assert.equal(clean.wsSortKey, 'updatedAt')
   assert.equal(clean.wsSortDir, 'desc')

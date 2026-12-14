@@ -8,6 +8,7 @@ import {
   buildMonthPips,
   buildSessionScheduleBlocks,
   computeDurationStats,
+  deduplicateCrossSessionTurns,
   defaultSwatchForWorkspaceKey,
   filterForkInheritedTurns,
   formatLocalIsoDate,
@@ -15,6 +16,7 @@ import {
   packDayBlocks,
   splitOvernightTurn,
   splitTurnsBySilentGap,
+  turnDedupFingerprint,
 } from '../lib/workspace-schedule.js'
 
 let passed = 0
@@ -309,6 +311,51 @@ await run('Review Focus #2: Fork dedupe by forkAtSeq and NULL-cutoff createdAt f
   })
   assert.equal(byTs.inheritedCount, 2)
   assert.deepEqual(byTs.turns.map((t) => t.seq), [15])
+})
+
+await run('deduplicateCrossSessionTurns: global cross-workspace fork dedupe with earliest-source ownership priority', async () => {
+  const t1 = { seq: 10, startSeq: 1, endSeq: 10, turn: 1, startTs: tsCn('2026-12-13T09:00:00'), endTs: tsCn('2026-12-13T09:10:00'), userPreview: '实现核心引擎第一阶段' }
+  const t2 = { seq: 20, startSeq: 11, endSeq: 20, turn: 2, startTs: tsCn('2026-12-13T09:30:00'), endTs: tsCn('2026-12-13T09:45:00'), userPreview: '继续扩展功能第二阶段' }
+  const t3 = { seq: 30, startSeq: 21, endSeq: 30, turn: 3, startTs: tsCn('2026-12-13T10:00:00'), endTs: tsCn('2026-12-13T10:15:00'), userPreview: '第三个分支的独立任务' }
+  const tSide = { seq: 25, startSeq: 11, endSeq: 25, turn: 2, startTs: tsCn('2026-12-13T09:50:00'), endTs: tsCn('2026-12-13T09:55:00'), userPreview: '侧支尝试另一种实现' }
+
+  assert.equal(turnDedupFingerprint(t1), turnDedupFingerprint({ ...t1, seq: 99, startSeq: 88 }))
+
+  // Pattern X: 3-way checkpoint fork chain with NO session_forks and identical createdAt -> smallest asOfSeq owns inherited prefix
+  const chainMap = deduplicateCrossSessionTurns([
+    { sessionId: 's3', createdAt: tsCn('2026-12-13T09:00:00'), asOfSeq: 30, turnCount: 3, archived: false, isSidechat: false, turns: [t1, t2, t3] },
+    { sessionId: 's1', createdAt: tsCn('2026-12-13T09:00:00'), asOfSeq: 10, turnCount: 1, archived: true, isSidechat: false, turns: [t1] },
+    { sessionId: 's2', createdAt: tsCn('2026-12-13T09:00:00'), asOfSeq: 20, turnCount: 2, archived: false, isSidechat: false, turns: [t1, t2] },
+  ])
+  assert.deepEqual(chainMap.get('s1').map((t) => t.seq), [10])
+  assert.deepEqual(chainMap.get('s2').map((t) => t.seq), [20])
+  assert.deepEqual(chainMap.get('s3').map((t) => t.seq), [30])
+
+  // Pattern Y: side-branch fork where original parent (earlier createdAt) kept working past child's asOfSeq
+  const sideMap = deduplicateCrossSessionTurns([
+    { sessionId: 'parent-main', createdAt: tsCn('2026-12-13T08:59:00'), asOfSeq: 200, turnCount: 20, archived: false, isSidechat: false, turns: [t1, t2, t3] },
+    { sessionId: 'child-branch', createdAt: tsCn('2026-12-13T09:48:00'), asOfSeq: 25, turnCount: 2, archived: false, isSidechat: false, turns: [t1, tSide] },
+  ])
+  assert.deepEqual(sideMap.get('parent-main').map((t) => t.seq), [10, 20, 30])
+  assert.deepEqual(sideMap.get('child-branch').map((t) => t.seq), [25])
+
+  // Explicit fork ancestor beats clock skew & non-Sidechat beats Sidechat
+  const explicitMap = deduplicateCrossSessionTurns([
+    { sessionId: 'child-early-clock', createdAt: tsCn('2026-12-13T08:00:00'), asOfSeq: 10, turnCount: 1, archived: false, isSidechat: false, parentSessionId: 'real-parent', turns: [t1, t3] },
+    { sessionId: 'real-parent', createdAt: tsCn('2026-12-13T09:00:00'), asOfSeq: 20, turnCount: 2, archived: false, isSidechat: false, turns: [t1, t2] },
+    { sessionId: 'sidechat-copy', createdAt: tsCn('2026-12-13T07:00:00'), asOfSeq: 10, turnCount: 1, archived: false, isSidechat: true, turns: [t1] },
+  ])
+  assert.deepEqual(explicitMap.get('real-parent').map((t) => t.seq), [10, 20])
+  assert.deepEqual(explicitMap.get('child-early-clock').map((t) => t.seq), [30])
+  assert.deepEqual(explicitMap.get('sidechat-copy').map((t) => t.seq), [])
+
+  // Identical cross-workspace copy: unarchived wins over archived, exactly 1 copy kept globally
+  const copyMap = deduplicateCrossSessionTurns([
+    { sessionId: 'copy-arch', createdAt: tsCn('2026-12-13T09:00:00'), asOfSeq: 10, turnCount: 1, archived: true, isSidechat: false, turns: [t1] },
+    { sessionId: 'copy-live', createdAt: tsCn('2026-12-13T09:00:00'), asOfSeq: 10, turnCount: 1, archived: false, isSidechat: false, turns: [t1] },
+  ])
+  assert.deepEqual(copyMap.get('copy-live').map((t) => t.seq), [10])
+  assert.deepEqual(copyMap.get('copy-arch').map((t) => t.seq), [])
 })
 
 await run('isShort flag, union computeDurationStats, visual-bottom packDayBlocks and buildMonthPips', async () => {

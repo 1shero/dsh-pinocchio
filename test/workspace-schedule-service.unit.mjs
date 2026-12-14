@@ -4,6 +4,7 @@ import fsp from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { createAiTurnSummaryStore } from '../lib/ai-turn-summary-store.js'
+import { INTERNAL_WORKSPACE_MARKER, classifyInternalWorkspaces } from '../lib/internal-workspaces.js'
 import { createWorkspaceScheduleService } from '../lib/workspace-schedule-service.js'
 
 let passed = 0
@@ -626,6 +627,166 @@ try {
       })
       await failSvc.getSchedule({ ...req, budgetMs: 30 })
       assert.equal(errCalls, 1, `budgetMs must bound error scans via attemptedCount, got ${errCalls} calls`)
+    } finally {
+      await store.close()
+    }
+  })
+
+  await run('Smart internal-workspace classifier (marker + registered ID + structural tree + parent inheritance) & includeInternal toggle', async () => {
+    const store = createAiTurnSummaryStore({ getSummaryDir: async () => path.join(root, 'smart-internal') })
+    const customInternalRoot = path.join(root, 'my-custom-agent-dir')
+    const customChild = path.join(customInternalRoot, 'my-toaster')
+    const userPrismDir = path.join(root, 'demo-prism')
+    await fsp.mkdir(customChild, { recursive: true })
+    await fsp.mkdir(userPrismDir, { recursive: true })
+    await fsp.writeFile(path.join(customInternalRoot, INTERNAL_WORKSPACE_MARKER), JSON.stringify({ schema: 1 }), 'utf8')
+
+    try {
+      // Direct classifier check: recognizes marker dir + child, registered ID, structural /internal-workspace & legacy /supervisor-router, NEVER false-positives on user dir
+      const cls = classifyInternalWorkspaces(
+        [
+          { id: 'ws-user', path: userPrismDir, title: 'demo-prism' },
+          { id: 'ws-custom', path: customChild, title: '自定义面包机' },
+          { id: 'ws-reg-only', path: path.join(root, 'custom-reg-dir'), title: '注册内部区' },
+          { id: 'ws-struct', path: path.join(root, 'old-app', 'internal-workspace', 'prism'), title: '棱镜' },
+          { id: 'ws-legacy-sup', path: path.join(root, 'old-app', 'supervisor-router'), title: 'AI 总管' },
+        ],
+        { knownWorkspaceIds: ['ws-reg-only'] },
+      )
+      assert.equal(cls.internalWorkspaceIds.has('ws-user'), false, 'user dir must NOT be classified internal')
+      assert.equal(cls.internalWorkspaceIds.has('ws-custom'), true, 'ancestor marker file must classify custom dir child as internal')
+      assert.equal(cls.internalWorkspaceIds.has('ws-reg-only'), true, 'registered workspaceId must be classified internal regardless of path')
+      assert.equal(cls.internalWorkspaceIds.has('ws-struct'), true, 'structural /internal-workspace/prism must be classified internal')
+      assert.equal(cls.internalWorkspaceIds.has('ws-legacy-sup'), true, 'structural /supervisor-router must be classified internal')
+
+      const fakeCtrl = {
+        async list(_r, signal) {
+          signal.throwIfAborted()
+          return [
+            { sessionId: 'u-1', cwd: userPrismDir, createdAt: tsCn('2026-12-13T09:00:00'), updatedAt: tsCn('2026-12-13T09:10:00'), running: false, projections: { asOfSeq: 10, values: { title: '用户项目' } } },
+            { sessionId: 'int-custom', cwd: customChild, createdAt: tsCn('2026-12-13T10:00:00'), updatedAt: tsCn('2026-12-13T10:10:00'), running: false, projections: { asOfSeq: 10, values: { title: '自定义目录面包机' } } },
+            { sessionId: 'int-prism', cwd: path.join(root, 'old-app', 'internal-workspace', 'prism'), createdAt: tsCn('2026-12-13T11:00:00'), updatedAt: tsCn('2026-12-13T11:10:00'), running: false, projections: { asOfSeq: 10, values: { title: '历史棱镜' } } },
+            { sessionId: 'sc-temp', cwd: path.join(root, 'old-app', 'internal-workspace', 'temp'), createdAt: tsCn('2026-12-13T12:00:00'), updatedAt: tsCn('2026-12-13T12:10:00'), running: false, projections: { asOfSeq: 12, values: { title: '未转正边聊' } } },
+          ]
+        },
+        async events(req, signal) {
+          signal.throwIfAborted()
+          const sid = req.address.sessionId
+          const base = sid === 'u-1' ? tsCn('2026-12-13T09:00:00') : sid === 'int-custom' ? tsCn('2026-12-13T10:00:00') : sid === 'int-prism' ? tsCn('2026-12-13T11:00:00') : tsCn('2026-12-13T12:00:00')
+          return {
+            records: [
+              { seq: 1, type: 'user/message', time: base, data: { source: { kind: 'user' }, content: [{ type: 'text', text: `提示 ${sid}` }] } },
+              { seq: 10, type: 'assistant/message', time: base + 300000, data: { turn: 1, message: { role: 'assistant', content: [{ type: 'text', text: `回复 ${sid}` }] } } },
+            ],
+            hasMore: false,
+          }
+        },
+      }
+      const svc = createWorkspaceScheduleService({
+        sessionController: () => fakeCtrl,
+        workspaceViews: () => [
+          { id: 'ws-user', path: userPrismDir, title: 'demo-prism', sessionIds: ['u-1'] },
+          { id: 'ws-custom', path: customChild, title: '自定义面包机', sessionIds: ['int-custom'] },
+          { id: 'ws-struct', path: path.join(root, 'old-app', 'internal-workspace', 'prism'), title: '棱镜', sessionIds: ['int-prism'] },
+        ],
+        hiddenSessionIds: () => ['sc-temp'],
+        sidechatStore: {
+          async list() {
+            return [{ sessionId: 'sc-temp', parentSessionId: 'u-1', workspacePath: userPrismDir, forkAtSeq: 0, promoted: false, archived: false }]
+          },
+        },
+        turnSummaryStore: store,
+      })
+      const baseReq = {
+        rangeStartMs: tsCn('2026-12-13T00:00:00'),
+        rangeEndMs: tsCn('2026-12-13T23:59:59'),
+        monthStartMs: tsCn('2026-12-01T00:00:00'),
+        monthEndMs: tsCn('2026-12-31T23:59:59'),
+        tzOffsetMin: TZ_CN,
+      }
+
+      // Default (includeInternal: false, includeSidechat: false): ONLY user project visible (even though hiddenPaths was NOT passed!)
+      const rDefault = await svc.getSchedule(baseReq)
+      assert.deepEqual(rDefault.blocks.map((b) => b.sessionId), ['u-1'])
+      assert.deepEqual(rDefault.workspaces.map((w) => w.id), ['ws-user'])
+
+      // includeInternal: true, includeSidechat: false: internal agent workspaces appear, unpromoted sidechat stays hidden!
+      const rIntOn = await svc.getSchedule({ ...baseReq, includeInternal: true, includeSidechat: false })
+      assert.deepEqual(rIntOn.blocks.map((b) => b.sessionId).sort(), ['int-custom', 'int-prism', 'u-1'])
+
+      // includeInternal: false, includeSidechat: true: unpromoted sidechat appears under ws-user while internal agents remain hidden!
+      const rScOn = await svc.getSchedule({ ...baseReq, includeInternal: false, includeSidechat: true })
+      assert.deepEqual(rScOn.blocks.map((b) => b.sessionId).sort(), ['sc-temp', 'u-1'])
+    } finally {
+      await store.close()
+    }
+  })
+
+  await run('Host service deduplicates 4-way historical forks without session_forks & gracefully promotes surviving branch when parent hidden', async () => {
+    const store = createAiTurnSummaryStore({ getSummaryDir: async () => path.join(root, 'fork-chain') })
+    try {
+      const recT1 = [
+        { seq: 1, type: 'user/message', time: tsCn('2026-12-13T01:55:00'), data: { source: { kind: 'user' }, content: [{ type: 'text', text: '然后是M9.3，工作区文件夹化视图。' }] } },
+        { seq: 10, type: 'assistant/message', time: tsCn('2026-12-13T03:38:00'), data: { turn: 1, message: { role: 'assistant', content: [{ type: 'text', text: 'M9.3 已在独立分支完成。' }] } } },
+      ]
+      const recT2 = [
+        { seq: 11, type: 'user/message', time: tsCn('2026-12-13T05:00:00'), data: { source: { kind: 'user' }, content: [{ type: 'text', text: 'Fork 2 的新增任务' }] } },
+        { seq: 20, type: 'assistant/message', time: tsCn('2026-12-13T05:20:00'), data: { turn: 2, message: { role: 'assistant', content: [{ type: 'text', text: 'Fork 2 已完成。' }] } } },
+      ]
+      const recT3 = [
+        { seq: 21, type: 'user/message', time: tsCn('2026-12-13T07:00:00'), data: { source: { kind: 'user' }, content: [{ type: 'text', text: 'Fork 3 的新增任务' }] } },
+        { seq: 30, type: 'assistant/message', time: tsCn('2026-12-13T07:15:00'), data: { turn: 3, message: { role: 'assistant', content: [{ type: 'text', text: 'Fork 3 已完成。' }] } } },
+      ]
+
+      const fakeCtrl = {
+        async list(_r, signal) {
+          signal.throwIfAborted()
+          return [
+            { sessionId: 'f-1', cwd: 'D:\\proj-a', createdAt: tsCn('2026-12-13T01:55:00'), updatedAt: tsCn('2026-12-13T03:38:00'), running: false, projections: { asOfSeq: 10, values: { title: 'M9.3 原会话' } } },
+            { sessionId: 'f-2', cwd: 'D:\\proj-a', createdAt: tsCn('2026-12-13T01:55:00'), updatedAt: tsCn('2026-12-13T05:20:00'), running: false, projections: { asOfSeq: 20, values: { title: 'M9.3 Fork 2' } } },
+            { sessionId: 'f-3', cwd: 'D:\\proj-a', createdAt: tsCn('2026-12-13T01:55:00'), updatedAt: tsCn('2026-12-13T07:15:00'), running: false, projections: { asOfSeq: 30, values: { title: 'M9.3 Fork 3' } } },
+            // Cross-workspace copy of f-1 in proj-b
+            { sessionId: 'f-copy-wsb', cwd: 'D:\\proj-b', createdAt: tsCn('2026-12-13T01:55:00'), updatedAt: tsCn('2026-12-13T03:38:00'), running: false, projections: { asOfSeq: 10, values: { title: 'M9.3 跨工作区副本' } } },
+          ]
+        },
+        async events(req, signal) {
+          signal.throwIfAborted()
+          const sid = req.address.sessionId
+          if (sid === 'f-1' || sid === 'f-copy-wsb') return { records: recT1, hasMore: false }
+          if (sid === 'f-2') return { records: [...recT1, ...recT2], hasMore: false }
+          return { records: [...recT1, ...recT2, ...recT3], hasMore: false }
+        },
+      }
+      const svc = createWorkspaceScheduleService({
+        sessionController: () => fakeCtrl,
+        workspaceViews: () => [
+          { id: 'ws-a', path: 'D:\\proj-a', title: 'proj-a', sessionIds: ['f-1', 'f-2', 'f-3'] },
+          { id: 'ws-b', path: 'D:\\proj-b', title: 'proj-b', sessionIds: ['f-copy-wsb'] },
+        ],
+        archivedSessionIds: () => ['f-1', 'f-copy-wsb'],
+        turnSummaryStore: store,
+      })
+      const baseReq = {
+        rangeStartMs: tsCn('2026-12-13T00:00:00'),
+        rangeEndMs: tsCn('2026-12-13T23:59:59'),
+        monthStartMs: tsCn('2026-12-01T00:00:00'),
+        monthEndMs: tsCn('2026-12-31T23:59:59'),
+        tzOffsetMin: TZ_CN,
+      }
+
+      // With includeArchived: true -> M9.3 turn appears ONLY ONCE (owned by f-1, not duplicated 4x across f-1/f-2/f-3/f-copy-wsb!)
+      const rAll = await svc.getSchedule({ ...baseReq, includeArchived: true })
+      const m93Blocks = rAll.blocks.filter((b) => b.title.includes('M9.3'))
+      assert.equal(m93Blocks.length, 1, `M9.3 block must appear once across 4 forks/copies, got ${m93Blocks.length}`)
+      assert.equal(m93Blocks[0].sessionId, 'f-1')
+      assert.equal(rAll.blocks.length, 3, 'f-1 owns turn 1, f-2 owns turn 2, f-3 owns turn 3')
+
+      // With includeArchived: false -> f-1 & f-copy-wsb hidden, so f-2 (earliest visible surviving fork) smoothly inherits M9.3 turn!
+      const rLiveOnly = await svc.getSchedule({ ...baseReq, includeArchived: false })
+      const m93Live = rLiveOnly.blocks.filter((b) => b.title.includes('M9.3'))
+      assert.equal(m93Live.length, 1, 'M9.3 turn must stay visible once via surviving earliest fork when original is archived')
+      assert.equal(m93Live[0].sessionId, 'f-2')
+      assert.equal(rLiveOnly.blocks.length, 3)
     } finally {
       await store.close()
     }

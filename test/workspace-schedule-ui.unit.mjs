@@ -391,10 +391,11 @@ await run('clicking block opens directional detail popover (no close ×, chapter
   unarchBtn.props.onClick()
   assert.deepEqual(unarchiveCalls, ['s2'])
 
-  // Open Options popover -> first consumeEscape closes options, second closes detail, third returns false
+  // Open Options popover -> verify includeInternal toggle exists & first consumeEscape closes options, second closes detail, third returns false
   const optsBtn = nodes.find((n) => n.props['data-fm-sched-action'] === 'options')
   optsBtn.props.onClick()
   tree = renderWithProps()
+  assert.ok(textOf(tree).includes('包含内部 Agent 会话'), 'options popover must include 包含内部 Agent 会话 toggle')
   assert.equal(view.consumeEscape(), true, '1st Escape closes options popover')
   tree = renderWithProps()
   assert.ok(walk(tree).some((n) => hasClass(n, 'fm-sched-detail-pop')), 'detail popover stays open after closing options')

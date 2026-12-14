@@ -417,7 +417,7 @@ async function waitWorkspaceBaseline(ms) {
  * because it carries the current manual session membership; the registry is
  * the cold fallback before the first baseline arrives.
  */
-function workspaceViewsForMetrics() {
+function allWorkspaceViewsForSchedule() {
   const registry = hostGet('workspaceRegistry')
   let registryList = []
   if (registry && typeof registry.list === 'function') {
@@ -429,22 +429,24 @@ function workspaceViewsForMetrics() {
     }
   }
   if (workspaceSnapshot.items.length === 0) {
-    return registryList.filter((item) => !isHiddenRouterPath(item && item.path))
+    return registryList.slice()
   }
   // The pump mirror is fresher for session membership, but the registry can
   // already hold a workspace the pump has not emitted yet. Merge by id.
   const merged = new Map()
   for (const item of workspaceSnapshot.items) {
-    if (isHiddenRouterPath(item && item.path)) continue
-    const id = String(item.workspaceId || item.id || item.path || '')
+    const id = String((item && (item.workspaceId || item.id || item.path)) || '')
     if (id) merged.set(id, item)
   }
   for (const item of registryList) {
-    if (isHiddenRouterPath(item && item.path)) continue
-    const id = String(item.workspaceId || item.id || item.path || '')
+    const id = String((item && (item.workspaceId || item.id || item.path)) || '')
     if (id && !merged.has(id)) merged.set(id, item)
   }
   return Array.from(merged.values())
+}
+
+function workspaceViewsForMetrics() {
+  return allWorkspaceViewsForSchedule().filter((item) => !isHiddenRouterPath(item && item.path))
 }
 
 /** Log the real ModelSelection shape once, so the client can match it. */
@@ -3189,6 +3191,7 @@ async function dispatch(action, payload) {
         hideShortBlocks: body.hideShortBlocks === true,
         includeSidechat: body.includeSidechat === true,
         includeSubagent: body.includeSubagent === true,
+        includeInternal: body.includeInternal === true,
         budgetMs: body.budgetMs,
       })
     }
@@ -4497,10 +4500,11 @@ export function apply(ctx) {
   }
   workspaceScheduleService = createWorkspaceScheduleService({
     sessionController: sharedSessionService,
-    workspaceViews: workspaceViewsForMetrics,
+    workspaceViews: allWorkspaceViewsForSchedule,
     archivedSessionIds: () => workspaceSnapshot.archivedSessionIds,
     hiddenSessionIds: allHiddenSessionIds,
-    hiddenPaths: currentHiddenInternalRoots,
+    hiddenPaths: () => allHiddenInternalRoots(DATA_DIR),
+    internalWorkspaceIds: () => internalWorkspaces.getKnownWorkspaceIds(),
     turnSummaryStore: () => aiTurnSummaryStore,
     sidechatStore: () => aiSidechatStore,
     ensureWorkspaces: async () => {
