@@ -3,8 +3,8 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<meta name="description" content="匹诺曹桌面（DSH Pinocchio v0.7.3）交互式试玩馆：零后端纯前端体验工作区总管、AI 面板增强、面包机文件停放区、文件夹棱镜、溯流证据墙与桌面多窗文件管理。">
-<title>匹诺曹桌面 · 交互式试玩馆（DSH Pinocchio v0.7.3）</title>
+<meta name="description" content="匹诺曹桌面（DSH Pinocchio v0.7.4）交互式试玩馆：零后端纯前端体验工作区总管、工作日程、AI 面板增强、面包机文件停放区、文件夹棱镜、溯流证据墙与桌面多窗文件管理。">
+<title>匹诺曹桌面 · 交互式试玩馆（DSH Pinocchio v0.7.4）</title>
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230B1220'/%3E%3Cpath d='M7 11.5C7 10.1 8.1 9 9.5 9H13.4L15.4 11.2H22.5C23.9 11.2 25 12.3 25 13.7V21.5C25 22.9 23.9 24 22.5 24H9.5C8.1 24 7 22.9 7 21.5V11.5Z' fill='%23E2B86B'/%3E%3C/svg%3E">
 <style>
 /* ─── Design Tokens: Dark (Midnight Navy × Matte Champagne Gold) ─── */
@@ -952,7 +952,7 @@ button {
         </svg>
       </span>
       <span class="brand-name">匹诺曹桌面 · 交互式试玩馆</span>
-      <span class="brand-version">匹配插件 v0.7.3</span>
+      <span class="brand-version">匹配插件 v0.7.4</span>
     </a>
 
     <div class="topbar-actions">
@@ -987,9 +987,9 @@ button {
     <div class="hero-copy">
       <div class="hero-title-row">
         <h1 class="hero-title" id="hero-title">匹诺曹桌面</h1>
-        <span class="hero-ver-pill">匹配插件 v0.7.3 · 简化演示版</span>
+        <span class="hero-ver-pill">匹配插件 v0.7.4 · 简化演示版</span>
       </div>
-      <p class="hero-desc">在 DSH 中用熟悉的方式管理桌面文件和会话。下方六个核心模块均为零后端静态可交互演示，打开浏览器即可直接点击试玩。</p>
+      <p class="hero-desc">在 DSH 中用熟悉的方式管理桌面文件和会话。下方七个核心模块均为零后端静态可交互演示，打开浏览器即可直接点击试玩。</p>
       <div class="hero-controls">
         <a class="btn-primary" href="./workspace-manager.html">
           <span>进入工作区总管</span>
@@ -1002,7 +1002,7 @@ button {
           </svg>
           <span>嵌入快速预览</span>
         </button>
-        <span class="hero-meta-note">6 个独立模块 · 无需安装与后端</span>
+        <span class="hero-meta-note">7 个独立模块 · 无需安装与后端</span>
       </div>
     </div>
 
@@ -1043,11 +1043,11 @@ button {
       <path d="M12 10v6M12 7h.01"/>
     </svg>
     <div>
-      <strong>版本与简化说明（基于 DSH Pinocchio v0.7.3）</strong>：演示界面为<strong>零后端纯前端简化交互版</strong>，仅使用模拟数据还原各核心模块的外观、面板结构与代表性操作，实际使用中会略有不同。
+      <strong>版本与简化说明（基于 DSH Pinocchio v0.7.4）</strong>：演示界面为<strong>零后端纯前端简化交互版</strong>，仅使用模拟数据还原各核心模块的外观、面板结构与代表性操作，实际使用中会略有不同。
     </div>
   </aside>
 
-  <section class="gallery-section" aria-label="六个核心交互模块">
+  <section class="gallery-section" aria-label="七个核心交互模块">
     <div class="gallery-grid">
 
       <!-- Card 1: Workspace Manager & AI Supervisor (Featured Hero #1) -->
@@ -1135,7 +1135,137 @@ button {
         </div>
       </article>
 
-      <!-- Card 2: AI Panel Enhancements -->
+      <!-- Card 2: Workspace Schedule -->
+      <article class="module-card">
+        <a class="card-stage-link" href="./workspace-schedule.html" tabindex="-1" aria-hidden="true">
+          <div class="card-stage">
+            <svg viewBox="0 0 360 206" fill="none">
+              <!-- Outer App Frame -->
+              <rect x="16" y="14" width="328" height="178" rx="12" fill="var(--svg-frame)" stroke="var(--svg-stroke)" stroke-width="1"/>
+              <!-- Top Toolbar (Surface Pill + Span Pill) -->
+              <line x1="16" y1="36" x2="344" y2="36" stroke="var(--svg-stroke-soft)"/>
+              <circle cx="30" cy="25" r="2.8" fill="var(--svg-dot)"/>
+              <circle cx="40" cy="25" r="2.8" fill="var(--svg-dot)"/>
+              <rect x="136" y="19" width="76" height="12" rx="6" fill="var(--svg-panel)"/>
+              <rect x="174" y="21" width="36" height="8" rx="4" fill="var(--svg-gold-soft)" stroke="var(--border-featured)" stroke-width="0.6"/>
+              <rect x="276" y="19" width="56" height="12" rx="6" fill="var(--svg-panel)"/>
+              <rect x="295" y="21" width="18" height="8" rx="4" fill="var(--svg-steel)" opacity="0.55"/>
+
+              <!-- Left Sidebar: Mini-Month + Zero-Gap Agenda List + Floating Dock -->
+              <rect x="22" y="42" width="84" height="144" rx="7" fill="var(--svg-panel)"/>
+              <!-- Mini-Month Header -->
+              <rect x="30" y="49" width="22" height="4.5" rx="2" fill="var(--svg-bar)"/>
+              <rect x="55" y="49" width="14" height="4.5" rx="2" fill="var(--svg-red)" opacity="0.85"/>
+              <!-- Mini-Month Range Capsule & Focus Circle -->
+              <rect x="52" y="68" width="44" height="11" rx="5.5" fill="var(--svg-bar-muted)"/>
+              <circle cx="88" cy="73.5" r="4.8" fill="var(--svg-steel)"/>
+              <circle cx="36" cy="62" r="1.5" fill="var(--svg-bar-muted)"/>
+              <circle cx="48" cy="62" r="1.5" fill="var(--svg-bar-muted)"/>
+              <circle cx="60" cy="62" r="1.5" fill="var(--svg-bar-muted)"/>
+              <circle cx="72" cy="62" r="1.5" fill="var(--svg-bar-muted)"/>
+              <circle cx="84" cy="62" r="1.5" fill="var(--svg-bar-muted)"/>
+              <circle cx="36" cy="86" r="1.5" fill="var(--svg-bar-muted)"/>
+              <circle cx="48" cy="86" r="1.5" fill="var(--svg-bar-muted)"/>
+              <circle cx="60" cy="86" r="1.5" fill="var(--svg-bar-muted)"/>
+              <!-- Zero-Gap Sticky Agenda Header + Left-Bar Items -->
+              <rect x="22" y="96" width="84" height="11" fill="var(--svg-panel-alt)"/>
+              <rect x="29" y="100" width="28" height="3.2" rx="1.6" fill="var(--svg-bar)"/>
+              <rect x="27" y="112" width="2" height="13" fill="var(--svg-plum)"/>
+              <rect x="33" y="113" width="44" height="3.2" rx="1.6" fill="var(--svg-bar)"/>
+              <rect x="33" y="120" width="60" height="3.2" rx="1.6" fill="var(--svg-bar-muted)"/>
+              <rect x="27" y="131" width="2" height="13" fill="var(--svg-steel)"/>
+              <rect x="33" y="132" width="52" height="3.2" rx="1.6" fill="var(--svg-bar)"/>
+              <rect x="33" y="139" width="46" height="3.2" rx="1.6" fill="var(--svg-bar-muted)"/>
+              <!-- Floating Bottom Dock [清单|筛选] -->
+              <rect x="36" y="168" width="56" height="12" rx="6" fill="var(--svg-frame)" stroke="var(--svg-stroke)" stroke-width="0.8"/>
+              <rect x="38" y="170" width="26" height="8" rx="4" fill="var(--svg-gold-soft)"/>
+
+              <!-- Right 3-Day Editorial Time Grid -->
+              <line x1="112" y1="42" x2="112" y2="186" stroke="var(--svg-stroke-soft)"/>
+              <line x1="112" y1="58" x2="338" y2="58" stroke="var(--svg-stroke-soft)"/>
+              <line x1="187" y1="42" x2="187" y2="186" stroke="var(--svg-stroke-soft)"/>
+              <line x1="262" y1="42" x2="262" y2="186" stroke="var(--svg-stroke-soft)"/>
+              <!-- Hour Grid Lines -->
+              <line x1="112" y1="90" x2="338" y2="90" stroke="var(--svg-stroke-soft)" stroke-dasharray="2 2"/>
+              <line x1="112" y1="122" x2="338" y2="122" stroke="var(--svg-stroke-soft)" stroke-dasharray="2 2"/>
+              <line x1="112" y1="154" x2="338" y2="154" stroke="var(--svg-stroke-soft)" stroke-dasharray="2 2"/>
+              <!-- Day Column Headers -->
+              <rect x="120" y="47" width="22" height="4.5" rx="2.2" fill="var(--svg-bar-muted)"/>
+              <rect x="195" y="47" width="22" height="4.5" rx="2.2" fill="var(--svg-bar-muted)"/>
+              <circle cx="277" cy="50" r="5" fill="var(--svg-steel)"/>
+              <rect x="288" y="48" width="24" height="4" rx="2" fill="var(--svg-bar)"/>
+
+              <!-- Multi-Chapter Composite Continuous Time Block (Col 1) with 3-Color Proportional Left Strip -->
+              <rect x="116" y="64" width="67" height="88" fill="var(--svg-steel)" opacity="0.14"/>
+              <rect x="116" y="64" width="2.5" height="24" fill="var(--svg-plum)"/>
+              <rect x="116" y="88" width="2.5" height="38" fill="var(--svg-steel)"/>
+              <rect x="116" y="126" width="2.5" height="26" fill="var(--svg-green)"/>
+              <rect x="123" y="69" width="32" height="3.5" rx="1.7" fill="var(--svg-bar)"/>
+              <rect x="163" y="68" width="16" height="7" rx="3.5" fill="var(--svg-bar-muted)"/>
+              <rect x="123" y="81" width="4" height="4" rx="1" fill="var(--svg-plum)"/>
+              <rect x="130" y="81.5" width="46" height="3" rx="1.5" fill="var(--svg-bar)"/>
+              <rect x="123" y="93" width="4" height="4" rx="1" fill="var(--svg-steel)"/>
+              <rect x="130" y="93.5" width="42" height="3" rx="1.5" fill="var(--svg-bar)"/>
+              <rect x="123" y="105" width="4" height="4" rx="1" fill="var(--svg-steel)"/>
+              <rect x="130" y="105.5" width="48" height="3" rx="1.5" fill="var(--svg-bar-muted)"/>
+              <rect x="123" y="117" width="4" height="4" rx="1" fill="var(--svg-green)"/>
+              <rect x="130" y="117.5" width="38" height="3" rx="1.5" fill="var(--svg-bar-muted)"/>
+              <rect x="123" y="137" width="44" height="3.5" rx="1.7" fill="var(--svg-gold)" opacity="0.85"/>
+
+              <!-- Parallel Flat Cards (Col 2) -->
+              <rect x="191" y="66" width="67" height="36" fill="var(--svg-ochre)" opacity="0.16"/>
+              <rect x="191" y="66" width="2.5" height="36" fill="var(--svg-ochre)"/>
+              <rect x="198" y="72" width="36" height="3.5" rx="1.7" fill="var(--svg-bar)"/>
+              <rect x="198" y="81" width="52" height="3.5" rx="1.7" fill="var(--svg-bar-muted)"/>
+
+              <!-- Current Time Red Line (Col 3) -->
+              <line x1="262" y1="138" x2="338" y2="138" stroke="var(--svg-red)" stroke-width="1"/>
+              <circle cx="262" cy="138" r="2.2" fill="var(--svg-red)"/>
+
+              <!-- Anchored Directional Detail Popover -->
+              <rect x="234" y="82" width="102" height="94" rx="9" fill="var(--svg-frame)" stroke="var(--border-accent)" stroke-width="1"/>
+              <rect x="243" y="92" width="32" height="8" rx="4" fill="var(--svg-steel)" opacity="0.28"/>
+              <rect x="279" y="92" width="44" height="8" rx="4" fill="var(--svg-gold-soft)"/>
+              <rect x="243" y="106" width="76" height="4.5" rx="2.2" fill="var(--svg-bar)"/>
+              <rect x="243" y="116" width="84" height="22" rx="5" fill="var(--svg-panel)"/>
+              <rect x="249" y="122" width="54" height="3" rx="1.5" fill="var(--svg-bar-muted)"/>
+              <rect x="249" y="129" width="66" height="3" rx="1.5" fill="var(--svg-bar-muted)"/>
+              <rect x="243" y="144" width="48" height="10" rx="5" fill="var(--svg-gold-soft)"/>
+              <rect x="243" y="160" width="54" height="10" rx="5" fill="var(--svg-steel)"/>
+              <rect x="301" y="160" width="26" height="10" rx="5" fill="var(--svg-panel)" stroke="var(--svg-stroke)"/>
+            </svg>
+          </div>
+        </a>
+        <div class="card-body">
+          <div class="card-heading">
+            <span class="card-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="3" y="4" width="18" height="18" rx="2"/>
+                <line x1="16" y1="2" x2="16" y2="6"/>
+                <line x1="8" y1="2" x2="8" y2="6"/>
+                <line x1="3" y1="10" x2="21" y2="10"/>
+              </svg>
+            </span>
+            <h2 class="card-title">工作日程（Schedule）</h2>
+            <span class="featured-tag">
+              <span class="featured-tag-dot" aria-hidden="true"></span>
+              <span>v0.7.4 新增</span>
+            </span>
+          </div>
+          <p class="card-desc">全工作区分钟级日/三天/周时间网格，多章复合时间块与块内滚动、Fork 去重与跨分支划章同步、跨月清单三端联动及定向详情浮窗。</p>
+          <div class="card-footer">
+            <a class="card-launch" href="./workspace-schedule.html">立即试玩 →</a>
+            <button type="button" class="card-preview-btn" data-preview="workspace-schedule">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M 15 3 h 6 v 6 M 9 21 H 3 v -6 M 21 3 l -7 7 M 3 21 l 7 -7"/>
+              </svg>
+              <span>快速预览</span>
+            </button>
+          </div>
+        </div>
+      </article>
+
+      <!-- Card 3: AI Panel Enhancements -->
       <article class="module-card">
         <a class="card-stage-link" href="./ai-panel.html" tabindex="-1" aria-hidden="true">
           <div class="card-stage">
@@ -1497,13 +1627,13 @@ button {
 
   <footer class="site-footer">
     <div class="footer-left">
-      <span>匹诺曹桌面 · DSH Pinocchio v0.7.3</span>
+      <span>匹诺曹桌面 · DSH Pinocchio v0.7.4</span>
       <span class="footer-sep" aria-hidden="true">/</span>
       <span>仅支持 Windows 10/11 · 基于 DSH 0.2.2 开发</span>
     </div>
     <div class="footer-right">
       <span class="kbd-hint">
-        <span class="kbd">1</span>–<span class="kbd">6</span>
+        <span class="kbd">1</span>–<span class="kbd">7</span>
         <span>预览模块</span>
       </span>
       <span class="kbd-hint">
@@ -1544,12 +1674,13 @@ button {
   "use strict";
 
   var MODULES = [
-    { id: "workspace-manager", key: "1", label: "工作区总管", href: "./workspace-manager.html" },
-    { id: "ai-panel",          key: "2", label: "AI 面板增强", href: "./ai-panel.html" },
-    { id: "toaster",           key: "3", label: "面包机停放区", href: "./toaster.html" },
-    { id: "prism",             key: "4", label: "文件夹棱镜", href: "./prism.html" },
-    { id: "upstream",          key: "5", label: "溯流证据墙", href: "./upstream.html" },
-    { id: "desktop",           key: "6", label: "桌面文件管理", href: "./desktop.html" }
+    { id: "workspace-manager",  key: "1", label: "工作区总管", href: "./workspace-manager.html" },
+    { id: "workspace-schedule", key: "2", label: "工作日程",   href: "./workspace-schedule.html" },
+    { id: "ai-panel",           key: "3", label: "AI 面板增强", href: "./ai-panel.html" },
+    { id: "toaster",            key: "4", label: "面包机停放区", href: "./toaster.html" },
+    { id: "prism",              key: "5", label: "文件夹棱镜", href: "./prism.html" },
+    { id: "upstream",           key: "6", label: "溯流证据墙", href: "./upstream.html" },
+    { id: "desktop",            key: "7", label: "桌面文件管理", href: "./desktop.html" }
   ];
 
   var STORAGE_KEY = "pinocchio-playground-theme";
@@ -1706,7 +1837,7 @@ button {
       return;
     }
 
-    if (ev.key >= "1" && ev.key <= "6") {
+    if (ev.key >= "1" && ev.key <= "7") {
       var idx = parseInt(ev.key, 10) - 1;
       var targetMod = MODULES[idx];
       if (!targetMod) return;

@@ -50,7 +50,7 @@
 
 > **零后端交互式试玩馆（无需安装即可点击体验）**
 > - 在线体验(开启 GitHub Pages 后直接访问)：**[https://1shero.github.io/dsh-pinocchio/demo/](https://1shero.github.io/dsh-pinocchio/demo/)**
-> - 本地离线体验：克隆仓库后直接用浏览器打开 [`docs/demo/index.html`](docs/demo/index.html)(全部 6 个演示页均为单文件零外链静态 HTML)。
+> - 本地离线体验：克隆仓库后直接用浏览器打开 [`docs/demo/index.html`](docs/demo/index.html)(全部 7 个演示页均为单文件零外链静态 HTML)。
 
 <p align="center">
   <img src="docs/assets/demo-desktop.png" alt="匹诺曹桌面全貌：原生桌面与叠放、浮动工作区面板、多标签文件浏览器与多格式即时预览" width="100%" />
@@ -73,7 +73,7 @@
 - **自动生成工作区/会话简报与子智能体诊断**：自动抽取最近轮次生成「**近期主线 / 已达成 / 待继续**」简报，并为子智能体提炼 3 行状态（**任务目标 / 已完成步骤 / 当前动作与卡点**），配合实时脉冲灯阵快速定位阻塞、等待与异常。
 - **统一审批收件箱与跨区调度**：所有等待审批、计划确认与提问统一汇聚并支持原地确认（绝不越权自动批准）；支持跨工作区拖拽迁移会话、目录移动自动联动与孤儿会话清理，并内置可跨工作区/会话/子智能体引用的 **AI 总管对话（注：Chat 对话与长期记忆部分目前仍处于原型阶段）**。
 
-> 体验与文档：[在线试玩工作区总管](https://1shero.github.io/dsh-pinocchio/demo/workspace-manager.html)（本地 [`workspace-manager.html`](docs/demo/workspace-manager.html)） · [工作区总管与 AI 总管手册](docs/wiki/modules/workspace-manager.md)
+> 体验与文档：[在线试玩工作区总管](https://1shero.github.io/dsh-pinocchio/demo/workspace-manager.html)（本地 [`workspace-manager.html`](docs/demo/workspace-manager.html)） · [在线试玩工作日程](https://1shero.github.io/dsh-pinocchio/demo/workspace-schedule.html)（本地 [`workspace-schedule.html`](docs/demo/workspace-schedule.html)） · [工作区总管与 AI 总管手册](docs/wiki/modules/workspace-manager.md)
 
 ---
 
