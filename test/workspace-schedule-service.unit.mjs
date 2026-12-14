@@ -1133,23 +1133,55 @@ try {
           tzOffsetMin: TZ_CN,
         }
 
-        // With includeArchived: true -> M9.3 turn appears ONLY ONCE (owned by f-1, not duplicated 4x across f-1/f-2/f-3/f-copy-wsb!)
+        // With includeArchived: true -> M9.3 turn appears ONLY ONCE, owned by deepest active mainline f-3
+        // (with sharedForkCount === 3 across f-1, f-copy-wsb, f-2), while pure-prefix snapshots do not fragment it!
         const rAll = await svc.getSchedule({ ...baseReq, includeArchived: true })
         const m93Blocks = rAll.blocks.filter((b) => b.title.includes('M9.3'))
         assert.equal(m93Blocks.length, 1, `M9.3 block must appear once across 4 forks/copies, got ${m93Blocks.length}`)
-        assert.equal(m93Blocks[0].sessionId, 'f-1')
-        assert.equal(rAll.blocks.length, 3, 'f-1 owns turn 1, f-2 owns turn 2, f-3 owns turn 3')
-
-        // With includeArchived: false -> f-1 & f-copy-wsb hidden, so f-2 (earliest visible surviving fork) smoothly inherits M9.3 turn!
-        const rLiveOnly = await svc.getSchedule({ ...baseReq, includeArchived: false })
-        const m93Live = rLiveOnly.blocks.filter((b) => b.title.includes('M9.3'))
+        assert.equal(m93Blocks[0].sessionId, 'f-3')
+        assert.equal(m93Blocks[0].sharedForkCount, 3, 'f-3 must report 3 shared fork peers for M9.3')
         assert.equal(
-          m93Live.length,
-          1,
-          'M9.3 turn must stay visible once via surviving earliest fork when original is archived',
+          rAll.blocks.length,
+          3,
+          'f-3 owns all 3 gap-split blocks cleanly without old-snapshot fragmentation',
         )
-        assert.equal(m93Live[0].sessionId, 'f-2')
-        assert.equal(rLiveOnly.blocks.length, 3)
+        assert.ok(rAll.blocks.every((b) => b.sessionId === 'f-3'))
+
+        // Pre-existing phase on archived f-1 automatically backfills onto f-3 on next schedule load (zero LLM cost!)
+        await store.replacePhasesInRange({
+          sessionId: 'f-1',
+          fromSeq: 1,
+          toSeq: 10,
+          phases: [
+            {
+              phaseId: 'ph-m93-from-f1',
+              startTurn: 1,
+              endTurn: 1,
+              startSeq: 1,
+              endSeq: 10,
+              phaseType: 'design',
+              title18: 'M9.3 文件夹视图设计',
+              oneLine36: '设计并确认工作区文件夹视图',
+              recap200: '完成 M9.3 文件夹视图方案。',
+              frozen: true,
+            },
+          ],
+        })
+
+        // With includeArchived: false -> f-1 & f-copy-wsb hidden, f-3 STILL owns M9.3 AND automatically displays
+        // the backfilled chapter from archived f-1, while detail reports full sharedForkCount === 3 from DB!
+        const rLiveOnly = await svc.getSchedule({ ...baseReq, includeArchived: false })
+        const m93Live = rLiveOnly.blocks.find((b) => b.startSeq === 1)
+        assert.ok(m93Live, 'M9.3 turn must remain visible on active mainline f-3')
+        assert.equal(m93Live.sessionId, 'f-3')
+        assert.equal(m93Live.kind, 'phase', 'f-1 chapter must auto-backfill onto native fork f-3')
+        assert.equal(m93Live.title, 'M9.3 文件夹视图设计')
+        assert.equal(m93Live.sharedForkCount, 1, 'visible sharedForkCount reflects live peer f-2')
+
+        const detailF3 = await svc.getScheduleDetail({ sessionId: 'f-3', startSeq: 1, endSeq: 10 })
+        assert.equal(detailF3.ok, true)
+        assert.equal(detailF3.phase && detailF3.phase.title18, 'M9.3 文件夹视图设计')
+        assert.equal(detailF3.session.sharedForkCount, 3, 'detail must count all 3 indexed fork peers across DB')
       } finally {
         await store.close()
       }

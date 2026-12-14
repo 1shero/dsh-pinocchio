@@ -5,6 +5,7 @@ import {
   DEFAULT_PX_PER_HOUR,
   MIN_BLOCK_PX,
   WS_SWATCH_KEYS,
+  analyzeCrossSessionTurnOwnership,
   buildMonthPips,
   buildSessionScheduleBlocks,
   computeDurationStats,
@@ -344,7 +345,7 @@ await run('Review Focus #2: Fork dedupe by forkAtSeq and NULL-cutoff createdAt f
 })
 
 await run(
-  'deduplicateCrossSessionTurns: global cross-workspace fork dedupe with earliest-source ownership priority',
+  'deduplicateCrossSessionTurns: global cross-workspace fork dedupe with active-mainline ownership priority & sharedForkCount',
   async () => {
     const t1 = {
       seq: 10,
@@ -385,11 +386,13 @@ await run(
 
     assert.equal(turnDedupFingerprint(t1), turnDedupFingerprint({ ...t1, seq: 99, startSeq: 88 }))
 
-    // Pattern X: 3-way checkpoint fork chain with NO session_forks and identical createdAt -> smallest asOfSeq owns inherited prefix
-    const chainMap = deduplicateCrossSessionTurns([
+    // Pattern X: 3-way checkpoint fork chain -> deepest active mainline s3 owns shared prefix [t1, t2, t3];
+    // pure-prefix snapshots s1 (archived) and s2 (shorter) do not fragment or duplicate history!
+    const chainRes = analyzeCrossSessionTurnOwnership([
       {
         sessionId: 's3',
         createdAt: tsCn('2026-12-13T09:00:00'),
+        updatedAt: tsCn('2026-12-13T10:15:00'),
         asOfSeq: 30,
         turnCount: 3,
         archived: false,
@@ -399,6 +402,7 @@ await run(
       {
         sessionId: 's1',
         createdAt: tsCn('2026-12-13T09:00:00'),
+        updatedAt: tsCn('2026-12-13T09:10:00'),
         asOfSeq: 10,
         turnCount: 1,
         archived: true,
@@ -408,6 +412,7 @@ await run(
       {
         sessionId: 's2',
         createdAt: tsCn('2026-12-13T09:00:00'),
+        updatedAt: tsCn('2026-12-13T09:45:00'),
         asOfSeq: 20,
         turnCount: 2,
         archived: false,
@@ -416,19 +421,29 @@ await run(
       },
     ])
     assert.deepEqual(
-      chainMap.get('s1').map((t) => t.seq),
-      [10],
+      chainRes.turnsBySid.get('s3').map((t) => t.seq),
+      [10, 20, 30],
     )
     assert.deepEqual(
-      chainMap.get('s2').map((t) => t.seq),
-      [20],
+      chainRes.turnsBySid.get('s2').map((t) => t.seq),
+      [],
     )
     assert.deepEqual(
-      chainMap.get('s3').map((t) => t.seq),
-      [30],
+      chainRes.turnsBySid.get('s1').map((t) => t.seq),
+      [],
     )
+    const builtS3 = buildSessionScheduleBlocks({
+      session: { id: 's3', title: '主干会话', archived: false, running: false },
+      workspace: { id: 'w1', name: 'demo', path: 'd:/demo' },
+      turns: chainRes.turnsBySid.get('s3'),
+      holdersByFingerprint: chainRes.holdersByFingerprint,
+      skipInheritedFilter: true,
+      tzOffsetMin: TZ_CN,
+    })
+    assert.equal(builtS3.length, 1)
+    assert.equal(builtS3[0].sharedForkCount, 2, 's3 block must report 2 shared fork peers (s1 & s2)')
 
-    // Pattern Y: side-branch fork where original parent (earlier createdAt) kept working past child's asOfSeq
+    // Pattern Y: side-branch fork where original parent kept working deeper -> parent owns shared prefix, side keeps unique tSide
     const sideMap = deduplicateCrossSessionTurns([
       {
         sessionId: 'parent-main',
@@ -458,54 +473,10 @@ await run(
       [25],
     )
 
-    // Explicit fork ancestor beats clock skew & non-Sidechat beats Sidechat
-    const explicitMap = deduplicateCrossSessionTurns([
+    // Unpromoted Sidechat NEVER steals history from a real main session (even if main is archived & shorter!)
+    const sidechatGuardMap = deduplicateCrossSessionTurns([
       {
-        sessionId: 'child-early-clock',
-        createdAt: tsCn('2026-12-13T08:00:00'),
-        asOfSeq: 10,
-        turnCount: 1,
-        archived: false,
-        isSidechat: false,
-        parentSessionId: 'real-parent',
-        turns: [t1, t3],
-      },
-      {
-        sessionId: 'real-parent',
-        createdAt: tsCn('2026-12-13T09:00:00'),
-        asOfSeq: 20,
-        turnCount: 2,
-        archived: false,
-        isSidechat: false,
-        turns: [t1, t2],
-      },
-      {
-        sessionId: 'sidechat-copy',
-        createdAt: tsCn('2026-12-13T07:00:00'),
-        asOfSeq: 10,
-        turnCount: 1,
-        archived: false,
-        isSidechat: true,
-        turns: [t1],
-      },
-    ])
-    assert.deepEqual(
-      explicitMap.get('real-parent').map((t) => t.seq),
-      [10, 20],
-    )
-    assert.deepEqual(
-      explicitMap.get('child-early-clock').map((t) => t.seq),
-      [30],
-    )
-    assert.deepEqual(
-      explicitMap.get('sidechat-copy').map((t) => t.seq),
-      [],
-    )
-
-    // Identical cross-workspace copy: unarchived wins over archived, exactly 1 copy kept globally
-    const copyMap = deduplicateCrossSessionTurns([
-      {
-        sessionId: 'copy-arch',
+        sessionId: 'main-archived',
         createdAt: tsCn('2026-12-13T09:00:00'),
         asOfSeq: 10,
         turnCount: 1,
@@ -514,41 +485,82 @@ await run(
         turns: [t1],
       },
       {
-        sessionId: 'copy-live',
-        createdAt: tsCn('2026-12-13T09:00:00'),
-        asOfSeq: 10,
-        turnCount: 1,
+        sessionId: 'sidechat-live-long',
+        createdAt: tsCn('2026-12-13T09:05:00'),
+        asOfSeq: 500,
+        turnCount: 50,
         archived: false,
-        isSidechat: false,
-        turns: [t1],
+        isSidechat: true,
+        turns: [t1, tSide],
       },
     ])
     assert.deepEqual(
-      copyMap.get('copy-live').map((t) => t.seq),
+      sidechatGuardMap.get('main-archived').map((t) => t.seq),
       [10],
     )
     assert.deepEqual(
-      copyMap.get('copy-arch').map((t) => t.seq),
-      [],
+      sidechatGuardMap.get('sidechat-live-long').map((t) => t.seq),
+      [25],
     )
 
-    // Review Important #3: strict transitivity & order-independence across all 6 permutations (no cycle!)
-    const permItems = [
-      { sessionId: 'x-zero', createdAt: 0, asOfSeq: 15, turnCount: 1, archived: false, isSidechat: false, turns: [t1] },
+    // Unarchived active branch beats archived deeper ancestor; archived keeps only its unique diverged turn
+    const activeBeatsArch = deduplicateCrossSessionTurns([
       {
-        sessionId: 'y-early',
-        createdAt: 100,
-        asOfSeq: 20,
+        sessionId: 'old-archived-deep',
+        createdAt: tsCn('2026-12-13T08:00:00'),
+        asOfSeq: 100,
+        turnCount: 10,
+        archived: true,
+        isSidechat: false,
+        turns: [t1, t2],
+      },
+      {
+        sessionId: 'new-live-branch',
+        createdAt: tsCn('2026-12-13T09:00:00'),
+        asOfSeq: 30,
         turnCount: 2,
+        archived: false,
+        isSidechat: false,
+        turns: [t1, t3],
+      },
+    ])
+    assert.deepEqual(
+      activeBeatsArch.get('new-live-branch').map((t) => t.seq),
+      [10, 30],
+    )
+    assert.deepEqual(
+      activeBeatsArch.get('old-archived-deep').map((t) => t.seq),
+      [20],
+    )
+
+    // Strict transitivity & order-independence across all 6 permutations!
+    const permItems = [
+      {
+        sessionId: 'x-short',
+        createdAt: 0,
+        updatedAt: 500,
+        asOfSeq: 15,
+        turnCount: 1,
         archived: false,
         isSidechat: false,
         turns: [t1],
       },
       {
-        sessionId: 'z-late',
+        sessionId: 'y-deepest',
         createdAt: 200,
-        asOfSeq: 10,
-        turnCount: 1,
+        updatedAt: 300,
+        asOfSeq: 20,
+        turnCount: 3,
+        archived: false,
+        isSidechat: false,
+        turns: [t1],
+      },
+      {
+        sessionId: 'z-mid',
+        createdAt: 100,
+        updatedAt: 900,
+        asOfSeq: 18,
+        turnCount: 2,
         archived: false,
         isSidechat: false,
         turns: [t1],
@@ -565,54 +577,13 @@ await run(
     for (const p of perms) {
       const res = deduplicateCrossSessionTurns(p.map((i) => permItems[i]))
       assert.deepEqual(
-        res.get('y-early').map((t) => t.seq),
+        res.get('y-deepest').map((t) => t.seq),
         [10],
-        `order ${p.join(',')} must deterministically pick y-early`,
+        `order ${p.join(',')} must deterministically pick y-deepest`,
       )
-      assert.equal(res.get('x-zero').length, 0)
-      assert.equal(res.get('z-late').length, 0)
+      assert.equal(res.get('x-short').length, 0)
+      assert.equal(res.get('z-mid').length, 0)
     }
-
-    // Ancestor pruning + total order across all 6 permutations & multi-hop lineage through hidden intermediate parent
-    const triItems = [
-      { sessionId: 'gp', createdAt: 200, asOfSeq: 20, turnCount: 2, archived: false, isSidechat: false, turns: [t1] },
-      {
-        sessionId: 'gc',
-        createdAt: 100,
-        asOfSeq: 10,
-        turnCount: 1,
-        archived: false,
-        isSidechat: false,
-        parentSessionId: 'hidden-mid',
-        turns: [t1],
-      },
-      { sessionId: 'cp', createdAt: 150, asOfSeq: 15, turnCount: 1, archived: false, isSidechat: false, turns: [t1] },
-    ]
-    const parentGraph = new Map([
-      ['gc', 'hidden-mid'],
-      ['hidden-mid', 'gp'],
-    ])
-    for (const p of perms) {
-      const res = deduplicateCrossSessionTurns(
-        p.map((i) => triItems[i]),
-        { parentBySessionId: parentGraph },
-      )
-      // gc is pruned as descendant of gp; between gp(200) and cp(150), cp wins deterministically in all 6 orders
-      assert.deepEqual(
-        res.get('cp').map((t) => t.seq),
-        [10],
-        `ancestor-pruned order ${p.join(',')} must deterministically pick cp`,
-      )
-      assert.equal(res.get('gc').length, 0)
-    }
-
-    // Grandparent beats grandchild directly even when intermediate parent is hidden
-    const gpRes = deduplicateCrossSessionTurns([triItems[0], triItems[1]], { parentBySessionId: parentGraph })
-    assert.deepEqual(
-      gpRes.get('gp').map((t) => t.seq),
-      [10],
-    )
-    assert.equal(gpRes.get('gc').length, 0)
 
     // In-flight parent turn (endTs === startTs) deduplicates cleanly against settled fork copy
     const t1InFlight = { ...t1, endTs: t1.startTs }

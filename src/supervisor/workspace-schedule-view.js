@@ -577,6 +577,7 @@ export function createWorkspaceScheduleView(deps = {}) {
       }
       const dSeq = detailReqSeqRef.current + 1
       detailReqSeqRef.current = dSeq
+      const statusOrgSeq = orgReqSeqRef.current
       setDetailState({ blockId: block.id, data: null, loading: true, error: '' })
       Promise.resolve(
         rpc('workspaceScheduleDetail', {
@@ -603,6 +604,20 @@ export function createWorkspaceScheduleView(deps = {}) {
           if (dSeq !== detailReqSeqRef.current) return
           setDetailState({ blockId: block.id, data: null, loading: false, error: String((err && err.message) || err) })
         })
+
+      // Reconnect to any in-flight background chaptering job for this session.
+      if (!block.isSidechat && !block.isSubagent) {
+        Promise.resolve(rpc('aiPhaseOrganizeStatus', { sessionId: block.sessionId }))
+          .then((st) => {
+            if (statusOrgSeq !== orgReqSeqRef.current) return
+            const j = st && st.job ? st.job : null
+            if (j && j.status === 'running') {
+              setOrganizeJob(j)
+              scheduleOrganizePoll(block.sessionId, statusOrgSeq)
+            }
+          })
+          .catch(() => {})
+      }
     }
 
     // Pointer drag for anchored detail popover (auto-hides caret, suppresses release click, full cleanup)
@@ -648,7 +663,30 @@ export function createWorkspaceScheduleView(deps = {}) {
       window.addEventListener('blur', onUp)
     }
 
-    // On-demand chaptering inside detail popover (guarded with monotonic orgReqSeqRef)
+    const scheduleOrganizePoll = (sessionId, orgSeq) => {
+      if (!rpc || !sessionId) return
+      const pollStatus = () => {
+        if (orgSeq !== orgReqSeqRef.current) return
+        Promise.resolve(rpc('aiPhaseOrganizeStatus', { sessionId }))
+          .then((st) => {
+            if (orgSeq !== orgReqSeqRef.current) return
+            const j = st && st.job ? st.job : null
+            if (!j) return
+            setOrganizeJob(j)
+            if (j.status === 'running') {
+              orgPollTimerRef.current = setTimeout(pollStatus, 800)
+            } else if (j.status === 'done' && j.addedCount > 0) {
+              setLocalRefreshSeq((n) => n + 1)
+            }
+          })
+          .catch(() => {})
+      }
+      orgPollTimerRef.current = setTimeout(pollStatus, 800)
+    }
+
+    // On-demand chaptering inside detail popover (guarded with monotonic orgReqSeqRef).
+    // Always organizes the entire unorganized history of the session (never truncated to last 20 turns);
+    // long sessions run chunk-by-chunk in Host background and can be resumed or cancelled.
     const handleOrganizePhases = (block, detail) => {
       if (!rpc || !block || block.isSidechat || block.isSubagent) return
       const orgSeq = orgReqSeqRef.current + 1
@@ -657,14 +695,25 @@ export function createWorkspaceScheduleView(deps = {}) {
         clearTimeout(orgPollTimerRef.current)
         orgPollTimerRef.current = null
       }
-      const totalTurns = Number(detail && detail.session && detail.session.totalTurns) || 0
-      const useRange = totalTurns > 50 && block.firstTurn > 0 && block.firstTurn <= totalTurns - 20
+      const isArchived = Boolean((detail && detail.session && detail.session.archived) || block.archived)
+      const sessionPhaseBlocks = (effectiveData.blocks || []).filter(
+        (b) => b && b.sessionId === block.sessionId && b.kind === 'phase',
+      )
+      const hasExistingPhases = sessionPhaseBlocks.length > 0
+      const maxExistingPhaseEndSeq = hasExistingPhases
+        ? Math.max(...sessionPhaseBlocks.map((b) => Number(b.endSeq) || 0))
+        : 0
+      const scope =
+        block.kind === 'phase'
+          ? 'all'
+          : hasExistingPhases && Number(block.startSeq) > maxExistingPhaseEndSeq
+            ? 'incremental'
+            : 'all'
       const payload = {
         sessionId: block.sessionId,
         workspaceId: block.workspaceId,
-        scope: useRange ? 'range' : 'auto',
-        ...(useRange ? { fromTurn: block.firstTurn } : {}),
-        allowTailCap: Boolean(block.archived),
+        scope,
+        allowTailCap: isArchived,
       }
       setOrganizeJob({ status: 'running', stageLabel: '正在分析对话章节…', message: '', error: '' })
       Promise.resolve(rpc('aiPhaseOrganizeHistory', payload))
@@ -680,28 +729,23 @@ export function createWorkspaceScheduleView(deps = {}) {
             if (job.addedCount > 0) setLocalRefreshSeq((n) => n + 1)
             return
           }
-          const pollStatus = () => {
-            if (orgSeq !== orgReqSeqRef.current) return
-            Promise.resolve(rpc('aiPhaseOrganizeStatus', { sessionId: block.sessionId }))
-              .then((st) => {
-                if (orgSeq !== orgReqSeqRef.current) return
-                const j = st && st.job ? st.job : null
-                if (!j) return
-                setOrganizeJob(j)
-                if (j.status === 'running') {
-                  orgPollTimerRef.current = setTimeout(pollStatus, 800)
-                } else if (j.status === 'done' && j.addedCount > 0) {
-                  setLocalRefreshSeq((n) => n + 1)
-                }
-              })
-              .catch(() => {})
-          }
-          orgPollTimerRef.current = setTimeout(pollStatus, 800)
+          scheduleOrganizePoll(block.sessionId, orgSeq)
         })
         .catch((err) => {
           if (orgSeq !== orgReqSeqRef.current) return
           setOrganizeJob({ status: 'error', error: String((err && err.message) || err) })
         })
+    }
+
+    const handleCancelOrganize = (block) => {
+      if (!rpc || !block || !block.sessionId) return
+      if (orgPollTimerRef.current) {
+        clearTimeout(orgPollTimerRef.current)
+        orgPollTimerRef.current = null
+      }
+      orgReqSeqRef.current += 1
+      setOrganizeJob({ status: 'cancelled', stageLabel: '', message: '已停止章节划分', error: '' })
+      Promise.resolve(rpc('aiPhaseOrganizeCancel', { sessionId: block.sessionId })).catch(() => {})
     }
 
     // Agenda scroll sync: updates focusedDate; only changes anchorDate when leaving visibleDates; auto-closes detail popover!
@@ -1440,6 +1484,7 @@ export function createWorkspaceScheduleView(deps = {}) {
       wsColorMap: scheduleUi.wsColorMap || {},
       onStartDrag: handlePopoverDragStart,
       onOrganizePhases: handleOrganizePhases,
+      onCancelOrganize: handleCancelOrganize,
       onJumpToTurn: (block, turn) => {
         if (!onJumpToSessionTurn) return
         onJumpToSessionTurn({

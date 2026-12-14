@@ -9,6 +9,7 @@ import {
   createAiPhaseService,
   extractGitCommitsFromEvents,
   extractTurnsFromEventRecords,
+  isPathInsideRunDir,
   resolvePhaseModelSpec,
   validateAndRepairPhasePlan,
 } from '../lib/ai-phase-service.js'
@@ -1062,6 +1063,153 @@ try {
         assert.equal(stored.phases[0].startTurn, 1)
         assert.equal(stored.phases[0].endTurn, 1)
         assert.equal(stored.phases[0].title18, '修复登录页样式错位')
+      } finally {
+        svc.dispose()
+        await store.close()
+      }
+    },
+  )
+
+  await run(
+    'sandbox path guard (temp workspace relative vs escape), absolute digest overflow hints, archived single-topic fallback & cross-fork sync',
+    async () => {
+      const tempWorkspaceDir = path.join(root, 'internal-workspace', 'temp')
+      const runDir = path.join(tempWorkspaceDir, 'runs', 'phase-abc12345')
+
+      // 1. Sandbox path checks
+      assert.equal(isPathInsideRunDir(runDir, path.join(runDir, 'session-turns.json'), tempWorkspaceDir), true)
+      assert.equal(
+        isPathInsideRunDir(runDir, path.join(runDir, 'raw', 'turn-001-assistant.md'), tempWorkspaceDir),
+        true,
+      )
+      assert.equal(isPathInsideRunDir(runDir, 'runs/phase-abc12345/session-turns.json', tempWorkspaceDir), true)
+      assert.equal(isPathInsideRunDir(runDir, '.', tempWorkspaceDir), false, 'ls(".") on temp root must be rejected')
+      assert.equal(isPathInsideRunDir(runDir, tempWorkspaceDir, tempWorkspaceDir), false)
+      assert.equal(isPathInsideRunDir(runDir, path.join(root, 'user-project', 'index.js'), tempWorkspaceDir), false)
+      assert.equal(isPathInsideRunDir(runDir, '../phase-other/session-turns.json', tempWorkspaceDir), false)
+
+      // 2. Digest overflow hint must carry full absolute path when rawBaseDir provided
+      const bigUser = '测'.repeat(13000)
+      const bigReason = '思'.repeat(5000)
+      const digest = buildTurnPhaseDigest(
+        { turn: 2, seq: 20, userText: bigUser, initialReasoning: bigReason, fullText: 'ok' },
+        null,
+        { rawBaseDir: runDir },
+      )
+      assert.ok(
+        digest.userInput.includes(path.join(runDir, 'raw', 'turn-002-user.md')),
+        'overflow user hint must use absolute raw path',
+      )
+      assert.ok(
+        digest.initialReasoning.includes(path.join(runDir, 'raw', 'turn-002-assistant.md')),
+        'overflow reasoning hint must use absolute raw path',
+      )
+
+      // 3. Archived single-topic fallback (agent returns empty []) + cross-fork sync + message reporting
+      const dir = path.join(root, 'archived-fallback-sync')
+      const store = createAiTurnSummaryStore({ getSummaryDir: async () => dir })
+      const baseTs = 1797200000000
+      const recUser = {
+        seq: 10,
+        type: 'user/message',
+        time: baseTs,
+        data: { source: { kind: 'user' }, content: [{ type: 'text', text: '排查归档会话单话题收尾问题' }] },
+      }
+      const recAsst = {
+        seq: 11,
+        type: 'assistant/message',
+        time: baseTs + 60000,
+        data: {
+          turn: 1,
+          message: { role: 'assistant', content: [{ type: 'text', text: '已确认是归档尾章规则导致。' }] },
+        },
+      }
+
+      // Pre-index a native fork sibling sharing the exact same Turn 1
+      await store.replaceScheduleSessionTurns({
+        sessionId: 's-arch-sibling',
+        asOfSeq: 11,
+        turns: [
+          {
+            seq: 11,
+            startSeq: 10,
+            endSeq: 11,
+            turn: 1,
+            startTs: baseTs,
+            endTs: baseTs + 60000,
+            userPreview: '排查归档会话单话题收尾问题',
+          },
+        ],
+      })
+
+      let agentSeq = 0
+      const fakeCtrl = {
+        async events(req) {
+          const sid = req.address && req.address.sessionId
+          if (sid === 's-arch-main' || sid === 's-arch-fresh-fork') {
+            return { records: [recUser, recAsst], hasMore: false }
+          }
+          // Agent returns empty phases [] despite allowTailCapAtTurn === 1 -> fallback must synthesize 1 closed chapter!
+          return {
+            records: [
+              {
+                seq: 1,
+                type: 'assistant/message',
+                data: { message: { role: 'assistant', content: [{ type: 'text', text: '{"phases":[]}' }] } },
+              },
+            ],
+            hasMore: false,
+          }
+        },
+        async create() {
+          agentSeq += 1
+          return { sessionId: `agent-fb-${agentSeq}` }
+        },
+        async prompt() {
+          return { ok: true }
+        },
+        async state() {
+          return { running: false }
+        },
+        async cancel() {
+          return { ok: true }
+        },
+      }
+
+      const svc = createAiPhaseService({
+        store,
+        dataDir: dir,
+        sessionController: fakeCtrl,
+        requireReadonlySandbox: false,
+        agentPollMs: 5,
+        agentIdleStartMaxTicks: 2,
+      })
+
+      try {
+        await svc.startOrganizeHistory({ sessionId: 's-arch-main', scope: 'all', allowTailCap: true })
+        const job = await waitJobDone(svc, 's-arch-main')
+        assert.equal(job.status, 'done')
+        assert.equal(job.addedCount, 1, 'archived single-topic fallback must synthesize 1 closed chapter')
+        assert.equal(job.syncedForkCount, 1, 'must sync synthesized chapter to native fork sibling')
+        assert.ok(job.message.includes('并同步至 1 个关联 fork'), `unexpected message: ${job.message}`)
+
+        // Native fork sibling automatically received the chapter
+        const sibPh = await store.getSessionPhases({ sessionId: 's-arch-sibling' })
+        assert.equal(sibPh.phases.length, 1)
+        assert.equal(sibPh.phases[0].startSeq, 10)
+        assert.equal(sibPh.phases[0].endSeq, 11)
+
+        // Brand-new native fork never indexed before -> getPhases lazily indexes & auto-backfills!
+        const freshRes = await svc.getPhases({ sessionId: 's-arch-fresh-fork' })
+        assert.equal(freshRes.phases.length, 1, 'brand-new native fork must auto-backfill on getPhases')
+        assert.equal(freshRes.phases[0].startSeq, 10)
+
+        // Manual rename on s-arch-main syncs to BOTH siblings
+        const renamed = Object.assign({}, sibPh.phases[0], { title18: '手动改名归档章', titleManual: true })
+        const manualRes = await svc.saveManual({ sessionId: 's-arch-main', phases: [renamed] })
+        assert.equal(manualRes.syncedForkCount, 2)
+        const sibAfterRename = await store.getSessionPhases({ sessionId: 's-arch-sibling' })
+        assert.equal(sibAfterRename.phases[0].title18, '手动改名归档章')
       } finally {
         svc.dispose()
         await store.close()

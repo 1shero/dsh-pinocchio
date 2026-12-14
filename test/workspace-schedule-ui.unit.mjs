@@ -915,6 +915,139 @@ await run(
   },
 )
 
+await run(
+  'Popover fork-share badge, full-history organize scope (all for >50 turns), background status reconnect & cancel button',
+  async () => {
+    const fakeReact = createFakeReact()
+    const rpcCalls = []
+    let runningStatus = {
+      status: 'running',
+      stageLabel: '正在分段高精度分析（第 2/4 段）…',
+      done: 1,
+      total: 4,
+      addedCount: 0,
+      syncedForkCount: 0,
+    }
+    const fixture = structuredClone(sampleFixture)
+    fixture.blocks[1].sharedForkCount = 15
+    fixture.blocks[1].firstTurn = 1
+    fixture.blocks[1].turnCount = 12
+
+    const view = createWorkspaceScheduleView({
+      h,
+      React: fakeReact.api,
+      rpc: async (action, payload) => {
+        rpcCalls.push({ action, payload })
+        if (action === 'workspaceScheduleDetail') {
+          return {
+            ok: true,
+            session: {
+              id: payload.sessionId,
+              title: '长链主干',
+              archived: true,
+              totalTurns: 544,
+              sharedForkCount: 15,
+            },
+            phase: null,
+            turns: [{ seq: 11, turn: 1, userText: '排查问题', replyPreview: '处理中' }],
+            files: [],
+          }
+        }
+        if (action === 'aiPhaseOrganizeStatus') {
+          return { ok: true, job: runningStatus }
+        }
+        if (action === 'aiPhaseOrganizeHistory') {
+          return { ok: true, job: runningStatus }
+        }
+        if (action === 'aiPhaseOrganizeCancel') {
+          runningStatus = null
+          return { ok: true, cancelled: true }
+        }
+        return { ok: true }
+      },
+      now: () => Date.parse('2026-12-13T16:30:00+08:00'),
+    })
+
+    let ui = Object.assign({}, DEFAULT_WORKSPACE_SCHEDULE_UI, {
+      surfaceMode: 'schedule',
+      span: '3day',
+      anchorDate: '2026-12-13',
+      focusedDate: '2026-12-13',
+      includeArchived: true,
+    })
+    const renderNow = () => {
+      fakeReact.reset()
+      return expandTree(
+        view.WorkspaceScheduleView({
+          snapshot: {
+            todayIso: '2026-12-13',
+            scheduleFixture: fixture,
+          },
+          theme: 'dark',
+          scheduleUi: ui,
+          onUpdateScheduleUi: (next) => {
+            ui = next
+          },
+        }),
+        new Map(),
+      )
+    }
+
+    let tree = renderNow()
+    const rawCard = walk(tree).find((n) => n.props['data-fm-sched-block-id'] === 'b-overlap-arch')
+    assert.ok(rawCard)
+    rawCard.props.onClick({
+      stopPropagation: () => {},
+      clientX: 400,
+      currentTarget: { getBoundingClientRect: () => ({ left: 320, right: 500, top: 200, bottom: 260 }) },
+    })
+    await Promise.resolve()
+    await Promise.resolve()
+    tree = renderNow()
+
+    // 1. Popover displays fork-share badge
+    const forkBadge = walk(tree).find((n) => hasClass(n, 'is-fork-share'))
+    assert.ok(forkBadge, 'popover must display shared fork badge when sharedForkCount > 0')
+    assert.ok(textOf(forkBadge).includes('含 15 个 fork 共享'))
+
+    // 2. Reconnects to running background organize job & renders cancel button
+    const cancelBtn = walk(tree).find((n) => n.props['data-fm-sched-action'] === 'cancel-organize')
+    assert.ok(cancelBtn, 'running background organize job must render cancel button')
+    const orgBtnRunning = walk(tree).find((n) => n.props['data-fm-sched-action'] === 'organize-phases')
+    assert.ok(textOf(orgBtnRunning).includes('第 2/4 段'))
+
+    // 3. Clicking cancel calls aiPhaseOrganizeCancel
+    cancelBtn.props.onClick()
+    await Promise.resolve()
+    tree = renderNow()
+    assert.ok(
+      rpcCalls.some((c) => c.action === 'aiPhaseOrganizeCancel' && c.payload.sessionId === 's2'),
+      'cancel button must invoke aiPhaseOrganizeCancel',
+    )
+
+    // 4. Clicking organize on 544-turn raw session sends scope: 'all' (full unorganized history) & allowTailCap: true
+    runningStatus = {
+      status: 'done',
+      addedCount: 6,
+      syncedForkCount: 15,
+      message: '已划分 6 个章节，并同步至 15 个关联 fork',
+    }
+    const orgBtnReady = walk(tree).find((n) => n.props['data-fm-sched-action'] === 'organize-phases')
+    orgBtnReady.props.onClick()
+    await Promise.resolve()
+    await Promise.resolve()
+    tree = renderNow()
+    const orgCall = rpcCalls.find((c) => c.action === 'aiPhaseOrganizeHistory')
+    assert.ok(orgCall, 'must invoke aiPhaseOrganizeHistory')
+    assert.equal(orgCall.payload.scope, 'all', 'must organize entire unorganized history (scope: all)')
+    assert.equal(orgCall.payload.allowTailCap, true, 'archived session must pass allowTailCap: true')
+    const msgNode = walk(tree).find((n) => hasClass(n, 'fm-sched-pop-org-msg'))
+    assert.ok(msgNode && textOf(msgNode).includes('并同步至 15 个关联 fork'))
+
+    fakeReact.dispose()
+  },
+)
+
 if (failures.length > 0) {
   console.error(`workspace-schedule-ui.unit.mjs FAILED (${passed} passed, ${failures.length} failed):`)
   for (const f of failures) console.error(' -', f)

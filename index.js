@@ -4188,14 +4188,16 @@ async function dispatch(action, payload) {
       return orphanSessionPatrol.trashSelected(Array.isArray(body.items) ? body.items : [])
     }
     case 'aiPhaseGet': {
-      if (!aiActive() || !aiPhaseService) return { ok: true, phases: [], rejections: [], inherited: false }
+      if ((!aiActive() && !workspaceManagerActive()) || !aiPhaseService)
+        return { ok: true, phases: [], rejections: [], inherited: false }
       return aiPhaseService.getPhases({
         sessionId: body.sessionId,
         loadedTurnAnchors: body.loadedTurnAnchors || null,
       })
     }
     case 'aiPhaseOrganizeHistory': {
-      if (!aiActive() || !aiPhaseService) return { ok: false, error: '阶段整理服务不可用' }
+      if ((!aiActive() && !workspaceManagerActive()) || !aiPhaseService)
+        return { ok: false, error: '阶段整理服务不可用' }
       const sid = String(body.sessionId || '')
       const isArchived =
         Boolean(sid) &&
@@ -4213,11 +4215,11 @@ async function dispatch(action, payload) {
       })
     }
     case 'aiPhaseOrganizeStatus': {
-      if (!aiActive() || !aiPhaseService) return { ok: true, job: null }
+      if ((!aiActive() && !workspaceManagerActive()) || !aiPhaseService) return { ok: true, job: null }
       return { ok: true, job: aiPhaseService.getOrganizeStatus(body.sessionId) }
     }
     case 'aiPhaseOrganizeCancel': {
-      if (!aiActive() || !aiPhaseService) return { ok: true, cancelled: false }
+      if ((!aiActive() && !workspaceManagerActive()) || !aiPhaseService) return { ok: true, cancelled: false }
       return aiPhaseService.cancelOrganize(body.sessionId)
     }
     case 'aiPhaseDetectBoundary': {

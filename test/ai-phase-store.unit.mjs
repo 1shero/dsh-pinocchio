@@ -466,6 +466,163 @@ try {
       }
     },
   )
+
+  await run(
+    'cross-fork bidirectional phase sync (native forks via schedule_turn_index, local manual lock protection, & auto-backfill)',
+    async () => {
+      const dir = path.join(root, 'fork-sync')
+      const store = createAiTurnSummaryStore({ getSummaryDir: async () => dir })
+      try {
+        const t1 = {
+          seq: 10,
+          startSeq: 1,
+          endSeq: 10,
+          turn: 1,
+          startTs: 1797100000000,
+          endTs: 1797100060000,
+          userPreview: '设计跨 fork 同步架构',
+        }
+        const t2 = {
+          seq: 20,
+          startSeq: 11,
+          endSeq: 20,
+          turn: 2,
+          startTs: 1797100120000,
+          endTs: 1797100180000,
+          userPreview: '实现数据库匹配逻辑',
+        }
+        const t3Main = {
+          seq: 30,
+          startSeq: 21,
+          endSeq: 30,
+          turn: 3,
+          startTs: 1797100240000,
+          endTs: 1797100300000,
+          userPreview: '主干独有的后续优化',
+        }
+        const t3Alt = {
+          seq: 30,
+          startSeq: 21,
+          endSeq: 30,
+          turn: 3,
+          startTs: 1797100360000,
+          endTs: 1797100420000,
+          userPreview: '侧分支完全不同的实验',
+        }
+
+        // Index 3 native DSH forks (ZERO rows in session_forks!)
+        await store.replaceScheduleSessionsBatch([
+          { sessionId: 'fork-old', asOfSeq: 20, turns: [t1, t2] },
+          { sessionId: 'fork-main', asOfSeq: 30, turns: [t1, t2, t3Main] },
+          { sessionId: 'fork-alt', asOfSeq: 30, turns: [t1, t2, t3Alt] },
+        ])
+
+        // Give fork-alt a LOCAL manual lock on Turn 1 [1..10] — must be strictly protected!
+        await store.saveManualPhases({
+          sessionId: 'fork-alt',
+          phases: [
+            {
+              phaseId: 'ph-alt-local',
+              startTurn: 1,
+              endTurn: 1,
+              startSeq: 1,
+              endSeq: 10,
+              title18: '侧支手改标题',
+              titleManual: true,
+              boundaryLocked: true,
+              frozen: true,
+            },
+          ],
+        })
+
+        // Organize fork-main across [1..30]: chapter 1 [1..10], chapter 2 [11..20], chapter 3 [21..30] (diverged!)
+        const mainPhases = [
+          { phaseId: 'ph-1', startTurn: 1, endTurn: 1, startSeq: 1, endSeq: 10, title18: '架构设计', frozen: true },
+          { phaseId: 'ph-2', startTurn: 2, endTurn: 2, startSeq: 11, endSeq: 20, title18: '匹配实现', frozen: true },
+          { phaseId: 'ph-3', startTurn: 3, endTurn: 3, startSeq: 21, endSeq: 30, title18: '主干独有章', frozen: true },
+        ]
+        await store.replacePhasesInRange({ sessionId: 'fork-main', fromSeq: 1, toSeq: 30, phases: mainPhases })
+        const syncRes = await store.syncSessionPhasesToForks({
+          sessionId: 'fork-main',
+          mode: 'range',
+          fromSeq: 1,
+          toSeq: 30,
+          phases: mainPhases,
+        })
+        assert.equal(syncRes.syncedSessions, 2, 'must sync to both fork-old and fork-alt')
+
+        // fork-old gets ph-1 & ph-2 (NOT diverged ph-3!)
+        const oldPh = await store.getSessionPhases({ sessionId: 'fork-old' })
+        assert.deepEqual(
+          oldPh.phases.map((p) => p.title18),
+          ['架构设计', '匹配实现'],
+        )
+        assert.equal(oldPh.phases[0].rationale && oldPh.phases[0].rationale.syncedFrom, 'fork-main')
+
+        // fork-alt keeps its LOCAL manual lock on [1..10], gets ph-2 [11..20], and does NOT get diverged ph-3 [21..30]!
+        const altPh = await store.getSessionPhases({ sessionId: 'fork-alt' })
+        assert.deepEqual(
+          altPh.phases.map((p) => p.title18),
+          ['侧支手改标题', '匹配实现'],
+        )
+
+        // Manual edit on fork-main (rename ph-2 & delete ph-1):
+        // - fork-old receives rename AND deletion because its rows had syncedFrom
+        // - fork-alt receives rename on ph-2, while its LOCAL manual lock on [1..10] stays protected!
+        const manualSync = await store.syncSessionPhasesToForks({
+          sessionId: 'fork-main',
+          mode: 'manual',
+          phases: [
+            {
+              phaseId: 'ph-2',
+              startTurn: 2,
+              endTurn: 2,
+              startSeq: 11,
+              endSeq: 20,
+              title18: '手改匹配实现',
+              titleManual: true,
+              boundaryLocked: true,
+              frozen: true,
+            },
+          ],
+          removedPhases: [{ phaseId: 'ph-1', startSeq: 1, endSeq: 10 }],
+        })
+        assert.equal(manualSync.syncedSessions, 2)
+        const oldAfterManual = await store.getSessionPhases({ sessionId: 'fork-old' })
+        assert.deepEqual(
+          oldAfterManual.phases.map((p) => p.title18),
+          ['手改匹配实现'],
+        )
+        const altAfterManual = await store.getSessionPhases({ sessionId: 'fork-alt' })
+        assert.deepEqual(
+          altAfterManual.phases.map((p) => p.title18),
+          ['侧支手改标题', '手改匹配实现'],
+        )
+
+        // Brand-new 4th native fork indexed later -> zero-cost auto-backfill inherits family chapters
+        // while respecting session_phase_rejections!
+        await store.replaceScheduleSessionTurns({ sessionId: 'fork-new', asOfSeq: 20, turns: [t1, t2] })
+        await store.recordRejectedCut({ sessionId: 'fork-new', cutAfterSeq: 10 })
+        const bf = await store.backfillForkFamilyPhases({ sessionIds: ['fork-new'] })
+        assert.equal(bf.updatedSessions, 1)
+        const newPh = await store.getSessionPhases({ sessionId: 'fork-new' })
+        assert.deepEqual(
+          newPh.phases.map((p) => p.title18),
+          ['手改匹配实现'],
+          'rejected cutAfterSeq=10 must not be resurrected, while Turn 2 backfills automatically',
+        )
+
+        const sharedCount = await store.countSharedForkSessionsForRange({
+          sessionId: 'fork-main',
+          startSeq: 1,
+          endSeq: 10,
+        })
+        assert.equal(sharedCount, 3, 'fork-main shares Turn 1 with fork-old, fork-alt, and fork-new')
+      } finally {
+        await store.close()
+      }
+    },
+  )
 } finally {
   await fsp.rm(root, { recursive: true, force: true }).catch(() => {})
 }

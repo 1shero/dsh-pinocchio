@@ -50,6 +50,7 @@ export function renderSchedulePopover({
   wsColorMap,
   onStartDrag,
   onOrganizePhases,
+  onCancelOrganize,
   onJumpToTurn,
   onOpenPrimary,
   onAttachRef,
@@ -72,6 +73,11 @@ export function renderSchedulePopover({
   const isSidechat = sessMeta ? Boolean(sessMeta.isSidechat) : Boolean(block.isSidechat)
   const isSubagent = sessMeta ? Boolean(sessMeta.isSubagent) : Boolean(block.isSubagent)
   const forkInfo = (sessMeta && sessMeta.forkInfo) || block.forkInfo || null
+  const sharedForkCount = Math.max(
+    0,
+    Math.floor(Number(block.sharedForkCount) || 0),
+    Math.floor(Number(sessMeta && sessMeta.sharedForkCount) || 0),
+  )
   const phaseDetail = detail && detail.phase ? detail.phase : null
   const turns = Array.isArray(detail && detail.turns) ? detail.turns : []
   const files = Array.isArray(detail && detail.files) ? detail.files : []
@@ -110,6 +116,19 @@ export function renderSchedulePopover({
   }
   if (isSubagent) {
     badges.push(h('span', { key: 'sub', className: 'fm-sched-pop-badge' }, '子智能体'))
+  }
+  if (sharedForkCount > 0) {
+    badges.push(
+      h(
+        'span',
+        {
+          key: 'forks',
+          className: 'fm-sched-pop-badge is-fork-share',
+          title: `此段记录与另外 ${sharedForkCount} 个关联 fork 分支共享，划分或修改章节时将自动同步`,
+        },
+        `含 ${sharedForkCount} 个 fork 共享`,
+      ),
+    )
   }
 
   return h(
@@ -189,21 +208,39 @@ export function renderSchedulePopover({
               'div',
               { className: 'fm-sched-pop-org-row' },
               h(
-                'button',
-                {
-                  type: 'button',
-                  className: 'fm-sched-btn fm-sched-btn-soft',
-                  'data-fm-sched-action': 'organize-phases',
-                  disabled: isOrganizing,
-                  onClick: () => onOrganizePhases(block, detail),
-                },
-                isOrganizing
-                  ? (organizeJob && organizeJob.stageLabel) || '正在划分章节…'
-                  : block.kind === 'phase'
-                    ? '重新划分章节'
-                    : '为此会话划分章节',
+                'div',
+                { className: 'fm-sched-pop-org-actions' },
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'fm-sched-btn fm-sched-btn-soft',
+                    'data-fm-sched-action': 'organize-phases',
+                    disabled: isOrganizing,
+                    onClick: () => onOrganizePhases(block, detail),
+                  },
+                  isOrganizing
+                    ? (organizeJob && organizeJob.stageLabel) || '正在划分章节…'
+                    : block.kind === 'phase'
+                      ? '重新划分章节'
+                      : '为此会话划分章节',
+                ),
+                isOrganizing && onCancelOrganize
+                  ? h(
+                      'button',
+                      {
+                        type: 'button',
+                        className: 'fm-sched-btn',
+                        'data-fm-sched-action': 'cancel-organize',
+                        onClick: () => onCancelOrganize(block),
+                      },
+                      '停止',
+                    )
+                  : null,
               ),
-              organizeJob && organizeJob.status === 'done' && organizeJob.message
+              organizeJob &&
+                (organizeJob.status === 'done' || organizeJob.status === 'cancelled') &&
+                organizeJob.message
                 ? h('div', { className: 'fm-sched-pop-org-msg' }, organizeJob.message)
                 : null,
               organizeJob && organizeJob.status === 'error' && organizeJob.error
