@@ -205,7 +205,15 @@ await run('Review Focus #3: getActiveWorkspaceIdsInWindow ignores workspace chec
   const filters = {
     visibleDates: ['2026-12-11', '2026-12-12', '2026-12-13'],
     visibleWorkspaces: { w1: true, w2: false, w3: true },
-    visiblePhases: { design: true, implement: true, debug: true, polish: true, research: true, discuss: true, none: true },
+    visiblePhases: {
+      design: true,
+      implement: true,
+      debug: true,
+      polish: true,
+      research: true,
+      discuss: true,
+      none: true,
+    },
     includeArchived: true,
     hideShortBlocks: false,
     query: '',
@@ -223,69 +231,72 @@ await run('Review Focus #3: getActiveWorkspaceIdsInWindow ignores workspace chec
   )
 })
 
-await run('sorting, visual-bottom packing, duration union, mineral swatches and directional popover placement', async () => {
-  assert.equal(SCHEDULE_PX_PER_HOUR, 66)
-  assert.equal(SCHEDULE_MIN_BLOCK_PX, 42)
-  assert.equal(SCHEDULE_MIN_VISUAL_MINUTES, 40)
-  assert.equal(SCHEDULE_WS_SWATCHES.length, 8)
-  assert.equal(SCHEDULE_PHASE_TYPES.length, 7)
-  assert.ok(SCHEDULE_WS_SWATCHES.some((s) => s.key === defaultWsSwatchKey('d:/demo-repo')))
+await run(
+  'sorting, visual-bottom packing, duration union, mineral swatches and directional popover placement',
+  async () => {
+    assert.equal(SCHEDULE_PX_PER_HOUR, 66)
+    assert.equal(SCHEDULE_MIN_BLOCK_PX, 42)
+    assert.equal(SCHEDULE_MIN_VISUAL_MINUTES, 40)
+    assert.equal(SCHEDULE_WS_SWATCHES.length, 8)
+    assert.equal(SCHEDULE_PHASE_TYPES.length, 7)
+    assert.ok(SCHEDULE_WS_SWATCHES.some((s) => s.key === defaultWsSwatchKey('d:/demo-repo')))
 
-  // Null-last updatedAt sorting + Chinese-locale name sorting
-  const sortedTime = sortScheduleWorkspaces(
-    [
-      { id: '1', name: '空时间', updatedAt: null, createdAt: null },
-      { id: '2', name: '早更新', updatedAt: 100, createdAt: 50 },
-      { id: '3', name: '晚更新', updatedAt: 200, createdAt: 40 },
-    ],
-    'updatedAt',
-    'desc',
-  )
-  assert.deepEqual(
-    sortedTime.map((w) => w.id),
-    ['3', '2', '1'],
-  )
+    // Null-last updatedAt sorting + Chinese-locale name sorting
+    const sortedTime = sortScheduleWorkspaces(
+      [
+        { id: '1', name: '空时间', updatedAt: null, createdAt: null },
+        { id: '2', name: '早更新', updatedAt: 100, createdAt: 50 },
+        { id: '3', name: '晚更新', updatedAt: 200, createdAt: 40 },
+      ],
+      'updatedAt',
+      'desc',
+    )
+    assert.deepEqual(
+      sortedTime.map((w) => w.id),
+      ['3', '2', '1'],
+    )
 
-  const sortedName = sortScheduleWorkspaces(
-    [
-      { id: 'a', name: 'zeta' },
-      { id: 'b', name: 'alpha' },
-    ],
-    'name',
-    'asc',
-  )
-  assert.deepEqual(
-    sortedName.map((w) => w.id),
-    ['b', 'a'],
-  )
+    const sortedName = sortScheduleWorkspaces(
+      [
+        { id: 'a', name: 'zeta' },
+        { id: 'b', name: 'alpha' },
+      ],
+      'name',
+      'asc',
+    )
+    assert.deepEqual(
+      sortedName.map((w) => w.id),
+      ['b', 'a'],
+    )
 
-  // Pack adjacent 1-2m blocks into 2 columns
-  const packed = packDayBlocks([
-    { id: 's1', startMin: 1000, endMin: 1001 },
-    { id: 's2', startMin: 1012, endMin: 1014 },
-  ])
-  assert.equal(packed[0].totalCols, 2)
-  assert.equal(packed[1].totalCols, 2)
-  assert.notEqual(packed[0].col, packed[1].col)
+    // Pack adjacent 1-2m blocks into 2 columns
+    const packed = packDayBlocks([
+      { id: 's1', startMin: 1000, endMin: 1001 },
+      { id: 's2', startMin: 1012, endMin: 1014 },
+    ])
+    assert.equal(packed[0].totalCols, 2)
+    assert.equal(packed[1].totalCols, 2)
+    assert.notEqual(packed[0].col, packed[1].col)
 
-  const stats = computeDurationStats([
-    { date: '2026-12-13', startMin: 540, endMin: 600 },
-    { date: '2026-12-13', startMin: 580, endMin: 640 },
-  ])
-  assert.equal(stats.netMinutes, 100)
-  assert.equal(stats.overlapMinutes, 20)
+    const stats = computeDurationStats([
+      { date: '2026-12-13', startMin: 540, endMin: 600 },
+      { date: '2026-12-13', startMin: 580, endMin: 640 },
+    ])
+    assert.equal(stats.netMinutes, 100)
+    assert.equal(stats.overlapMinutes, 20)
 
-  // Directional popover placement: right when room exists, left when near right edge
-  const stage = { left: 0, top: 0, width: 1000, height: 700 }
-  const posRight = computePopoverPosition({ left: 100, right: 300, top: 120, bottom: 200 }, stage, 200)
-  assert.equal(posRight.side, 'right')
-  assert.ok(posRight.left >= 300)
-  assert.ok(posRight.caretPos >= 20)
+    // Directional popover placement: right when room exists, left when near right edge
+    const stage = { left: 0, top: 0, width: 1000, height: 700 }
+    const posRight = computePopoverPosition({ left: 100, right: 300, top: 120, bottom: 200 }, stage, 200)
+    assert.equal(posRight.side, 'right')
+    assert.ok(posRight.left >= 300)
+    assert.ok(posRight.caretPos >= 20)
 
-  const posLeft = computePopoverPosition({ left: 720, right: 960, top: 120, bottom: 200 }, stage, 840)
-  assert.equal(posLeft.side, 'left')
-  assert.ok(posLeft.left + 392 <= 720)
-})
+    const posLeft = computePopoverPosition({ left: 720, right: 960, top: 120, bottom: 200 }, stage, 840)
+    assert.equal(posLeft.side, 'left')
+    assert.ok(posLeft.left + 392 <= 720)
+  },
+)
 
 if (failures.length > 0) {
   console.error(`workspace-schedule-state.unit.mjs FAILED (${passed} passed, ${failures.length} failed):`)

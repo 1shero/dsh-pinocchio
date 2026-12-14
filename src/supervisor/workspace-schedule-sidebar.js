@@ -134,7 +134,11 @@ export function renderScheduleSidebar({
 
     const rawPips = Array.isArray(monthPips && monthPips[cell.iso]) ? monthPips[cell.iso] : []
     const filteredPips = rawPips.filter((p) => {
-      if (visibleWorkspaces && Object.hasOwn(visibleWorkspaces, p.workspaceId) && visibleWorkspaces[p.workspaceId] === false) {
+      if (
+        visibleWorkspaces &&
+        Object.hasOwn(visibleWorkspaces, p.workspaceId) &&
+        visibleWorkspaces[p.workspaceId] === false
+      ) {
         return false
       }
       const pt = p.phaseType || 'none'
@@ -300,7 +304,9 @@ export function renderScheduleSidebar({
     const shownWs = scheduleUi.wsShowAll ? sortedWs : sortedWs.filter((w) => activeWorkspaceIds.has(w.id))
     const allChecked =
       shownWs.length > 0 &&
-      shownWs.every((w) => !visibleWorkspaces || !Object.hasOwn(visibleWorkspaces, w.id) || visibleWorkspaces[w.id] !== false)
+      shownWs.every(
+        (w) => !visibleWorkspaces || !Object.hasOwn(visibleWorkspaces, w.id) || visibleWorkspaces[w.id] !== false,
+      )
 
     const wsRows =
       shownWs.length === 0
@@ -323,7 +329,8 @@ export function renderScheduleSidebar({
         : shownWs.map((w) => {
             const swatchKey = resolveWsSwatchKey(w, wsColorMap)
             const colorCss = `var(--fm-sched-ws-${swatchKey})`
-            const checked = !visibleWorkspaces || !Object.hasOwn(visibleWorkspaces, w.id) || visibleWorkspaces[w.id] !== false
+            const checked =
+              !visibleWorkspaces || !Object.hasOwn(visibleWorkspaces, w.id) || visibleWorkspaces[w.id] !== false
             const durMin = wsDurationById.get(w.id) || 0
 
             return h(
@@ -495,7 +502,8 @@ export function renderScheduleSidebar({
               'div',
               { className: 'fm-sched-phase-list' },
               SCHEDULE_PHASE_TYPES.map((pt) => {
-                const checked = !visiblePhases || !Object.hasOwn(visiblePhases, pt.key) || visiblePhases[pt.key] !== false
+                const checked =
+                  !visiblePhases || !Object.hasOwn(visiblePhases, pt.key) || visiblePhases[pt.key] !== false
                 const count = phaseCountsByType.get(pt.key) || 0
                 return h(
                   'div',

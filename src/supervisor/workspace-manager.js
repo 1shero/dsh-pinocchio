@@ -551,7 +551,8 @@ export function createWorkspaceManager(deps) {
         const shares = sharesRef.current || DEFAULT_SHARES
         const sum12 = Math.max(0.01, (shares[1] || 0.5) + (shares[2] || 0.25))
         const curRatio = collapsedTwoColRatio !== null ? collapsedTwoColRatio : (shares[1] || 0.5) / sum12
-        const nodeW = (containerRef.current && containerRef.current.clientWidth) || widths[0] + widths[1] + widths[2] + 12
+        const nodeW =
+          (containerRef.current && containerRef.current.clientWidth) || widths[0] + widths[1] + widths[2] + 12
         const avail = Math.max(COLUMN_MINS[1] + COLUMN_MINS[2], nodeW - 6)
         const startC = Math.max(COLUMN_MINS[1], Math.min(avail - COLUMN_MINS[2], Math.round(avail * curRatio)))
         const onMove = (moveEvent) => {
@@ -577,7 +578,8 @@ export function createWorkspaceManager(deps) {
       }
 
       if (surfaceMode === 'schedule' && !leftCollapsed) {
-        const nodeW = (containerRef.current && containerRef.current.clientWidth) || widths[0] + widths[1] + widths[2] + 12
+        const nodeW =
+          (containerRef.current && containerRef.current.clientWidth) || widths[0] + widths[1] + widths[2] + 12
         const maxLeft = Math.max(COLUMN_MINS[0], nodeW - 486)
         const startL = scheduleLeftWidth !== null ? scheduleLeftWidth : Math.max(COLUMN_MINS[0], widths[0] || 280)
         const onMove = (moveEvent) => {

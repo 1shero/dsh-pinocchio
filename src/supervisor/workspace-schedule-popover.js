@@ -123,9 +123,7 @@ export function renderSchedulePopover({
       },
       onClick: (ev) => ev && ev.stopPropagation && ev.stopPropagation(),
     },
-    showCaret
-      ? h('div', { className: 'fm-sched-pop-caret', style: caretStyleForSide(pos.side, pos.caretPos) })
-      : null,
+    showCaret ? h('div', { className: 'fm-sched-pop-caret', style: caretStyleForSide(pos.side, pos.caretPos) }) : null,
     h(
       'div',
       { className: 'fm-sched-detail-pop-inner' },
@@ -168,15 +166,9 @@ export function renderSchedulePopover({
             { className: 'fm-sched-kv-v' },
             `${block.sessionTitle || block.sessionId}（共 ${block.turnCount} 轮${block.partTotal > 1 ? ` · 第 ${block.partIdx}/${block.partTotal} 段` : ''}）`,
           ),
+          forkInfo && forkInfo.parentSessionId ? h('div', { className: 'fm-sched-kv-k' }, '分叉自') : null,
           forkInfo && forkInfo.parentSessionId
-            ? h('div', { className: 'fm-sched-kv-k' }, '分叉自')
-            : null,
-          forkInfo && forkInfo.parentSessionId
-            ? h(
-                'div',
-                { className: 'fm-sched-kv-v' },
-                forkInfo.parentTitle || forkInfo.parentSessionId,
-              )
+            ? h('div', { className: 'fm-sched-kv-v' }, forkInfo.parentTitle || forkInfo.parentSessionId)
             : null,
           files.length > 0 || block.fileCount > 0 ? h('div', { className: 'fm-sched-kv-k' }, '改动文件') : null,
           files.length > 0 || block.fileCount > 0
@@ -255,9 +247,7 @@ export function renderSchedulePopover({
                             : null,
                         ),
                         t.userText ? h('div', { className: 'fm-sched-turn-user' }, t.userText) : null,
-                        t.replyPreview
-                          ? h('div', { className: 'fm-sched-turn-reply' }, t.replyPreview)
-                          : null,
+                        t.replyPreview ? h('div', { className: 'fm-sched-turn-reply' }, t.replyPreview) : null,
                       ),
                     ),
                   ),

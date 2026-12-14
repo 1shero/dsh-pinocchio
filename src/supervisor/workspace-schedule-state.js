@@ -74,7 +74,9 @@ export function sanitizeWorkspaceScheduleUi(raw) {
   const leftRaw = src.leftCollapsedByMode && typeof src.leftCollapsedByMode === 'object' ? src.leftCollapsedByMode : {}
   const gapNum = Math.floor(Number(src.gapMinutes) || 0)
   return {
-    surfaceMode: Object.hasOwn(VALID_SURFACE_MODES, src.surfaceMode) ? VALID_SURFACE_MODES[src.surfaceMode] : 'workspaces',
+    surfaceMode: Object.hasOwn(VALID_SURFACE_MODES, src.surfaceMode)
+      ? VALID_SURFACE_MODES[src.surfaceMode]
+      : 'workspaces',
     leftCollapsedByMode: {
       workspaces: leftRaw.workspaces === true,
       schedule: leftRaw.schedule === true,

@@ -238,182 +238,258 @@ const sampleFixture = {
   },
 }
 
-await run('toolbar omits inline parallel text, keeps tooltip breakdown & .fm-sched-net-lbl; sidebar renders mini-month, agenda & dock', async () => {
-  const fakeReact = createFakeReact()
-  const view = createWorkspaceScheduleView({
-    h,
-    React: fakeReact.api,
-    rpc: null,
-    now: () => Date.parse('2026-12-13T15:54:00+08:00'),
-  })
-  const ui = Object.assign({}, DEFAULT_WORKSPACE_SCHEDULE_UI, { sideTab: 'agenda' })
-  fakeReact.reset()
-  const tree = expandTree(
-    view.WorkspaceScheduleView({
-      snapshot: { scheduleFixture: sampleFixture },
-      theme: 'glass',
-      scheduleUi: ui,
-      onUpdateScheduleUi: () => {},
-    }),
-    new Map(),
-  )
-  const nodes = walk(tree)
-
-  // Toolbar net stat: no inline '· 并行', tooltip has breakdown, label wrapped in .fm-sched-net-lbl
-  const netStat = nodes.find((n) => hasClass(n, 'fm-sched-net-stat'))
-  assert.ok(netStat, 'must render .fm-sched-net-stat')
-  assert.equal(textOf(netStat).includes('并行'), false, 'toolbar must NOT display inline 并行 text')
-  assert.ok(String(netStat.props.title || '').includes('并行'), 'tooltip must retain parallel breakdown')
-  assert.ok(nodes.some((n) => hasClass(n, 'fm-sched-net-lbl') && textOf(n).includes('净投入')), 'must wrap 净投入 in .fm-sched-net-lbl')
-
-  // Mini-month coral-red year, range capsule, focus circle, agenda sticky header, bottom dock
-  assert.ok(nodes.some((n) => hasClass(n, 'fm-sched-mini-year') && textOf(n) === '2026'))
-  assert.ok(nodes.some((n) => hasClass(n, 'fm-sched-mini-day') && hasClass(n, 'range-start')))
-  assert.ok(nodes.some((n) => hasClass(n, 'fm-sched-mini-day') && hasClass(n, 'is-focused')))
-  assert.ok(nodes.some((n) => hasClass(n, 'fm-sched-agenda-head') && textOf(n).includes('今天')))
-  assert.ok(nodes.some((n) => hasClass(n, 'fm-sched-dock') && textOf(n).includes('清单') && textOf(n).includes('筛选')))
-
-  // Flat event cards: turn badge omitted by default, end-time wrapped in .fm-sched-ev-time-end, night banner shown
-  assert.ok(nodes.some((n) => hasClass(n, 'fm-sched-ev')))
-  assert.equal(nodes.some((n) => hasClass(n, 'fm-sched-ev-turn-pill')), false, 'showTurnBadge defaults to false')
-  assert.ok(nodes.some((n) => hasClass(n, 'fm-sched-ev-time-end')), 'end time must be wrapped in .fm-sched-ev-time-end')
-  assert.ok(nodes.some((n) => hasClass(n, 'fm-sched-now-lbl')), 'flat red gutter now label must render on today')
-  assert.ok(nodes.some((n) => hasClass(n, 'fm-sched-night-banner')), 'night banner must appear when blocks fall outside 08-20')
-
-  fakeReact.dispose()
-})
-
-await run('filter tab shows sort icon, active-only workspaces by default (w1 & w2, hiding idle w3), and showTurnBadge=true shows badge', async () => {
-  const fakeReact = createFakeReact()
-  const view = createWorkspaceScheduleView({
-    h,
-    React: fakeReact.api,
-    rpc: null,
-    now: () => Date.parse('2026-12-13T15:54:00+08:00'),
-  })
-  const ui = Object.assign({}, DEFAULT_WORKSPACE_SCHEDULE_UI, {
-    sideTab: 'filter',
-    wsShowAll: false,
-    showTurnBadge: true,
-  })
-  fakeReact.reset()
-  const tree = expandTree(
-    view.WorkspaceScheduleView({
-      snapshot: { scheduleFixture: sampleFixture },
-      theme: 'solid',
-      scheduleUi: ui,
-      onUpdateScheduleUi: () => {},
-    }),
-    new Map(),
-  )
-  const nodes = walk(tree)
-
-  assert.ok(nodes.some((n) => n.props['aria-label'] === '排序工作区'), 'must render monochrome sort icon button')
-  assert.ok(nodes.some((n) => n.props['data-fm-sched-action'] === 'ws-show-all' && textOf(n).includes('显示全部')))
-  const wsRows = nodes.filter((n) => hasClass(n, 'fm-sched-ws-row'))
-  assert.equal(wsRows.length, 2, 'wsShowAll=false must show only active workspaces w1 & w2')
-  assert.equal(
-    wsRows.some((r) => textOf(r).includes('archived-repo')),
-    false,
-    'idle w3 must be hidden when wsShowAll=false',
-  )
-  assert.ok(nodes.some((n) => hasClass(n, 'fm-sched-ev-turn-pill') && textOf(n).includes('轮')), 'showTurnBadge=true must render turn badge')
-
-  fakeReact.dispose()
-})
-
-await run('clicking block opens directional detail popover (no close ×, chaptering allowTailCap, true archive) and consumeEscape closes in priority order', async () => {
-  const fakeReact = createFakeReact()
-  const rpcCalls = []
-  const archiveCalls = []
-  const unarchiveCalls = []
-  const view = createWorkspaceScheduleView({
-    h,
-    React: fakeReact.api,
-    rpc: async (action, payload) => {
-      rpcCalls.push({ action, payload })
-      if (action === 'workspaceScheduleDetail') {
-        return {
-          ok: true,
-          session: { id: payload.sessionId, title: '已归档文档评审', archived: true, totalTurns: 60 },
-          phase: null,
-          turns: [{ seq: 5, turn: 1, startTs: 0, endTs: 0, userText: '评审交互细节', replyPreview: '确认方案', hasTurnSummary: false, isInFlight: false, files: ['doc.md'] }],
-          files: ['doc.md'],
-        }
-      }
-      if (action === 'aiPhaseOrganizeHistory') return { ok: true, job: { status: 'done', addedCount: 1 } }
-      return { ok: true }
-    },
-    now: () => Date.parse('2026-12-13T15:54:00+08:00'),
-  })
-
-  const renderWithProps = () => {
+await run(
+  'toolbar omits inline parallel text, keeps tooltip breakdown & .fm-sched-net-lbl; sidebar renders mini-month, agenda & dock',
+  async () => {
+    const fakeReact = createFakeReact()
+    const view = createWorkspaceScheduleView({
+      h,
+      React: fakeReact.api,
+      rpc: null,
+      now: () => Date.parse('2026-12-13T15:54:00+08:00'),
+    })
+    const ui = Object.assign({}, DEFAULT_WORKSPACE_SCHEDULE_UI, { sideTab: 'agenda' })
     fakeReact.reset()
-    return expandTree(
+    const tree = expandTree(
       view.WorkspaceScheduleView({
         snapshot: { scheduleFixture: sampleFixture },
         theme: 'glass',
-        scheduleUi: DEFAULT_WORKSPACE_SCHEDULE_UI,
+        scheduleUi: ui,
         onUpdateScheduleUi: () => {},
-        onArchiveSession: (sid) => archiveCalls.push(sid),
-        onUnarchiveSession: (sid) => unarchiveCalls.push(sid),
       }),
       new Map(),
     )
-  }
+    const nodes = walk(tree)
 
-  // Click archived raw block b-overlap-arch
-  let tree = renderWithProps()
-  const archCard = walk(tree).find((n) => n.props['data-fm-sched-block-id'] === 'b-overlap-arch')
-  assert.ok(archCard)
-  archCard.props.onClick({ stopPropagation() {}, clientX: 200, currentTarget: { getBoundingClientRect: () => ({ left: 100, right: 280, top: 120, bottom: 180 }) } })
+    // Toolbar net stat: no inline '· 并行', tooltip has breakdown, label wrapped in .fm-sched-net-lbl
+    const netStat = nodes.find((n) => hasClass(n, 'fm-sched-net-stat'))
+    assert.ok(netStat, 'must render .fm-sched-net-stat')
+    assert.equal(textOf(netStat).includes('并行'), false, 'toolbar must NOT display inline 并行 text')
+    assert.ok(String(netStat.props.title || '').includes('并行'), 'tooltip must retain parallel breakdown')
+    assert.ok(
+      nodes.some((n) => hasClass(n, 'fm-sched-net-lbl') && textOf(n).includes('净投入')),
+      'must wrap 净投入 in .fm-sched-net-lbl',
+    )
 
-  // Re-render to inspect open detail popover
-  tree = renderWithProps()
-  const nodes = walk(tree)
-  const pop = nodes.find((n) => hasClass(n, 'fm-sched-detail-pop'))
-  assert.ok(pop, 'detail popover must open on block click')
-  assert.equal(nodes.some((n) => n.props['data-fm-sched-action'] === 'close-detail'), false, 'popover must NOT have top-right close × button')
-  assert.ok(nodes.some((n) => hasClass(n, 'fm-sched-pop-caret')), 'popover must render directional caret')
-  assert.ok(nodes.some((n) => hasClass(n, 'fm-sched-kv-grid')), 'popover must render 2-column Fantastical metadata table')
+    // Mini-month coral-red year, range capsule, focus circle, agenda sticky header, bottom dock
+    assert.ok(nodes.some((n) => hasClass(n, 'fm-sched-mini-year') && textOf(n) === '2026'))
+    assert.ok(nodes.some((n) => hasClass(n, 'fm-sched-mini-day') && hasClass(n, 'range-start')))
+    assert.ok(nodes.some((n) => hasClass(n, 'fm-sched-mini-day') && hasClass(n, 'is-focused')))
+    assert.ok(nodes.some((n) => hasClass(n, 'fm-sched-agenda-head') && textOf(n).includes('今天')))
+    assert.ok(
+      nodes.some((n) => hasClass(n, 'fm-sched-dock') && textOf(n).includes('清单') && textOf(n).includes('筛选')),
+    )
 
-  // Trigger chaptering on archived block -> passes allowTailCap: true
-  const orgBtn = nodes.find((n) => n.props['data-fm-sched-action'] === 'organize-phases')
-  assert.ok(orgBtn, 'ordinary archived block must show 为此会话划分章节')
-  orgBtn.props.onClick()
-  await new Promise((r) => setTimeout(r, 5))
-  const orgCall = rpcCalls.find((c) => c.action === 'aiPhaseOrganizeHistory')
-  assert.ok(orgCall && orgCall.payload.allowTailCap === true, 'archived session must pass allowTailCap: true')
+    // Flat event cards: turn badge omitted by default, end-time wrapped in .fm-sched-ev-time-end, night banner shown
+    assert.ok(nodes.some((n) => hasClass(n, 'fm-sched-ev')))
+    assert.equal(
+      nodes.some((n) => hasClass(n, 'fm-sched-ev-turn-pill')),
+      false,
+      'showTurnBadge defaults to false',
+    )
+    assert.ok(
+      nodes.some((n) => hasClass(n, 'fm-sched-ev-time-end')),
+      'end time must be wrapped in .fm-sched-ev-time-end',
+    )
+    assert.ok(
+      nodes.some((n) => hasClass(n, 'fm-sched-now-lbl')),
+      'flat red gutter now label must render on today',
+    )
+    assert.ok(
+      nodes.some((n) => hasClass(n, 'fm-sched-night-banner')),
+      'night banner must appear when blocks fall outside 08-20',
+    )
 
-  // Trigger unarchive button on archived block -> calls true onUnarchiveSession
-  const unarchBtn = nodes.find((n) => n.props['data-fm-sched-action'] === 'unarchive-session')
-  assert.ok(unarchBtn)
-  unarchBtn.props.onClick()
-  assert.deepEqual(unarchiveCalls, ['s2'])
+    fakeReact.dispose()
+  },
+)
 
-  // Open Options popover -> verify includeInternal toggle exists & first consumeEscape closes options, second closes detail, third returns false
-  const optsBtn = nodes.find((n) => n.props['data-fm-sched-action'] === 'options')
-  optsBtn.props.onClick()
-  tree = renderWithProps()
-  assert.ok(textOf(tree).includes('包含内部 Agent 会话'), 'options popover must include 包含内部 Agent 会话 toggle')
-  assert.equal(view.consumeEscape(), true, '1st Escape closes options popover')
-  tree = renderWithProps()
-  assert.ok(walk(tree).some((n) => hasClass(n, 'fm-sched-detail-pop')), 'detail popover stays open after closing options')
-  assert.equal(view.consumeEscape(), true, '2nd Escape closes detail popover')
-  tree = renderWithProps()
-  assert.equal(walk(tree).some((n) => hasClass(n, 'fm-sched-detail-pop')), false)
-  assert.equal(view.consumeEscape(), false, '3rd Escape bubbles to shell')
+await run(
+  'filter tab shows sort icon, active-only workspaces by default (w1 & w2, hiding idle w3), and showTurnBadge=true shows badge',
+  async () => {
+    const fakeReact = createFakeReact()
+    const view = createWorkspaceScheduleView({
+      h,
+      React: fakeReact.api,
+      rpc: null,
+      now: () => Date.parse('2026-12-13T15:54:00+08:00'),
+    })
+    const ui = Object.assign({}, DEFAULT_WORKSPACE_SCHEDULE_UI, {
+      sideTab: 'filter',
+      wsShowAll: false,
+      showTurnBadge: true,
+    })
+    fakeReact.reset()
+    const tree = expandTree(
+      view.WorkspaceScheduleView({
+        snapshot: { scheduleFixture: sampleFixture },
+        theme: 'solid',
+        scheduleUi: ui,
+        onUpdateScheduleUi: () => {},
+      }),
+      new Map(),
+    )
+    const nodes = walk(tree)
 
-  // Sidechat block (22:10 night block clicked from agenda list) hides 为此会话划分章节
-  const scAgenda = walk(tree).find((n) => n.props['data-fm-sched-agenda-id'] === 'b-night')
-  assert.ok(scAgenda, 'night sidechat block must appear in sidebar agenda list')
-  scAgenda.props.onClick({ stopPropagation() {}, clientX: 200, currentTarget: { getBoundingClientRect: () => ({ left: 100, right: 280, top: 120, bottom: 180 }) } })
-  tree = renderWithProps()
-  assert.ok(walk(tree).some((n) => hasClass(n, 'fm-sched-detail-pop')), 'clicking agenda item must open detail popover')
-  assert.equal(walk(tree).some((n) => n.props['data-fm-sched-action'] === 'organize-phases'), false, 'sidechat must hide chaptering CTA')
+    assert.ok(
+      nodes.some((n) => n.props['aria-label'] === '排序工作区'),
+      'must render monochrome sort icon button',
+    )
+    assert.ok(nodes.some((n) => n.props['data-fm-sched-action'] === 'ws-show-all' && textOf(n).includes('显示全部')))
+    const wsRows = nodes.filter((n) => hasClass(n, 'fm-sched-ws-row'))
+    assert.equal(wsRows.length, 2, 'wsShowAll=false must show only active workspaces w1 & w2')
+    assert.equal(
+      wsRows.some((r) => textOf(r).includes('archived-repo')),
+      false,
+      'idle w3 must be hidden when wsShowAll=false',
+    )
+    assert.ok(
+      nodes.some((n) => hasClass(n, 'fm-sched-ev-turn-pill') && textOf(n).includes('轮')),
+      'showTurnBadge=true must render turn badge',
+    )
 
-  fakeReact.dispose()
-})
+    fakeReact.dispose()
+  },
+)
+
+await run(
+  'clicking block opens directional detail popover (no close ×, chaptering allowTailCap, true archive) and consumeEscape closes in priority order',
+  async () => {
+    const fakeReact = createFakeReact()
+    const rpcCalls = []
+    const archiveCalls = []
+    const unarchiveCalls = []
+    const view = createWorkspaceScheduleView({
+      h,
+      React: fakeReact.api,
+      rpc: async (action, payload) => {
+        rpcCalls.push({ action, payload })
+        if (action === 'workspaceScheduleDetail') {
+          return {
+            ok: true,
+            session: { id: payload.sessionId, title: '已归档文档评审', archived: true, totalTurns: 60 },
+            phase: null,
+            turns: [
+              {
+                seq: 5,
+                turn: 1,
+                startTs: 0,
+                endTs: 0,
+                userText: '评审交互细节',
+                replyPreview: '确认方案',
+                hasTurnSummary: false,
+                isInFlight: false,
+                files: ['doc.md'],
+              },
+            ],
+            files: ['doc.md'],
+          }
+        }
+        if (action === 'aiPhaseOrganizeHistory') return { ok: true, job: { status: 'done', addedCount: 1 } }
+        return { ok: true }
+      },
+      now: () => Date.parse('2026-12-13T15:54:00+08:00'),
+    })
+
+    const renderWithProps = () => {
+      fakeReact.reset()
+      return expandTree(
+        view.WorkspaceScheduleView({
+          snapshot: { scheduleFixture: sampleFixture },
+          theme: 'glass',
+          scheduleUi: DEFAULT_WORKSPACE_SCHEDULE_UI,
+          onUpdateScheduleUi: () => {},
+          onArchiveSession: (sid) => archiveCalls.push(sid),
+          onUnarchiveSession: (sid) => unarchiveCalls.push(sid),
+        }),
+        new Map(),
+      )
+    }
+
+    // Click archived raw block b-overlap-arch
+    let tree = renderWithProps()
+    const archCard = walk(tree).find((n) => n.props['data-fm-sched-block-id'] === 'b-overlap-arch')
+    assert.ok(archCard)
+    archCard.props.onClick({
+      stopPropagation() {},
+      clientX: 200,
+      currentTarget: { getBoundingClientRect: () => ({ left: 100, right: 280, top: 120, bottom: 180 }) },
+    })
+
+    // Re-render to inspect open detail popover
+    tree = renderWithProps()
+    const nodes = walk(tree)
+    const pop = nodes.find((n) => hasClass(n, 'fm-sched-detail-pop'))
+    assert.ok(pop, 'detail popover must open on block click')
+    assert.equal(
+      nodes.some((n) => n.props['data-fm-sched-action'] === 'close-detail'),
+      false,
+      'popover must NOT have top-right close × button',
+    )
+    assert.ok(
+      nodes.some((n) => hasClass(n, 'fm-sched-pop-caret')),
+      'popover must render directional caret',
+    )
+    assert.ok(
+      nodes.some((n) => hasClass(n, 'fm-sched-kv-grid')),
+      'popover must render 2-column Fantastical metadata table',
+    )
+
+    // Trigger chaptering on archived block -> passes allowTailCap: true
+    const orgBtn = nodes.find((n) => n.props['data-fm-sched-action'] === 'organize-phases')
+    assert.ok(orgBtn, 'ordinary archived block must show 为此会话划分章节')
+    orgBtn.props.onClick()
+    await new Promise((r) => setTimeout(r, 5))
+    const orgCall = rpcCalls.find((c) => c.action === 'aiPhaseOrganizeHistory')
+    assert.ok(orgCall && orgCall.payload.allowTailCap === true, 'archived session must pass allowTailCap: true')
+
+    // Trigger unarchive button on archived block -> calls true onUnarchiveSession
+    const unarchBtn = nodes.find((n) => n.props['data-fm-sched-action'] === 'unarchive-session')
+    assert.ok(unarchBtn)
+    unarchBtn.props.onClick()
+    assert.deepEqual(unarchiveCalls, ['s2'])
+
+    // Open Options popover -> verify includeInternal toggle exists & first consumeEscape closes options, second closes detail, third returns false
+    const optsBtn = nodes.find((n) => n.props['data-fm-sched-action'] === 'options')
+    optsBtn.props.onClick()
+    tree = renderWithProps()
+    assert.ok(textOf(tree).includes('包含内部 Agent 会话'), 'options popover must include 包含内部 Agent 会话 toggle')
+    assert.equal(view.consumeEscape(), true, '1st Escape closes options popover')
+    tree = renderWithProps()
+    assert.ok(
+      walk(tree).some((n) => hasClass(n, 'fm-sched-detail-pop')),
+      'detail popover stays open after closing options',
+    )
+    assert.equal(view.consumeEscape(), true, '2nd Escape closes detail popover')
+    tree = renderWithProps()
+    assert.equal(
+      walk(tree).some((n) => hasClass(n, 'fm-sched-detail-pop')),
+      false,
+    )
+    assert.equal(view.consumeEscape(), false, '3rd Escape bubbles to shell')
+
+    // Sidechat block (22:10 night block clicked from agenda list) hides 为此会话划分章节
+    const scAgenda = walk(tree).find((n) => n.props['data-fm-sched-agenda-id'] === 'b-night')
+    assert.ok(scAgenda, 'night sidechat block must appear in sidebar agenda list')
+    scAgenda.props.onClick({
+      stopPropagation() {},
+      clientX: 200,
+      currentTarget: { getBoundingClientRect: () => ({ left: 100, right: 280, top: 120, bottom: 180 }) },
+    })
+    tree = renderWithProps()
+    assert.ok(
+      walk(tree).some((n) => hasClass(n, 'fm-sched-detail-pop')),
+      'clicking agenda item must open detail popover',
+    )
+    assert.equal(
+      walk(tree).some((n) => n.props['data-fm-sched-action'] === 'organize-phases'),
+      false,
+      'sidechat must hide chaptering CTA',
+    )
+
+    fakeReact.dispose()
+  },
+)
 
 await run('disabled RPC response renders clean degraded notice without throwing', async () => {
   const fakeReact = createFakeReact()
@@ -426,7 +502,9 @@ await run('disabled RPC response renders clean degraded notice without throwing'
   fakeReact.reset()
   const tree = expandTree(
     view.WorkspaceScheduleView({
-      snapshot: { scheduleFixture: { ok: true, available: false, disabled: true, blocks: [], workspaces: [], monthPips: {} } },
+      snapshot: {
+        scheduleFixture: { ok: true, available: false, disabled: true, blocks: [], workspaces: [], monthPips: {} },
+      },
       theme: 'glass',
       scheduleUi: DEFAULT_WORKSPACE_SCHEDULE_UI,
       onUpdateScheduleUi: () => {},
@@ -434,212 +512,275 @@ await run('disabled RPC response renders clean degraded notice without throwing'
     new Map(),
   )
   const nodes = walk(tree)
-  assert.ok(nodes.some((n) => hasClass(n, 'fm-sched-disabled')), 'must render clean degraded notice when component disabled')
+  assert.ok(
+    nodes.some((n) => hasClass(n, 'fm-sched-disabled')),
+    'must render clean degraded notice when component disabled',
+  )
   fakeReact.dispose()
 })
 
-await run('Task 9 shell integration: mode switch, independent left collapse, amber pending badge & pending tab jump', async () => {
-  const fakeReact = createFakeReact()
-  const storeMem = {}
-  const storage = {
-    getItem: (k) => (Object.hasOwn(storeMem, k) ? storeMem[k] : null),
-    setItem: (k, v) => {
-      storeMem[k] = String(v)
-    },
-  }
-  const wm = createWorkspaceManager({
-    h,
-    React: fakeReact.api,
-    closeWorkspaceManager: () => {},
-    focusOrOpenPath: () => {},
-    rpc: null,
-    storage,
-  })
-  const snap = {
-    info: { workspaceManager: true, workspaceMetrics: true },
-    workspaces: [{ id: 'w1', path: 'D:\\a', title: 'A', sessionIds: ['s1'] }],
-    sessions: [{ sessionId: 's1', cwd: 'D:\\a', running: false, updatedAt: 10 }],
-    globalNativePending: [{ id: 'p1', sessionId: 's1', kind: 'approval', title: '确认执行命令' }],
-    scheduleFixture: sampleFixture,
-  }
-  const renderShell = () => {
-    fakeReact.reset()
-    return wm.WorkspaceManager({ snapshot: snap, renderSlot: (n, p, opts) => opts.fallback })
-  }
+await run(
+  'Task 9 shell integration: mode switch, independent left collapse, amber pending badge & pending tab jump',
+  async () => {
+    const fakeReact = createFakeReact()
+    const storeMem = {}
+    const storage = {
+      getItem: (k) => (Object.hasOwn(storeMem, k) ? storeMem[k] : null),
+      setItem: (k, v) => {
+        storeMem[k] = String(v)
+      },
+    }
+    const wm = createWorkspaceManager({
+      h,
+      React: fakeReact.api,
+      closeWorkspaceManager: () => {},
+      focusOrOpenPath: () => {},
+      rpc: null,
+      storage,
+    })
+    const snap = {
+      info: { workspaceManager: true, workspaceMetrics: true },
+      workspaces: [{ id: 'w1', path: 'D:\\a', title: 'A', sessionIds: ['s1'] }],
+      sessions: [{ sessionId: 's1', cwd: 'D:\\a', running: false, updatedAt: 10 }],
+      globalNativePending: [{ id: 'p1', sessionId: 's1', kind: 'approval', title: '确认执行命令' }],
+      scheduleFixture: sampleFixture,
+    }
+    const renderShell = () => {
+      fakeReact.reset()
+      return wm.WorkspaceManager({ snapshot: snap, renderSlot: (n, p, opts) => opts.fallback })
+    }
 
-  // Default mount is 'workspaces' with 3 columns
-  let tree = renderShell()
-  let nodes = walk(tree)
-  assert.deepEqual(
-    nodes.filter((n) => n.props['data-fm-wm-col']).map((n) => n.props['data-fm-wm-col']),
-    ['left', 'center', 'right'],
-  )
-
-  // Switch to 'schedule' mode -> mounts schedule column, hides center/right workspace slots
-  const schedBtn = nodes.find((n) => n.props['data-fm-wm-surface'] === 'schedule')
-  assert.ok(schedBtn, 'topbar must render [工作日程] surface mode button')
-  schedBtn.props.onClick()
-  tree = renderShell()
-  nodes = walk(tree)
-  assert.deepEqual(
-    nodes.filter((n) => n.props['data-fm-wm-col']).map((n) => n.props['data-fm-wm-col']),
-    ['left', 'schedule'],
-  )
-  assert.equal(nodes.some((n) => n.props['data-fm-wm-action'] === 'reset-widths'), false, 'reset-widths hidden in schedule mode')
-
-  // Collapse Left AI Supervisor in schedule mode -> hides left column & displays amber pending badge
-  const leftToggle = nodes.find((n) => n.props['data-fm-wm-action'] === 'toggle-left-sup')
-  assert.ok(leftToggle, 'topbar must render left AI supervisor toggle button')
-  leftToggle.props.onClick()
-  tree = renderShell()
-  nodes = walk(tree)
-  assert.deepEqual(
-    nodes.filter((n) => n.props['data-fm-wm-col']).map((n) => n.props['data-fm-wm-col']),
-    ['schedule'],
-    'collapsing left in schedule mode leaves full-width schedule column',
-  )
-  assert.ok(nodes.some((n) => hasClass(n, 'fm-wm-pending-badge') && textOf(n).includes('1')), 'collapsed toggle must display amber pending badge')
-
-  // Switching back to 'workspaces' keeps left column EXPANDED (independent leftCollapsedByMode memory!)
-  const wsBtn = nodes.find((n) => n.props['data-fm-wm-surface'] === 'workspaces')
-  wsBtn.props.onClick()
-  tree = renderShell()
-  nodes = walk(tree)
-  assert.deepEqual(
-    nodes.filter((n) => n.props['data-fm-wm-col']).map((n) => n.props['data-fm-wm-col']),
-    ['left', 'center', 'right'],
-    'workspaces mode retains independent expanded left column',
-  )
-
-  // Return to 'schedule' (still collapsed) and click collapsed toggle with active pending -> expands AND dispatches requestedTabEvent='pending'
-  nodes.find((n) => n.props['data-fm-wm-surface'] === 'schedule').props.onClick()
-  tree = renderShell()
-  nodes = walk(tree)
-  nodes.find((n) => n.props['data-fm-wm-action'] === 'toggle-left-sup').props.onClick()
-  tree = renderShell()
-  nodes = walk(tree)
-  assert.deepEqual(
-    nodes.filter((n) => n.props['data-fm-wm-col']).map((n) => n.props['data-fm-wm-col']),
-    ['left', 'schedule'],
-  )
-  const leftWrap = nodes.find((n) => n.props['data-fm-wm-left'] === '1')
-  const supPanelEl = leftWrap && leftWrap.children.find((c) => c && typeof c.type === 'function')
-  assert.ok(supPanelEl && supPanelEl.props.requestedTabEvent && supPanelEl.props.requestedTabEvent.tab === 'pending', 'expanding with pending must jump left panel to pending tab')
-
-  fakeReact.dispose()
-})
-
-await run('Task 9 CSS guards: zero backdrop-filter inside .fm-sched-*, flat 0px cards, @container, hidden agenda scrollbar & 8 mineral swatches in dark & light', async () => {
-  const schedLinesDark = SUPERVISOR_CSS.split('\n').filter((line) => line.includes('.fm-sched-'))
-  const schedLinesLight = LIGHT_THEME_CSS.split('\n').filter((line) => line.includes('.fm-sched-'))
-  assert.ok(schedLinesDark.length > 20, 'SUPERVISOR_CSS must contain .fm-sched-* rules')
-  assert.ok(schedLinesLight.length > 5, 'LIGHT_THEME_CSS must contain light .fm-sched-* overrides')
-
-  // ZERO backdrop-filter inside any .fm-sched-* CSS rule (pitfalls.md #24)
-  for (const line of schedLinesDark.concat(schedLinesLight)) {
-    assert.equal(/backdrop-filter/i.test(line), false, `nested backdrop-filter forbidden in schedule CSS: ${line}`)
-  }
-
-  assert.ok(SUPERVISOR_CSS.includes('@container evcard'), 'must include @container evcard narrow card cascade')
-  assert.ok(SUPERVISOR_CSS.includes('@container fmschedbarleft'), 'must include @container fmschedbarleft net-label cascade')
-  assert.ok(SUPERVISOR_CSS.includes('scrollbar-width:none') || SUPERVISOR_CSS.includes('scrollbar-width: none'), 'must hide agenda scrollbar')
-  assert.ok(SUPERVISOR_CSS.includes('.fm-sched-ev{') && SUPERVISOR_CSS.includes('border-radius:0'), 'event cards must be flat 0px square')
-
-  const swatches = ['teal', 'ochre', 'indigo', 'terracotta', 'moss', 'plum', 'umber', 'steel']
-  for (const sw of swatches) {
-    assert.ok(SUPERVISOR_CSS.includes(`--fm-sched-ws-${sw}:`), `dark theme missing --fm-sched-ws-${sw}`)
-    assert.ok(LIGHT_THEME_CSS.includes(`--fm-sched-ws-${sw}:`), `light theme missing --fm-sched-ws-${sw}`)
-  }
-})
-
-await run('Review Critical #2 & Important #3/#4/#5/#8/#12: agenda click stops propagation, archive flips in-place, half-line offset +10px, 3 max mini pips, raw->phase upgrade keeps popover alive', async () => {
-  const fakeReact = createFakeReact()
-  const view = createWorkspaceScheduleView({
-    h,
-    React: fakeReact.api,
-    rpc: async (action, payload) => {
-      if (action === 'workspaceScheduleDetail') {
-        return {
-          ok: true,
-          session: { id: payload.sessionId, title: '已归档文档评审', archived: true, totalTurns: 4 },
-          phase: null,
-          turns: [{ seq: 5, turn: 1, startTs: 0, endTs: 0, userText: '评审交互细节', replyPreview: '确认方案', hasTurnSummary: false, isInFlight: false, files: [] }],
-          files: [],
-        }
-      }
-      return { ok: true }
-    },
-    now: () => Date.parse('2026-12-13T15:54:00+08:00'),
-  })
-
-  let curFixture = sampleFixture
-  const renderNow = () => {
-    fakeReact.reset()
-    return expandTree(
-      view.WorkspaceScheduleView({
-        snapshot: { scheduleFixture: curFixture },
-        theme: 'glass',
-        scheduleUi: DEFAULT_WORKSPACE_SCHEDULE_UI,
-        onUpdateScheduleUi: () => {},
-        onUnarchiveSession: () => {},
-      }),
-      new Map(),
+    // Default mount is 'workspaces' with 3 columns
+    let tree = renderShell()
+    let nodes = walk(tree)
+    assert.deepEqual(
+      nodes.filter((n) => n.props['data-fm-wm-col']).map((n) => n.props['data-fm-wm-col']),
+      ['left', 'center', 'right'],
     )
-  }
 
-  let tree = renderNow()
-  let nodes = walk(tree)
+    // Switch to 'schedule' mode -> mounts schedule column, hides center/right workspace slots
+    const schedBtn = nodes.find((n) => n.props['data-fm-wm-surface'] === 'schedule')
+    assert.ok(schedBtn, 'topbar must render [工作日程] surface mode button')
+    schedBtn.props.onClick()
+    tree = renderShell()
+    nodes = walk(tree)
+    assert.deepEqual(
+      nodes.filter((n) => n.props['data-fm-wm-col']).map((n) => n.props['data-fm-wm-col']),
+      ['left', 'schedule'],
+    )
+    assert.equal(
+      nodes.some((n) => n.props['data-fm-wm-action'] === 'reset-widths'),
+      false,
+      'reset-widths hidden in schedule mode',
+    )
 
-  // Minor #8: half-line offset must include +10px padding-top (first half line at 10 + 33 = 43px, not 33px)
-  const firstHalf = nodes.find((n) => hasClass(n, 'fm-sched-half-line'))
-  assert.ok(firstHalf && firstHalf.props.style.top === '43px', `expected first half line at 43px, got ${firstHalf && firstHalf.props.style.top}`)
+    // Collapse Left AI Supervisor in schedule mode -> hides left column & displays amber pending badge
+    const leftToggle = nodes.find((n) => n.props['data-fm-wm-action'] === 'toggle-left-sup')
+    assert.ok(leftToggle, 'topbar must render left AI supervisor toggle button')
+    leftToggle.props.onClick()
+    tree = renderShell()
+    nodes = walk(tree)
+    assert.deepEqual(
+      nodes.filter((n) => n.props['data-fm-wm-col']).map((n) => n.props['data-fm-wm-col']),
+      ['schedule'],
+      'collapsing left in schedule mode leaves full-width schedule column',
+    )
+    assert.ok(
+      nodes.some((n) => hasClass(n, 'fm-wm-pending-badge') && textOf(n).includes('1')),
+      'collapsed toggle must display amber pending badge',
+    )
 
-  // Critical #2: clicking agenda item calls stopPropagation so open popover switches instead of dismissing
-  const ag1 = nodes.find((n) => n.props['data-fm-sched-agenda-id'] === 'b-main')
-  let stopped = false
-  ag1.props.onClick({
-    stopPropagation() { stopped = true },
-    clientX: 100,
-    currentTarget: { getBoundingClientRect: () => ({ left: 20, right: 200, top: 200, bottom: 240 }) },
-  })
-  assert.equal(stopped, true, 'agenda item click must call ev.stopPropagation()')
+    // Switching back to 'workspaces' keeps left column EXPANDED (independent leftCollapsedByMode memory!)
+    const wsBtn = nodes.find((n) => n.props['data-fm-wm-surface'] === 'workspaces')
+    wsBtn.props.onClick()
+    tree = renderShell()
+    nodes = walk(tree)
+    assert.deepEqual(
+      nodes.filter((n) => n.props['data-fm-wm-col']).map((n) => n.props['data-fm-wm-col']),
+      ['left', 'center', 'right'],
+      'workspaces mode retains independent expanded left column',
+    )
 
-  tree = renderNow()
-  nodes = walk(tree)
-  const ag2 = nodes.find((n) => n.props['data-fm-sched-agenda-id'] === 'b-overlap-arch')
-  ag2.props.onClick({
-    stopPropagation() {},
-    clientX: 100,
-    currentTarget: { getBoundingClientRect: () => ({ left: 20, right: 200, top: 250, bottom: 290 }) },
-  })
-  await new Promise((r) => setTimeout(r, 10))
-  tree = renderNow()
-  nodes = walk(tree)
-  assert.ok(nodes.some((n) => hasClass(n, 'fm-sched-detail-pop') && textOf(n).includes('评审日程交互细节')), 'clicking 2nd agenda item switches popover')
+    // Return to 'schedule' (still collapsed) and click collapsed toggle with active pending -> expands AND dispatches requestedTabEvent='pending'
+    nodes.find((n) => n.props['data-fm-wm-surface'] === 'schedule').props.onClick()
+    tree = renderShell()
+    nodes = walk(tree)
+    nodes.find((n) => n.props['data-fm-wm-action'] === 'toggle-left-sup').props.onClick()
+    tree = renderShell()
+    nodes = walk(tree)
+    assert.deepEqual(
+      nodes.filter((n) => n.props['data-fm-wm-col']).map((n) => n.props['data-fm-wm-col']),
+      ['left', 'schedule'],
+    )
+    const leftWrap = nodes.find((n) => n.props['data-fm-wm-left'] === '1')
+    const supPanelEl = leftWrap && leftWrap.children.find((c) => c && typeof c.type === 'function')
+    assert.ok(
+      supPanelEl && supPanelEl.props.requestedTabEvent && supPanelEl.props.requestedTabEvent.tab === 'pending',
+      'expanding with pending must jump left panel to pending tab',
+    )
 
-  // Important #3: clicking 取消归档 immediately flips button to 归档 in-place
-  const unarchBtn = nodes.find((n) => n.props['data-fm-sched-action'] === 'unarchive-session')
-  assert.ok(unarchBtn)
-  unarchBtn.props.onClick()
-  await new Promise((r) => setTimeout(r, 10))
-  tree = renderNow()
-  nodes = walk(tree)
-  assert.ok(nodes.some((n) => n.props['data-fm-sched-action'] === 'archive-session'), 'after unarchive, popover button must flip to 归档 immediately')
+    fakeReact.dispose()
+  },
+)
 
-  // Important #3: when raw block upgrades to a phase block (different id, same sessionId/seq span), popover stays bound cleanly
-  curFixture = Object.assign({}, sampleFixture, {
-    blocks: sampleFixture.blocks.map((b) =>
-      b.id === 'b-overlap-arch'
-        ? Object.assign({}, b, { id: 's2:phase:ph-new:p1', kind: 'phase', phaseId: 'ph-new', phaseType: 'polish', title: '升级后的章节标题' })
-        : b,
-    ),
-  })
-  tree = renderNow()
-  nodes = walk(tree)
-  assert.ok(nodes.some((n) => hasClass(n, 'fm-sched-detail-pop') && textOf(n).includes('升级后的章节标题')), 'raw->phase id change must re-bind open popover')
+await run(
+  'Task 9 CSS guards: zero backdrop-filter inside .fm-sched-*, flat 0px cards, @container, hidden agenda scrollbar & 8 mineral swatches in dark & light',
+  async () => {
+    const schedLinesDark = SUPERVISOR_CSS.split('\n').filter((line) => line.includes('.fm-sched-'))
+    const schedLinesLight = LIGHT_THEME_CSS.split('\n').filter((line) => line.includes('.fm-sched-'))
+    assert.ok(schedLinesDark.length > 20, 'SUPERVISOR_CSS must contain .fm-sched-* rules')
+    assert.ok(schedLinesLight.length > 5, 'LIGHT_THEME_CSS must contain light .fm-sched-* overrides')
 
-  fakeReact.dispose()
-})
+    // ZERO backdrop-filter inside any .fm-sched-* CSS rule (pitfalls.md #24)
+    for (const line of schedLinesDark.concat(schedLinesLight)) {
+      assert.equal(/backdrop-filter/i.test(line), false, `nested backdrop-filter forbidden in schedule CSS: ${line}`)
+    }
+
+    assert.ok(SUPERVISOR_CSS.includes('@container evcard'), 'must include @container evcard narrow card cascade')
+    assert.ok(
+      SUPERVISOR_CSS.includes('@container fmschedbarleft'),
+      'must include @container fmschedbarleft net-label cascade',
+    )
+    assert.ok(
+      SUPERVISOR_CSS.includes('scrollbar-width:none') || SUPERVISOR_CSS.includes('scrollbar-width: none'),
+      'must hide agenda scrollbar',
+    )
+    assert.ok(
+      SUPERVISOR_CSS.includes('.fm-sched-ev{') && SUPERVISOR_CSS.includes('border-radius:0'),
+      'event cards must be flat 0px square',
+    )
+
+    const swatches = ['teal', 'ochre', 'indigo', 'terracotta', 'moss', 'plum', 'umber', 'steel']
+    for (const sw of swatches) {
+      assert.ok(SUPERVISOR_CSS.includes(`--fm-sched-ws-${sw}:`), `dark theme missing --fm-sched-ws-${sw}`)
+      assert.ok(LIGHT_THEME_CSS.includes(`--fm-sched-ws-${sw}:`), `light theme missing --fm-sched-ws-${sw}`)
+    }
+  },
+)
+
+await run(
+  'Review Critical #2 & Important #3/#4/#5/#8/#12: agenda click stops propagation, archive flips in-place, half-line offset +10px, 3 max mini pips, raw->phase upgrade keeps popover alive',
+  async () => {
+    const fakeReact = createFakeReact()
+    const view = createWorkspaceScheduleView({
+      h,
+      React: fakeReact.api,
+      rpc: async (action, payload) => {
+        if (action === 'workspaceScheduleDetail') {
+          return {
+            ok: true,
+            session: { id: payload.sessionId, title: '已归档文档评审', archived: true, totalTurns: 4 },
+            phase: null,
+            turns: [
+              {
+                seq: 5,
+                turn: 1,
+                startTs: 0,
+                endTs: 0,
+                userText: '评审交互细节',
+                replyPreview: '确认方案',
+                hasTurnSummary: false,
+                isInFlight: false,
+                files: [],
+              },
+            ],
+            files: [],
+          }
+        }
+        return { ok: true }
+      },
+      now: () => Date.parse('2026-12-13T15:54:00+08:00'),
+    })
+
+    let curFixture = sampleFixture
+    const renderNow = () => {
+      fakeReact.reset()
+      return expandTree(
+        view.WorkspaceScheduleView({
+          snapshot: { scheduleFixture: curFixture },
+          theme: 'glass',
+          scheduleUi: DEFAULT_WORKSPACE_SCHEDULE_UI,
+          onUpdateScheduleUi: () => {},
+          onUnarchiveSession: () => {},
+        }),
+        new Map(),
+      )
+    }
+
+    let tree = renderNow()
+    let nodes = walk(tree)
+
+    // Minor #8: half-line offset must include +10px padding-top (first half line at 10 + 33 = 43px, not 33px)
+    const firstHalf = nodes.find((n) => hasClass(n, 'fm-sched-half-line'))
+    assert.ok(
+      firstHalf && firstHalf.props.style.top === '43px',
+      `expected first half line at 43px, got ${firstHalf && firstHalf.props.style.top}`,
+    )
+
+    // Critical #2: clicking agenda item calls stopPropagation so open popover switches instead of dismissing
+    const ag1 = nodes.find((n) => n.props['data-fm-sched-agenda-id'] === 'b-main')
+    let stopped = false
+    ag1.props.onClick({
+      stopPropagation() {
+        stopped = true
+      },
+      clientX: 100,
+      currentTarget: { getBoundingClientRect: () => ({ left: 20, right: 200, top: 200, bottom: 240 }) },
+    })
+    assert.equal(stopped, true, 'agenda item click must call ev.stopPropagation()')
+
+    tree = renderNow()
+    nodes = walk(tree)
+    const ag2 = nodes.find((n) => n.props['data-fm-sched-agenda-id'] === 'b-overlap-arch')
+    ag2.props.onClick({
+      stopPropagation() {},
+      clientX: 100,
+      currentTarget: { getBoundingClientRect: () => ({ left: 20, right: 200, top: 250, bottom: 290 }) },
+    })
+    await new Promise((r) => setTimeout(r, 10))
+    tree = renderNow()
+    nodes = walk(tree)
+    assert.ok(
+      nodes.some((n) => hasClass(n, 'fm-sched-detail-pop') && textOf(n).includes('评审日程交互细节')),
+      'clicking 2nd agenda item switches popover',
+    )
+
+    // Important #3: clicking 取消归档 immediately flips button to 归档 in-place
+    const unarchBtn = nodes.find((n) => n.props['data-fm-sched-action'] === 'unarchive-session')
+    assert.ok(unarchBtn)
+    unarchBtn.props.onClick()
+    await new Promise((r) => setTimeout(r, 10))
+    tree = renderNow()
+    nodes = walk(tree)
+    assert.ok(
+      nodes.some((n) => n.props['data-fm-sched-action'] === 'archive-session'),
+      'after unarchive, popover button must flip to 归档 immediately',
+    )
+
+    // Important #3: when raw block upgrades to a phase block (different id, same sessionId/seq span), popover stays bound cleanly
+    curFixture = Object.assign({}, sampleFixture, {
+      blocks: sampleFixture.blocks.map((b) =>
+        b.id === 'b-overlap-arch'
+          ? Object.assign({}, b, {
+              id: 's2:phase:ph-new:p1',
+              kind: 'phase',
+              phaseId: 'ph-new',
+              phaseType: 'polish',
+              title: '升级后的章节标题',
+            })
+          : b,
+      ),
+    })
+    tree = renderNow()
+    nodes = walk(tree)
+    assert.ok(
+      nodes.some((n) => hasClass(n, 'fm-sched-detail-pop') && textOf(n).includes('升级后的章节标题')),
+      'raw->phase id change must re-bind open popover',
+    )
+
+    fakeReact.dispose()
+  },
+)
 
 if (failures.length > 0) {
   console.error(`workspace-schedule-ui.unit.mjs FAILED (${passed} passed, ${failures.length} failed):`)

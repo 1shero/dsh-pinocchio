@@ -239,6 +239,10 @@ export function createWorkspaceScheduleView(deps = {}) {
 
       const fetchOnce = () => {
         if (disposed) return
+        if (partialTimerRef.current) {
+          clearTimeout(partialTimerRef.current)
+          partialTimerRef.current = null
+        }
         const seq = reqSeqRef.current + 1
         reqSeqRef.current = seq
         inFlightFetchRef.current = true
@@ -403,7 +407,10 @@ export function createWorkspaceScheduleView(deps = {}) {
 
     // Per-workspace net duration in current window (for Filter pane labels)
     const wsBlocksById = new Map()
-    for (const b of filterScheduleBlocks(allBlocks, Object.assign({}, baseFilters, { ignoreWorkspaceVisibility: true }))) {
+    for (const b of filterScheduleBlocks(
+      allBlocks,
+      Object.assign({}, baseFilters, { ignoreWorkspaceVisibility: true }),
+    )) {
       if (!wsBlocksById.has(b.workspaceId)) wsBlocksById.set(b.workspaceId, [])
       wsBlocksById.get(b.workspaceId).push(b)
     }
@@ -414,10 +421,7 @@ export function createWorkspaceScheduleView(deps = {}) {
 
     // Per-phase block counts in current window
     const phaseCountsByType = new Map()
-    for (const b of filterScheduleBlocks(
-      allBlocks,
-      Object.assign({}, baseFilters, { visiblePhases: null }),
-    )) {
+    for (const b of filterScheduleBlocks(allBlocks, Object.assign({}, baseFilters, { visiblePhases: null }))) {
       const pt = b.phaseType || 'none'
       phaseCountsByType.set(pt, (phaseCountsByType.get(pt) || 0) + 1)
     }
@@ -471,10 +475,7 @@ export function createWorkspaceScheduleView(deps = {}) {
       ? allBlocks.find((b) => b.id === selectedBlockId) ||
         (anchor &&
           allBlocks.find(
-            (b) =>
-              b.sessionId === anchor.sessionId &&
-              b.endSeq >= anchor.startSeq &&
-              b.startSeq <= anchor.endSeq,
+            (b) => b.sessionId === anchor.sessionId && b.endSeq >= anchor.startSeq && b.startSeq <= anchor.endSeq,
           )) ||
         null
       : null
@@ -528,7 +529,11 @@ export function createWorkspaceScheduleView(deps = {}) {
       lastBlockClickRef.current = { id: block.id, ts: tsNow }
 
       if (onFocusWorkspace && block.workspaceId) {
-        const ws = wsById.get(block.workspaceId) || { id: block.workspaceId, path: block.workspacePath, name: block.workspaceName }
+        const ws = wsById.get(block.workspaceId) || {
+          id: block.workspaceId,
+          path: block.workspacePath,
+          name: block.workspaceName,
+        }
         onFocusWorkspace(ws)
       }
 
@@ -540,7 +545,12 @@ export function createWorkspaceScheduleView(deps = {}) {
         overrideRect ||
         (ev && ev.currentTarget && typeof ev.currentTarget.getBoundingClientRect === 'function'
           ? ev.currentTarget.getBoundingClientRect()
-          : { left: stageRect.left + 120, right: stageRect.left + 320, top: stageRect.top + 120, bottom: stageRect.top + 180 })
+          : {
+              left: stageRect.left + 120,
+              right: stageRect.left + 320,
+              top: stageRect.top + 120,
+              bottom: stageRect.top + 180,
+            })
 
       const pos = computePopoverPosition(
         targetRect,
@@ -578,7 +588,12 @@ export function createWorkspaceScheduleView(deps = {}) {
           if (res && res.ok) {
             setDetailState({ blockId: block.id, data: res, loading: false, error: '' })
           } else {
-            setDetailState({ blockId: block.id, data: null, loading: false, error: (res && res.error) || '加载详情失败' })
+            setDetailState({
+              blockId: block.id,
+              data: null,
+              loading: false,
+              error: (res && res.error) || '加载详情失败',
+            })
           }
         })
         .catch((err) => {
@@ -730,8 +745,7 @@ export function createWorkspaceScheduleView(deps = {}) {
     // Now-line calculation
     const nowDateObj = new Date(nowFn())
     const nowMinutes = nowDateObj.getHours() * 60 + nowDateObj.getMinutes()
-    const showNowLine =
-      visibleDates.includes(todayIso) && nowMinutes >= startHour * 60 && nowMinutes <= endHour * 60
+    const showNowLine = visibleDates.includes(todayIso) && nowMinutes >= startHour * 60 && nowMinutes <= endHour * 60
     const nowTopPx = ((nowMinutes - startHour * 60) / 60) * SCHEDULE_PX_PER_HOUR
 
     // Sidebar collapse: null follows stage width (<760px auto-collapses, Important #5)
@@ -1247,9 +1261,7 @@ export function createWorkspaceScheduleView(deps = {}) {
             backgroundSize: `100% ${SCHEDULE_PX_PER_HOUR}px`,
           },
         },
-        isToday && showNowLine
-          ? h('div', { className: 'fm-sched-now-line', style: { top: `${nowTopPx}px` } })
-          : null,
+        isToday && showNowLine ? h('div', { className: 'fm-sched-now-line', style: { top: `${nowTopPx}px` } }) : null,
         packed.map((b) => {
           const clampedStart = b.startMin
           const clampedEnd = b.endMin
@@ -1267,15 +1279,14 @@ export function createWorkspaceScheduleView(deps = {}) {
           const pt = b.phaseType || 'none'
           const barCss = scheduleUi.colorMode === 'workspace' ? wsColorCss : `var(--fm-sched-ph-${pt})`
           const bgCss =
-            scheduleUi.colorMode === 'workspace'
-              ? `var(--fm-sched-ws-${wsSwatch}-bg)`
-              : `var(--fm-sched-ph-${pt}-bg)`
+            scheduleUi.colorMode === 'workspace' ? `var(--fm-sched-ws-${wsSwatch}-bg)` : `var(--fm-sched-ph-${pt}-bg)`
 
           const cardCls = ['fm-sched-ev']
           if (heightPx <= 46) cardCls.push('is-compact')
           else if (heightPx < 74) cardCls.push('is-medium')
           if (b.id === effectiveSelectedId) cardCls.push('is-selected')
-          if (hoveredGroupKey && b.groupKey === hoveredGroupKey && b.id !== effectiveSelectedId) cardCls.push('is-sibling')
+          if (hoveredGroupKey && b.groupKey === hoveredGroupKey && b.id !== effectiveSelectedId)
+            cardCls.push('is-sibling')
           if (b.isLive) cardCls.push('is-live')
 
           const badges = []
@@ -1293,9 +1304,7 @@ export function createWorkspaceScheduleView(deps = {}) {
             )
           }
           if (b.partTotal > 1) {
-            badges.push(
-              h('span', { key: 'part', className: 'fm-sched-ev-part-pill' }, `${b.partIdx}/${b.partTotal}`),
-            )
+            badges.push(h('span', { key: 'part', className: 'fm-sched-ev-part-pill' }, `${b.partIdx}/${b.partTotal}`))
           }
           if (scheduleUi.showTurnBadge === true) {
             badges.push(h('span', { key: 'turns', className: 'fm-sched-ev-turn-pill' }, `${b.turnCount}轮`))
@@ -1317,10 +1326,7 @@ export function createWorkspaceScheduleView(deps = {}) {
               },
               onClick: (ev) => {
                 if (ev && ev.stopPropagation) ev.stopPropagation()
-                openBlockDetail(
-                  Object.assign({}, b, { startMin: displayStart, endMin: displayEnd }),
-                  ev,
-                )
+                openBlockDetail(Object.assign({}, b, { startMin: displayStart, endMin: displayEnd }), ev)
               },
               onMouseEnter: () => {
                 if (b.partTotal > 1) setHoveredGroupKey(b.groupKey)
@@ -1380,7 +1386,10 @@ export function createWorkspaceScheduleView(deps = {}) {
     const activeDetailMatch =
       detailState.blockId &&
       (detailState.blockId === effectiveSelectedId ||
-        (selectedBlock && detailState.data && detailState.data.session && detailState.data.session.id === selectedBlock.sessionId))
+        (selectedBlock &&
+          detailState.data &&
+          detailState.data.session &&
+          detailState.data.session.id === selectedBlock.sessionId))
 
     const patchDetailArchived = (nextArchived) => {
       setDetailState((prev) => {

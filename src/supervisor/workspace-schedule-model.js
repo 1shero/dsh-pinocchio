@@ -177,7 +177,8 @@ export function computeRequestWindowMs(visibleDates, miniYear, miniMonth0) {
 export function filterScheduleBlocks(blocks, filters = {}) {
   const list = Array.isArray(blocks) ? blocks : []
   const dateSet = Array.isArray(filters.visibleDates) ? new Set(filters.visibleDates) : null
-  const visWs = filters.visibleWorkspaces && typeof filters.visibleWorkspaces === 'object' ? filters.visibleWorkspaces : null
+  const visWs =
+    filters.visibleWorkspaces && typeof filters.visibleWorkspaces === 'object' ? filters.visibleWorkspaces : null
   const visPh = filters.visiblePhases && typeof filters.visiblePhases === 'object' ? filters.visiblePhases : null
   const ignoreWs = filters.ignoreWorkspaceVisibility === true
   const includeArchived = filters.includeArchived !== false

@@ -5401,12 +5401,19 @@ export default function factory(require) {
     if (!winId) return
     ensureCenteredAiOnlyLayout(winId, sessionId)
     if (!sessionId) return
-    const k = String(winId), sid = String(sessionId), t = +opts?.targetTurn | 0, s = +opts?.targetSeq | 0, has = t > 0 || s > 0
+    const k = String(winId),
+      sid = String(sessionId),
+      t = +opts?.targetTurn | 0,
+      s = +opts?.targetSeq | 0,
+      has = t > 0 || s > 0
     if (has) {
       clearTurnJump(k)
       pendingTurnJumps.set(k, { sid, t, s, exp: !!opts?.expandToFull, timer: setTimeout(() => clearTurnJump(k), 5000) })
     }
-    sessionActions.switchWindowSession(winId, sessionId).then(() => has && flushTurnJump(k, sid), () => has && clearTurnJump(k))
+    sessionActions.switchWindowSession(winId, sessionId).then(
+      () => has && flushTurnJump(k, sid),
+      () => has && clearTurnJump(k),
+    )
   }
 
   function focusOrOpenReplySession(path, sessionId) {
@@ -8020,7 +8027,10 @@ export default function factory(require) {
 
   const aiTurnJumpers = new Map()
   const pendingTurnJumps = new Map()
-  const clearTurnJump = (k) => { clearTimeout(pendingTurnJumps.get(k)?.timer); pendingTurnJumps.delete(k) }
+  const clearTurnJump = (k) => {
+    clearTimeout(pendingTurnJumps.get(k)?.timer)
+    pendingTurnJumps.delete(k)
+  }
   const unitSid = (u) => u?.sessionId || u?.ai?.sessionId || ''
   const findJumper = (k, sid) => {
     const u = (sid && panelRuntime.unitsOfWindow(k).find((x) => unitSid(x) === sid)) || activeUnitOf(k)
