@@ -41,7 +41,7 @@
   upstream\                        Mainline B1 溯流 · 证据墙（upstream.db、启动同步读取的 hidden-sessions.json、
                                    隔离全量诊断 diagnostics.jsonl 与 20 MB 轮转 diagnostics.1.jsonl）
   notifications\notifications.db   通知中心设置、未打开 AI 会话结构化未读回复与审批/提问历史
-  internal-workspace\              插件内部工作区树（默认由 settings.ai.showInternalWorkspaces=false 隐藏）
+  internal-workspace\              插件内部工作区树（写有 `.pinocchio-internal-workspace.json` 标记；默认由 settings.ai.showInternalWorkspaces=false 隐藏）
     supervisor\                    AI 总管 Chat 对话目录
     toaster\runs\<jobId>\          面包机隔离运行目录
     prism\runs\<runId>\            棱镜只读代理采编目录
@@ -57,7 +57,7 @@
   thumb\                           64px 图片缩略图磁盘缓存（上限 200 项）
   pic\                             Office 文档首页渲染 PNG 缓存（上限 50 项）
   pdf\                             Office 转 PDF 磁盘缓存（上限 15 个文件）
-  summary\turn-summaries.db        Wave 1 单轮摘要、Fork 血缘（最大深度 32）、搜索历史与 Wave 1.5 v2 session_phases
+  summary\turn-summaries.db        Wave 1 单轮摘要、Fork 血缘（最大深度 32）、搜索历史、Wave 1.5 v2 session_phases 及工作日程派生缓存表（schedule_session_meta / schedule_turn_index）
   briefing\                        M9.5-S1 工作区 3 轮简报与子智能体 3 行诊断缓存
   prism\prism-cache.db             M9.8 棱镜一次性简报 SQLite 缓存
 ```
@@ -167,4 +167,4 @@ window.__FM_THEME__.reset()
 - **刻意保留的内部兼容性标识符（历史升级平滑与 UI 测试契约）**：在仓库完成更名与开源迁移为 `dsh-pinocchio` 后，以下**内部浏览器/测试/构建兼容边界刻意保持不变**，以确保老用户的桌面布局与调试脚本无感继承：
   - **环境变量**：`FM_CACHE_DIR`（重定向缓存目录）、`FM_MINIFY`（`build.mjs` 是否压缩产物）、`FM_PLUGIN_ID`（并存测试版覆写注册 ID）、`DSH_FM_DEBUG_LOG`（Host 全量调试日志开关）；
   - **浏览器 Globals 与 CSS 契约**：`__FM_THEME__`、`__FM_TEST__`（供自动化与单元测试读取只读面板快照及 Slot 注入）、`__fmChunks__`（懒加载分块全局注册表），以及前端 DOM 类名与属性前缀 `.fm-*` / `data-fm-*`；
-  - **`localStorage` 键空间**：所有 `fm.*` 前缀键（如 `fm.appearance.v1`、`fm.reduced-motion.v1`、`fm.persist-windows.v1`、`fm.grid-zoom.desktop.v1`、`fm.grid-zoom.window.v1`、`fm.desktop-cache.v1`、`fm.desktop-layout.v1`、`fm.wallpaper.v1`、`fm.workspace-dock.v1`、`fm.workspace-manager.theme.v1`）、`dsh-fm-sidebar-prefs-v1`、`dsh.fm.toaster.popoverView`，及历史升级沿用原作用域前缀后缀为 `{debug, debugLog, probe, ext-icons-v3, wallpaper, deleted-workspaces, notif-center-seen.v1, ai-draft.*, ai-interaction-history.v1}` 的浏览器存储键。
+  - **`localStorage` 键空间**：所有 `fm.*` 前缀键（如 `fm.appearance.v1`、`fm.reduced-motion.v1`、`fm.persist-windows.v1`、`fm.grid-zoom.desktop.v1`、`fm.grid-zoom.window.v1`、`fm.desktop-cache.v1`、`fm.desktop-layout.v1`、`fm.wallpaper.v1`、`fm.workspace-dock.v1`、`fm.workspace-manager.theme.v1`、`fm.workspace-manager.schedule-ui.v1`）、`dsh-fm-sidebar-prefs-v1`、`dsh.fm.toaster.popoverView`，及历史升级沿用原作用域前缀后缀为 `{debug, debugLog, probe, ext-icons-v3, wallpaper, deleted-workspaces, notif-center-seen.v1, ai-draft.*, ai-interaction-history.v1}` 的浏览器存储键。

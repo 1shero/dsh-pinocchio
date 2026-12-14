@@ -4,6 +4,16 @@
 
 ## [Unreleased]
 
+### 新增（Added）
+
+- **工作区总管 — 全工作区「工作日程（Workspace Schedule）」V1**：
+  - **顶栏模式切换与可收起左栏 AI 总管**：工作区总管顶栏新增 `[ 工作区 | 工作日程 ]` 一级视图切换与左栏收展开关（`leftCollapsedByMode` 按模式独立记忆，收起态保留实时琥珀色待审批计数角标并一键直达「待处理」；工作区模式收起左栏按既有中右比例无缝分配宽度而不篡改三栏比例）。
+  - **零 Token 冷启动与章节自动升格**：新增 `lib/workspace-schedule.js`、`lib/workspace-schedule-service.js` 及 `workspaceSchedule` / `workspaceScheduleDetail` 两个受 `workspaceManagerActive()` 门控的 Host RPC（动作总数升至 183）；在 `turn-summaries.db` 新增 `schedule_session_meta` / `schedule_turn_index` 派生缓存表实现 `(session_id, as_of_seq)` 命中零重扫与全局 `<= 2` 并发预算扫描（超预算返回 `partial: true` 渐进补齐）；未划章节会话按静默间隔（`15/30/60m`）即时聚类，已划 v2 章节区间自动升格展示。
+  - **Fantastical 风格日历与 A1+ 多章复合时间块**：支持 `日 / 三天（固定 3 天分桶）/ 周` 视图、阶段色（默认）与 8 色低饱和矿物工作区色切换、`0px` 扁平 `42px` 事件块、`@container` 窄卡退让与跨列 `clip-path` 截断；同会话连续短章自动合成单时间块并按时长比例分段渲染左侧色带，支持点击 `+ 其余 N 章` / 窄卡末尾 `+K` 切换隐藏滚动条块内滚动（切出周期桶自动复位）及零 `setState` DOM 引用悬浮预览提示。
+  - **三端滚动联动侧栏、持久化工作区筛选与定向避让浮窗**：左侧可折叠子侧栏提供 0px 无缝衔接的迷你月历、隐藏滚动条的 `-21d..+35d` 跨月缓冲日程清单（支持切月后异步数据重对齐）、底部 `[ 清单 | 筛选 ]` 浮动胶囊（移除筛选开启圆点角标）及持久化至 `fm.workspace-manager.schedule-ui.v1` 的工作区勾选/单看状态（`hiddenWorkspaceIds`）；详情采用 `~392px` 无 `×` 定向避让浮窗（从左侧清单点击时锚定于清单右侧，滚动网格或切焦点日自动关闭），支持逐轮扫读、精确跨页跳轮（`unit-view.js` 扩展 `registerTurnJumper` 自动向前翻页至多 20 页）、原地真归档/取消归档、引用到 AI 总管与按需触发章节划分。
+  - **多信号内部工作区过滤、Fork 主干去重与跨 Fork 章节双向同步**：`lib/internal-workspaces.js` 新增目录标记文件 `.pinocchio-internal-workspace.json` 与 `classifyInternalWorkspaces` 多信号分类器，工作日程默认隐藏内部 Agent 会话（可通过「选项 → 包含内部 Agent 会话」独立开启）；跨会话/跨工作区按「活跃主干优先（Active Mainline Priority）」严格全序去重 Fork 重复轮次并统计 `sharedForkCount`（已转正 Sidechat 始终保留 `forkAtSeq` 截断）；扩展 `lib/ai-phase-service.js` 与 `lib/ai-turn-summary-store.js` 支持已归档会话受控尾章封口（`allowTailCap` + 单话题自动收尾）、跨月 `scope: 'full-unorganized'` 整理、跨原生 Fork 章节双向同步（单事务原子 `saveManualPhasesAndSync` + 本地手动锁与阻断区间保护）与零成本自动回填。
+  - **测试与守卫基线**：新增 6 组工作日程专项单元套件及双轴代码审核回归用例，`npm test`（`test:fast`）提升至 136 项、`npm run test:full` 提升至 171 项，全部结构守卫与 `client.js <= 2,048,000 B` 体积红线通过。
+
 ## [0.7.4] — 2026-12-10
 
 ### 修复（Fixed）

@@ -99,8 +99,8 @@ npm run release:coexist
 ## 6. 常用命令速查
 
 ```bash
-npm test                  # 快速测试（4 项结构守卫 + 110 项核心单元/契约套件，共 114 项）
-npm run test:full         # 全量测试（4 项结构守卫 + legacy + AI + 磁盘缓存集成，共 142 项）
+npm test                  # 快速测试（4 项结构守卫 + 132 项核心单元/契约套件，共 136 项）
+npm run test:full         # 全量测试（4 项结构守卫 + legacy + AI + 磁盘缓存集成，共 171 项）
 npm run test:ai           # 仅运行 AI 面板相关测试套件
 npm run test:legacy       # 仅运行桌面/文件/窗口/预览/棱镜/溯流套件
 npm run test:integration  # 仅运行缓存磁盘层级集成测试

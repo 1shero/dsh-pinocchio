@@ -69,6 +69,7 @@
 </p>
 
 - **卡片自动简化（单卡 AI 摘要）**：自动把各工作区和主会话的长回复提炼为高密度结论，扫一眼卡片就能掌握十几个项目的最新进展，不必挨个点开长对话。
+- **全工作区「工作日程（Workspace Schedule）」**：顶栏一键切至分钟级日 / 三天 / 周时间网格，未划章节的会话零 Token 即时还原、已划章节的连续长会话自动聚合成多章复合时间块；自动按活跃主干去重多分支 Fork 并双向同步章节，支持迷你月历/滚动清单三端联动、持久化工作区筛选与定向详情浮窗一键直达原会话精确轮次。
 - **自动生成工作区/会话简报与子智能体诊断**：自动抽取最近轮次生成「**近期主线 / 已达成 / 待继续**」简报，并为子智能体提炼 3 行状态（**任务目标 / 已完成步骤 / 当前动作与卡点**），配合实时脉冲灯阵快速定位阻塞、等待与异常。
 - **统一审批收件箱与跨区调度**：所有等待审批、计划确认与提问统一汇聚并支持原地确认（绝不越权自动批准）；支持跨工作区拖拽迁移会话、目录移动自动联动与孤儿会话清理，并内置可跨工作区/会话/子智能体引用的 **AI 总管对话（注：Chat 对话与长期记忆部分目前仍处于原型阶段）**。
 
@@ -218,7 +219,7 @@ dsh plugin --profile web add github:1shero/dsh-pinocchio
 | `pinocchio-thumbs` | `dsh-pinocchio/thumbs` | 图片缩略图与系统/EXE 图标提取管线 | 文件与桌面图标回退为内置矢量字形 |
 | `pinocchio-preview` | `dsh-pinocchio/preview` | 右侧多格式文件预览栏（文本/代码/Markdown/图片/PDF/Office/归档） | 工具栏隐藏预览切换按钮，Host 拒绝预览请求 |
 | `pinocchio-ai` | `dsh-pinocchio/ai` | 窗口内嵌 AI 对话面板、长会话治理、时间线与顺便问浮窗 | 隐藏 AI 面板按钮与输入框，窗口退化为纯文件管理器 |
-| `pinocchio-workspace-manager` | `dsh-pinocchio/workspace-manager` | 工作区总管三视图、态势监控预览栏与 AI 总管面板 | 隐藏工作区总管入口，文件/AI/预览功能不受影响 |
+| `pinocchio-workspace-manager` | `dsh-pinocchio/workspace-manager` | 工作区总管三视图、全工作区工作日程 V1、态势监控预览栏与 AI 总管面板 | 隐藏工作区总管入口，文件/AI/预览功能不受影响 |
 | `pinocchio-toaster` | `dsh-pinocchio/toaster` | 面包机批量 AI 处理工作台与文件停放区（Dock） | 隐藏右侧停放区与文件右键面包机投递菜单 |
 | `pinocchio-prism` | `dsh-pinocchio/prism` | 文件夹棱镜（目录简报与专属报道）及 SQLite 账本 | 隐藏工具栏棱镜按钮，停用棱镜角标与相关 RPC |
 | `pinocchio-upstream` | `dsh-pinocchio/upstream` | 溯流（只读智能体逻辑溯源图谱与原型诊断台） | 隐藏全表面溯源入口并停用 Upstream RPC 与图谱存储 |

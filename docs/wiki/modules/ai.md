@@ -70,7 +70,7 @@ AI 面板是**可选组件**：`pinocchio-ai`（包导出 `dsh-pinocchio/ai`，�
 - **`ai/unit-view.js`**：渲染单个 AI 会话单元（同面板支持最多 `AI_MAX_CONCURRENT_UNITS = 4` 个单元并排，`onActivateUnit` 切换本窗输入焦点与 `.fm-ai-active` 高亮）。集成：
   - `ai/row-virtualizer.js`：阈值 30 行、overscan 4、测量型变高虚拟窗口；`AI_CONTENT_MAX_WIDTH = 800` 与 `computeReadingColumnWidth` 保证宽屏恒定 800px 排版测量宽度，宽度调整按比例缩放高度缓存并用 `useLayoutEffect` 同步 `scrollTop`；
   - `ai/bookmark-drawer.js`：Scheme A 自适应书签大纲抽屉（`BOOKMARK_DOCK_BREAKPOINT = 660px` 自动在停靠与浮层模式间切换，默认宽 276px `[236..420]`）与折叠态悬浮书脊（停靠关闭 `t=0ms` 即刻预留 22px 避免二次重排，滑出后淡入防 Glass 重影）；书脊悬浮气泡由独立 `createSpineCalloutStore()` + `.fm-root` 顶层 `<BookmarkSpineCalloutHost />`（`useSyncExternalStore` + `sameSpineCallout` 结构去重）驱动，不走全局桌面 `store.patch`，且 `BookmarkSpine` 抑制鼠标 `pointerdown → focus` 重复触发 `openCallout`（保留键盘 `:focus-visible`）；`unit-view.js` 结合已加载行最小 `seq` 经 `reconcilePhasesLoadedWithMinSeq` 实时同步章节 `loaded` 状态并重测高度，点击未加载或部分加载的较早章节色条时以 `preserveScroll: false` 向前翻页、清理旧 `pagingAnchorKey`、保持离底 `holdMs: 1200` 并通过 `await-row` 等待 `decoratedFlowRows`/`phaseTick` 提交后平滑定位；`onPanelKeyDown` 中 `Escape` 关闭弹窗/搜索不受书签抽屉开关阻塞，组件卸载时同步清理平滑滑动定时器；
-  - `SCROLLBAR_SETTLE_MS = 280` 防开窗滚动条闪缩、离底「回到底部」胶囊与底部原生 pending 镜像卡。
+  - `SCROLLBAR_SETTLE_MS = 280` 防开窗滚动条闪缩、离底「回到底部」胶囊与底部原生 pending 镜像卡；`registerTurnJumper` 扩展支持 `(turnNum, { targetSeq, expandToFull })`，等待会话初始 `polling.seed` 完成后复用 `effectiveLoadEarlier` 跨页自动翻页定位（上限 20 页），供工作日程一键直达精确轮次使用（配合 `src/app.js` 5 秒自动过期的单次 `pendingTurnJump` 暂存）。
 - **`ai/session-tabs.js` & `ai/session-menu.js`**：每窗按 `runtime.activeSessionOf(win.id)` 独立高亮；多并发场景自动将未打开会话收进「其他会话(N)」上拉栏；已归档会话独立收进「已归档(M)」上拉栏（只读浏览，输入区切换为 `.fm-cmd.is-archived` 禁用并提示「已归档会话无法发消息」）；非唯一标签支持拖出拆分为独立 AI 窗口，标签右侧悬浮 `×` 关闭单元/面板/窗口；右键菜单支持置顶、重命名、分叉、归档与移入会话回收站。
 
 ### 3.4 输入区、队列、附件、补全与草稿
@@ -88,17 +88,18 @@ AI 面板是**可选组件**：`pinocchio-ai`（包导出 `dsh-pinocchio/ai`，�
 
 | 能力 | Client 模块 | Host 模块与持久化 | 关键契约与限额 |
 | :--- | :--- | :--- | :--- |
-| 单轮摘要与精简 | `ai/turn-summary-client.js` | `lib/ai-turn-summary-service.js`、`lib/ai-turn-summary-store.js` | `AUTO_COMPRESS_MIN_CHARS = 400`、`USER_AUTO_FOLD_CHARS = 300`、`TITLE_MAX_CHARS = 30`、批并发 `AI_TURN_BATCH_CONCURRENCY = 2`；存储于 `<cacheRoot>/summary/turn-summaries.db`（WASM `sql.js`，支持深达 32 层的 Fork 祖先共享、多级 Fork 区间重叠去重、SQLite `BEGIN/COMMIT/ROLLBACK` 事务、`reset()` 清理库文件、`startBatch` 占位防重入与信号隔离） |
+| 单轮摘要与精简 | `ai/turn-summary-client.js` | `lib/ai-turn-summary-service.js`、`lib/ai-turn-summary-store.js` | `AUTO_COMPRESS_MIN_CHARS = 400`、`USER_AUTO_FOLD_CHARS = 300`、`TITLE_MAX_CHARS = 30`、批并发 `AI_TURN_BATCH_CONCURRENCY = 2`；存储于 `<cacheRoot>/summary/turn-summaries.db`（WASM `sql.js`，支持深达 32 层的 Fork 祖先共享、多级 Fork 区间重叠去重、SQLite `BEGIN/COMMIT/ROLLBACK` 事务、`reset()` 清理库文件、`startBatch` 占位防重入与信号隔离；另托管工作日程派生缓存表 `schedule_session_meta` / `schedule_turn_index`、串行幂等 `ensureScheduleSessionTurnsIndexed`、单职责跨原生 Fork 章节同步 `syncRangePhasesToForks` / `syncSpanPhasesToForks` / `syncManualPhasesToForks`、单事务原子 `saveManualPhasesAndSync`、零成本回填 `backfillForkFamilyPhases` 及 `countSharedForkSessionsForRange`） |
 | 单轮/章节 Diff | `preview/panel.js` | `lib/ai-turn-diff.js` | 三级解析回退：`workspaceChanges` 单文件 Patch → `edit`/`write`/`apply_patch` 工具参数合成（收紧 `sameFilePath`、512 KB 累计回放上限与 `apply_patch` 回退、`seq` 分页止点保护） → 只读 `git diff` fallback；二进制或无 Diff 诚实返回 `fallbackToFile: true` |
 | 本地+AI 混合搜索 | `ai/turn-search.js` | `lib/ai-turn-search.js` | 本地关键字命中后由 Flash 精排（或 0 命中语义兜底）；输入载荷严格截顶 `AI_TURN_SEARCH_MAX_CHARS = 24000`（优先保留候选与最近 80 轮），严格白名单校验轮号防止幻觉，输出 Top 1..5（`reason <= 36` 字）并缓存于 `search_cache`；Host 侧支持 `inflight` 并发去重、`clear()` 与 `dispose()` |
 | 用量账本弹窗 | `ai/usage-ledger-modal.js` | `lib/ai-turn-summary-store.js` | 持久化于 `%LOCALAPPDATA%\dsh-pinocchio\ai-usage-ledger.db`（`usageDirty` 仅在落盘成功后清零，`clearLogs` 失败直接报错不误报成功），记录回复/用户精简、AI 精选搜索、卡片摘要、通知摘要、总管简报/Chat 标题 7 类后台调用 Token、耗时、重试次数与 CSV 公式注入防护导出 |
 
 ### 4.2 Wave 1.5 v2：`seq` 锚定阶段章节、只读高思考分块 Agent 与时间线
 
-- **底层规范轮次与展示主轮次分离**：Client（`turn-summary-client.js` `extractTimelineTurns`）与 Host（`lib/ai-phase-service.js`）严格按事件 `seq` 升序切分 **1..N 规范轮次**，每轮锚定 `startSeq <= seq <= endSeq < next.startSeq`；UI 派生 `displayTurn` / `displayBadgeKind`——仅开启新宿主回合的人工轮次顺编 `#1..#N`，中途插话与非人工唤醒分别显示 `插话` / `子智能体` / `后台任务` 中性胶囊；`NON_SPLITTABLE_TRIGGER_KINDS`（`subagent-settled`、`agent-message`、`team-message`、`tool-jobs`、`goal`）严格绑定前序人工任务，禁止独立开章。
+- **底层规范轮次与展示主轮次分离**：Client（`turn-summary-client.js` `extractTimelineTurns`）与 Host（`lib/ai-phase-service.js`）严格按事件 `seq` 升序切分 **1..N 规范轮次**，每轮锚定 `startSeq <= seq <= endSeq < next.startSeq`（并记录 `endTs >= ts`，支持 `{ includeInFlight: true }` 供日程捕捉进行中尾轮）；UI 派生 `displayTurn` / `displayBadgeKind`——仅开启新宿主回合的人工轮次顺编 `#1..#N`，中途插话与非人工唤醒分别显示 `插话` / `子智能体` / `后台任务` 中性胶囊；`NON_SPLITTABLE_TRIGGER_KINDS`（`subagent-settled`、`agent-message`、`team-message`、`tool-jobs`、`goal`）严格绑定前序人工任务，禁止独立开章。
 - **高精度只读分块 Agent（`lib/ai-phase-service.js`）**：
-  - 使用独立只读 Agent 会话（锚定 `internal-workspace/temp`，优先 `settings.ai.phaseModel` 或 DeepSeek Flash 4.1，推理强度 `high`，无 maxTokens 上限，**900s 硬超时**，失败/取消或非增量作用域返回空分块时零破坏保留旧章节，作业记录上限 64 条）；
-  - 向 Agent 传入完整用户输入、首工具调用前的 `initialReasoning`、回复摘要、Git commit 提取结果、时间间隔与落盘 `raw/turn-NNN-*.md` 路径，不确定时允许主动 `read` 原文核实；并输出结构化分块依据 `rationale`（`cutSummary`、`confidence`、`clues` 与 Host 核实的 `inspectedTurns`）；
+  - 使用独立只读 Agent 会话（锚定 `internal-workspace/temp`，优先 `settings.ai.phaseModel` 或 DeepSeek Flash 4.1，推理强度 `high`，无 maxTokens 上限，**900s 硬超时**，`isPathInsideRunDir` 在传入 `workspaceCwd` 时严格按其解析并严禁越界回退，事件分页上限 80 页，失败/取消或非增量作用域返回空分块时零破坏保留旧章节，作业记录上限 64 条）；
+  - 支持已归档会话受控尾章封口（`allowTailCap: true`，须由 `index.js` 核验 `archivedSessionIds` 后放行；单话题返回空分块时自动合成为 1 个闭合章，活跃会话始终严守开放末尾铁律）、跨月完整历史整理（`scope: 'full-unorganized'` 基于 SQLite 全量既有章节自动判定增量或全量）、完整事件载入校验（仅 `complete === true` 时才写入 `schedule_turn_index` 防止局部截断污染索引），以及跨原生 Fork 双向章节同步（保护目标本地手动锁及被阻断区间内未锁章节、忽略被拒绝切分点）与 `getPhases` 零成本自动回填；
+  - 向 Agent 传入完整用户输入、首工具调用前的 `initialReasoning`、回复摘要、Git commit 提取结果、时间间隔与落盘绝对路径 `raw/turn-NNN-*.md`，不确定时允许主动 `read` 原文核实；并输出结构化分块依据 `rationale`（`cutSummary`、`confidence`、`clues` 与 Host 核实的 `inspectedTurns`）；
   - `session_phases` 表通过 `PHASE_SCHEMA_VERSION = 2` 自动忽略旧版 v1 错位章节。
 - **前端编排与防晕折叠**：
   - `ai/phase-client.js`：协调 `aiPhaseGet` / `OrganizeHistory`（`incremental` / `all` 最多 50 轮 / `recent` 默认 20 轮 / `range`）与 850ms 轮询（容错 5 次瞬态错误），同步推送任务卡至通知中心；通过 `rememberAnchors` 在轮询期间保留更早的全量锚点（不因旧尾页或空锚点覆盖）、在异步/同步 `done` 时以 `bypassInflight: true` 强制刷新并用按会话递增的 `hydrateGen` 防止较慢的旧 `aiPhaseGet` 响应回退最新章节状态；

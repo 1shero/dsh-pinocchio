@@ -71,7 +71,7 @@ useSyncExternalStore 重渲染              handle(action, payload) → lib/acti
 
 ```text
 dsh-pinocchio/
-  package.json       包名 dsh-pinocchio (v0.7.3)，exports 导出主入口、./client、./icon、./package.json、./locale/*.json 与 9 个可选组件；
+  package.json       包名 dsh-pinocchio (v0.7.4)，exports 导出主入口、./client、./icon、./package.json、./locale/*.json 与 9 个可选组件；
                      devDependencies（esbuild / shiki / katex / micromark / mdast / prettier）不打入运行期依赖；
                      dependencies 仅保留 @hyzyla/pdfium 与 sql.js（零原生 C++ 插件；离线 Release 包打入 vendor/）
   cordis.patch.yml   插入 9 个 Cordis 条目（pinocchio + 8 个可选开关子组件）
@@ -79,17 +79,17 @@ dsh-pinocchio/
                      通过 browserRuntimeShimPlugin 把 shiki-runtime / katex-runtime 切换为浏览器代理分块实现
   index.js           Host 入口与 composition root：DATA_DIR 初始化、183 个 RPC case 分发、宿主生命周期、日志与路由挂载
   lib/               82 个文件（81 个 .js + lib/shell-icon.ps1）：内核 fs、压缩归档、异步目录统计、路由、
-                     动作目录、依赖解析（vendor-resolve.js）、缩略图/图标/PDF/Office 渲染、缓存、设置、工作区统计/迁移、总管/余额/面包机/棱镜/溯流、
+                     动作目录、依赖解析（vendor-resolve.js）、缩略图/图标/PDF/Office 渲染、缓存、设置、工作区统计/日程/迁移、总管/余额/面包机/棱镜/溯流、
                      AI 摘要/阶段章节/Diff/搜索/Sidechat/巡查、通知中心与 9 个 *-component.js 门控入口
-  src/               248 个客户端 ESM 模块（按 16 个子域组织）：
+  src/               257 个客户端 ESM 模块（按 16 个子域组织）：
     app.js           唯一装配根：创建 store、bridge、chunkLoader、lazyChunkShell、服务、快捷键，注入 4 个 slots
     index.js         导出 factory
     nav-history.js   纯净前进/后退导航栈与缺失路径自动跳过算法
     window-geometry.js 窗口最大化/居中半宽/恢复几何纯函数
     chunks/ (7)      7 个按需懒加载入口：shiki / katex / prism / toaster / workspace-manager / theme-light / ui-overlays
-    core/ (15)       零业务基础能力：errors / i18n / paths / format / bridge / debug / input-trace / settings-schema /
-                     ai-text-diff / ai-events / appearance-state / chunk-loader / pending-inbox / wm-theme / workspace-props
-    ui/ (30)         唯一 store、WAAPI/FLIP/弹性滚动动效、通知中心协调与浮窗栈、图标/菜单/对话框/回收站外壳与分层样式
+    core/ (16)       零业务基础能力：errors / i18n / paths / format / bridge / debug / input-trace / settings-schema /
+                     ai-text-diff / ai-events / appearance-state / chunk-loader / compact-diag / pending-inbox / wm-theme / workspace-props
+    ui/ (32)         唯一 store、WAAPI/FLIP/弹性滚动动效、通知中心协调与浮窗栈、图标/菜单/对话框/回收站外壳、错误边界与分层样式
     files/ (26)      选中/框选/拖拽/剪贴板/重命名/批量改名/属性/外部上传/多标签/分栏/列表树/虚拟窗口/侧栏偏好
     windows/ (14)    panelState 定义与运行时、统一宽度求解器、窗口叠放与贴靠、拖拽缩放、分隔条、DOM 与焦点视图状态
     preview/ (3)     预览状态机（actions）、Diff 解析（diff-parser）与右侧预览面板（panel）
@@ -97,13 +97,13 @@ dsh-pinocchio/
     ai/ (59)         会话还原器、直连/轮询桥接、队列输入栏、原生控件映射、Wave 1 摘要/Diff/搜索、Wave 1.5 v2 章节/时间线、
                      Wave 2 Sidechat、交互通知历史与未读回复提醒
     desktop/ (18)    桌面画布、控制中心、壁纸面板与亮度采样、Stacks 叠放、状态缓存与恢复、工作区浮窗、通知抽屉、余额控件
-    supervisor/ (21) 全画布工作区总管三视图与列宽/未读/实时模型、工作区预览、AI 总管面板（Chat/简报/记忆/整理）
-    toaster/ (12)    面包机状态机、模板预设、右侧栏、顶栏胶囊、Morph A 实时流窗、管理台、向导、扇区武器轮与文件夹角标
+    supervisor/ (26) 全画布工作区总管三视图与列宽/未读/实时模型、工作区预览、AI 总管面板（Chat/简报/记忆/整理）及工作日程 V1（日/三天/周网格、联动清单、多章复合卡与定向浮窗）
+    toaster/ (13)    面包机状态机、模板预设、右侧栏、顶栏胶囊、Morph A 实时流窗、管理台、向导、扇区武器轮与文件夹角标
     prism/ (15)      棱镜画布、状态、RPC 客户端、预检/进度/设置弹窗、Gazette 富媒/信息图/排版/选材征稿透镜
-    upstream/ (9)    溯流 · 证据墙客户端、DAG 布局与聚焦、划词捕捉浮条、可拖放双视图证据画板与全量诊断台
+    upstream/ (10)   溯流 · 证据墙客户端、DAG 布局与聚焦、划词捕捉浮条、可拖放双视图证据画板与全量诊断台
     diagnostics/ (1) workspace-snapshot 读模型（`__FM_TEST__.workspaceSnapshot` 数据来源）
     plugin/ (1)      diagnostics 启动/会话探针（默认仅在显式调试开关开启时发送上报）
-  client.js          esbuild 首屏核心包产物（1874.8 KB）
+  client.js          esbuild 首屏核心包产物（1999.9 KB）
   client-*.js        7 个按需懒加载分块产物（经 `/api/pinocchio/bundle/<name>.js` 分发）
   locale/            宿主读取的插件描述本地化字典（en.json / zh.json）
   scripts/           架构守卫脚本、构建发布脚本、产物大小基线检查与包内修复脚本
@@ -114,7 +114,7 @@ dsh-pinocchio/
 ### 静态架构守卫规则
 
 1. **分层依赖规则（`npm run check:imports`）**：
-   - `scripts/check-imports.mjs` 通过 `LAYERS` 映射校验 `src/` 下全部 248 个 `.js` 文件的静态 `import` 与 `export ... from` 再导出边，严禁**循环依赖**和**低层引用高层**：
+   - `scripts/check-imports.mjs` 通过 `LAYERS` 映射校验 `src/` 下全部 257 个 `.js` 文件的静态 `import` 与 `export ... from` 再导出边，严禁**循环依赖**和**低层引用高层**：
      - **Layer 0**：`core/`，以及未显式列入高层映射的基础纯模块（`markdown/`、`diagnostics/`、`plugin/` 与根级辅助模块 `nav-history.js`、`window-geometry.js`；按 `layerOf()` 默认归为 `0`，因此这些模块同样禁止反向依赖 Layer 1/2/3）；
      - **Layer 1**：`ui/`（共享状态容器与展示原语）；
      - **Layer 2**：`windows/`、`files/`、`preview/`、`ai/`、`desktop/`、`supervisor/`、`toaster/`、`prism/`、`upstream/`；
@@ -130,11 +130,11 @@ dsh-pinocchio/
 | :--- | :--- | :--- | :--- |
 | `shiki` | `client-shiki.js` | **2030.0 KB** | 桌面激活后在浏览器空闲期通过 `chunkLoader.scheduleIdlePrefetch(['shiki', 'katex'])` 静默预热（页面隐藏时暂停），承载语法高亮引擎 |
 | `katex` | `client-katex.js` | **262.7 KB** | 与 `shiki` 同步空闲预热，承载 LaTeX 数学公式渲染引擎 |
-| `workspace-manager` | `client-workspace-manager.js` | **564.8 KB** | 首次打开工作区总管时加载，含三视图、预览、AI 总管面板及 `SUPERVISOR_CSS` |
-| `ui-overlays` | `client-ui-overlays.js` | **427.3 KB** | 首次打开对应浮窗时加载，承载 `OVERLAYS_CSS` 与 16 个重型交互界面工厂（控制中心、壁纸面板、通知中心抽屉、余额控件、回收站体、批量重命名弹窗、属性 Pro、Timeline、TurnSearch、Phase 浮层/整理窗、Sidechat 浮层与气泡、AI 用量账本、Upstream 证据墙与诊断台） |
-| `prism` | `client-prism.js` | **321.0 KB** | 首次打开文件夹棱镜视图或预览弹窗时加载，含 Prism 画布、Gazette 透镜及 `PRISM_CSS` |
-| `toaster` | `client-toaster.js` | **277.4 KB** | 首次启用/展开面包机交互面板、武器轮或向导时加载，含全套 Toaster UI 与 `TOASTER_CSS` |
-| `theme-light` | `client-theme-light.js` | **110.9 KB** | 仅当解析外观 `effectiveAppearance === 'light'` 时挂载，注入 `LIGHT_THEME_CSS` 覆盖浅色表面样式 |
+| `workspace-manager` | `client-workspace-manager.js` | **688.9 KB** | 首次打开工作区总管时加载，含三视图、工作区预览、工作日程 V1、AI 总管面板及 `SUPERVISOR_CSS` |
+| `ui-overlays` | `client-ui-overlays.js` | **510.4 KB** | 首次打开对应浮窗时加载，承载 `OVERLAYS_CSS` 与 16 个重型交互界面工厂（控制中心、壁纸面板、通知中心抽屉、余额控件、回收站体、批量重命名弹窗、属性 Pro、Timeline、TurnSearch、Phase 浮层/整理窗、Sidechat 浮层与气泡、AI 用量账本、Upstream 证据墙与诊断台） |
+| `prism` | `client-prism.js` | **339.0 KB** | 首次打开文件夹棱镜视图或预览弹窗时加载，含 Prism 画布、Gazette 透镜及 `PRISM_CSS` |
+| `toaster` | `client-toaster.js` | **291.7 KB** | 首次启用/展开面包机交互面板、武器轮或向导时加载，含全套 Toaster UI 与 `TOASTER_CSS` |
+| `theme-light` | `client-theme-light.js` | **168.8 KB** | 仅当解析外观 `effectiveAppearance === 'light'` 时挂载，注入 `LIGHT_THEME_CSS` 覆盖浅色表面样式（含工作日程浅色双主题） |
 
 ---
 

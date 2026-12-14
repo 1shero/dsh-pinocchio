@@ -101,11 +101,11 @@ ui/styles-core.js（首屏 CORE_SHARED_CSS / DESKTOP_CSS / TOAST_CSS / DROP_CSS�
  └─ 组合 ui/styles/{tokens,desktop,files,windows,preview-trash,ai,dialogs-menus,motion}.js
 
 按需随分块异步注入的独立样式（通过 lazy-chunk-shell 挂载）：
- ├─ ui/styles-light.js      → theme-light 分块（浅色模式暖奶白磨玻璃 rgba(252,251,248,.68) 与全控件亮色适配）
+ ├─ ui/styles-light.js      → theme-light 分块（浅色模式暖奶白磨玻璃 rgba(252,251,248,.68)、工作日程浅色双主题与全控件亮色适配）
  ├─ ui/styles-overlays.js   → ui-overlays 分块（控制中心、壁纸面板、通知抽屉、余额、时间线、Sidechat、回收站、批量改名、属性、Evidence Board）
  ├─ ui/styles-prism.js      → prism 分块（棱镜与 Gazette 专属报道画布样式）
  ├─ ui/styles-toaster.js    → toaster 分块（面包机侧栏/向导/武器轮/流式气泡样式）
- └─ ui/styles-supervisor.js → workspace-manager 分块（全画布总管三视图、预览与 AI 总管左栏样式）
+ └─ ui/styles-supervisor.js → workspace-manager 分块（全画布总管三视图、预览、AI 总管左栏及工作日程 V1 扁平网格/8 色矿物变量/`@container` 窄卡退让样式，零嵌套 `backdrop-filter`）
 
 ui/styles.js：向后兼容总重导出（兼容单测试/直接引用全部 CSS 字符串的单元测试）。
 ```
