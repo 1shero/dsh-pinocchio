@@ -9,6 +9,7 @@
 import { strict as assert } from 'node:assert'
 import { createComposer } from '../src/ai/composer.js'
 import { createComposerBar } from '../src/ai/composer-bar.js'
+import { createWorkspaceQueues } from '../src/ai/send-queue.js'
 
 let passed = 0
 async function test(name, fn) {
@@ -52,7 +53,7 @@ function makeHarness(overrides = {}) {
         available: true,
         files: true,
         fileStream: true,
-        imageLimits: {
+        limits: {
           maxImageBytes: 50 * 1024 * 1024,
           maxImagesPerMessage: 20,
           maxMessageImageBytes: 200 * 1024 * 1024,
@@ -137,6 +138,7 @@ function makeHarness(overrides = {}) {
       read: () => null,
     },
     draftKeyForWindow: () => 'draft:w1',
+    ...(overrides.queues ? { queues: overrides.queues } : {}),
     attachmentInfo: () => state.info.attachments,
     slashSkills: () => true,
     slashCommands: () => true,
@@ -311,6 +313,33 @@ await test('loadHeldIntoComposer auto-stashes main composer, hydrates blobs into
   const aborted = await toctou.composer.loadHeldIntoComposer('w1', { id: 'held-x', text: '不应覆盖' })
   assert.equal(aborted.ok, false)
   assert.equal(toctou.rpcCalls.filter((c) => c.action === 'aiHeldDelete').length, 0)
+
+  // TOCTOU guard #2: if user switches session DURING blob fetch, abort BEFORE auto-stashing new session's input!
+  const fetchToctou = makeHarness({
+    input: '新会话正在写的内容',
+    fetchImpl: async () => {
+      fetchToctou.win.ai.sessionId = 'sess-other'
+      return {
+        ok: true,
+        async blob() {
+          return new Blob([new Uint8Array([1, 2])], { type: 'image/png' })
+        },
+      }
+    },
+  })
+  const abortedPreStash = await fetchToctou.composer.loadHeldIntoComposer('w1', {
+    id: 'held-fetch-toctou',
+    text: '不应覆盖',
+    attachments: [{ blobId: 'b-1', kind: 'image', name: 'a.png', mediaType: 'image/png', size: 2 }],
+  })
+  assert.equal(abortedPreStash.ok, false)
+  assert.equal(
+    fetchToctou.rpcCalls.filter((c) => c.action === 'aiHeldCreate').length,
+    0,
+    'new session input NOT stashed',
+  )
+  assert.equal(fetchToctou.win.input, '新会话正在写的内容')
+  assert.equal(fetchToctou.rpcCalls.filter((c) => c.action === 'aiHeldDelete').length, 0)
 })
 
 await test('submitHeldMessage isolates main composer even with identical attachment fingerprint & sends via busy QueueDock', async () => {
@@ -410,7 +439,7 @@ await test('submitHeldMessage retains held item on Host failure, closed window, 
 
   // 5. Generic file blocked when Host capability.files === false
   const noFileCap = makeHarness({
-    attachmentCap: { available: true, files: false, imageLimits: {} },
+    attachmentCap: { available: true, files: false, limits: {} },
   })
   const r5 = await noFileCap.composer.submitHeldMessage('w1', {
     id: 'h-nofile',
@@ -419,6 +448,54 @@ await test('submitHeldMessage retains held item on Host failure, closed window, 
   })
   assert.equal(r5.ok, false)
   assert.equal(noFileCap.rpcCalls.length, 0)
+
+  // 6. File-only Host capability (available: false, files: true) allows generic file sends while blocking images
+  const fileOnly = makeHarness({
+    attachmentCap: { available: false, files: true, limits: {} },
+  })
+  fileOnly.onRpc('aiHeldStageForSession', async () => ({
+    ok: true,
+    receipts: [{ receiptId: 'file-only-rcpt', name: 'doc.txt', kind: 'file' }],
+  }))
+  const r6File = await fileOnly.composer.submitHeldMessage('w1', {
+    id: 'h-file-only',
+    text: '',
+    attachments: [{ blobId: 'b-f', kind: 'file', name: 'doc.txt', size: 4 }],
+  })
+  assert.equal(r6File.ok, true)
+  const r6Img = await fileOnly.composer.submitHeldMessage('w1', {
+    id: 'h-img-blocked',
+    text: '',
+    attachments: [{ blobId: 'b-i', kind: 'image', name: 'pic.png', size: 4 }],
+  })
+  assert.equal(r6Img.ok, false)
+
+  // 7. Cancelled queued held job settles cleanly without deadlocking sendingHeldIds
+  const sharedQueues = createWorkspaceQueues()
+  const qHarness = makeHarness({ queues: sharedQueues })
+  sharedQueues.setRunner((k, e) => qHarness.composer.runQueuedSend(k, e))
+  let releaseBlocker = null
+  sharedQueues.enqueue('session:sess-1', {
+    requestId: 'blocker',
+    sessionId: 'sess-other',
+    text: 'busy',
+    job: () =>
+      new Promise((r) => {
+        releaseBlocker = r
+      }),
+  })
+  const pendingSend = qHarness.composer.submitHeldMessage('w1', { id: 'h-cancel-q', text: '排队中被取消' })
+  await new Promise((r) => setTimeout(r, 10))
+  const pendingList = sharedQueues.pending('session:sess-1')
+  assert.equal(pendingList.length, 1)
+  sharedQueues.cancel('session:sess-1', pendingList[0].id)
+  const cancelRes = await pendingSend
+  assert.equal(cancelRes.ok, false)
+  assert.equal(qHarness.rpcCalls.filter((c) => c.action === 'aiHeldDelete').length, 0)
+  releaseBlocker()
+  sharedQueues.complete('session:sess-1')
+  const retryRes = await qHarness.composer.submitHeldMessage('w1', { id: 'h-cancel-q', text: '重试发送' })
+  assert.equal(retryRes.ok, true)
 })
 
 await test('submitHeldMessage slash command safety (Spec C3)', async () => {

@@ -247,3 +247,27 @@ export async function uploadExternalFileStream({ destDir, relPath, file, conflic
   }
   return json.value
 }
+
+/**
+ * Stream a browser `File` / `Blob` directly to Host `/api/pinocchio/held-blob`.
+ * Shared by both `src/ai/composer.js` and `src/app.js` (no base64 JSON inflation).
+ */
+export async function uploadHeldBlobStream({ body, name, mediaType, kind, signal, fetchImpl }) {
+  const doFetch = typeof fetchImpl === 'function' ? fetchImpl : fetch
+  const qs = new URLSearchParams({
+    name: String(name || '附件'),
+    kind: kind === 'image' ? 'image' : 'file',
+  })
+  if (mediaType) qs.set('mediaType', String(mediaType))
+  const res = await doFetch(`${HELD_BLOB_ENDPOINT}?${qs.toString()}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/octet-stream' },
+    body,
+    signal,
+  })
+  const json = await res.json().catch(() => null)
+  if (!res.ok || !json || json.ok === false) {
+    throw new Error((json && json.error) || `附件写入失败 (${res.status})`)
+  }
+  return json.blob || json.value
+}

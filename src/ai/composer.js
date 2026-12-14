@@ -4,7 +4,7 @@
 // live in `./pending.js`; this module owns the RPC and composer state machines.
 import { guard, guardAsync } from '../core/errors.js'
 import { baseName, isRootPath, samePath } from '../core/paths.js'
-import { HELD_BLOB_ENDPOINT } from '../files/external-drop.js'
+import { HELD_BLOB_ENDPOINT, uploadHeldBlobStream } from '../files/external-drop.js'
 import { referenceMention } from './references.js'
 import { createWorkspaceQueues } from './send-queue.js'
 import { createDrafts, draftKey, draftSnapshot, isBlankDraft, mergeDraftReferences, sameDraft } from './drafts.js'
@@ -290,23 +290,7 @@ export function createComposer(deps) {
     typeof deps.uploadHeldBlob === 'function'
       ? deps.uploadHeldBlob
       : fetchImpl
-        ? async ({ body, name, mediaType, kind }) => {
-            const qs = new URLSearchParams({
-              name: String(name || '附件'),
-              kind: kind === 'image' ? 'image' : 'file',
-            })
-            if (mediaType) qs.set('mediaType', String(mediaType))
-            const res = await fetchImpl(`${HELD_BLOB_ENDPOINT}?${qs.toString()}`, {
-              method: 'POST',
-              headers: { 'content-type': 'application/octet-stream' },
-              body,
-            })
-            const json = await res.json().catch(() => null)
-            if (!res.ok || !json || json.ok === false) {
-              throw new Error((json && json.error) || `附件写入失败 (${res.status})`)
-            }
-            return json.value
-          }
+        ? (opts) => uploadHeldBlobStream({ ...opts, fetchImpl })
         : null
   const inFlightAttachmentIds = new Set()
   const sessionCreateInflight = new Map()
@@ -2203,16 +2187,11 @@ export function createComposer(deps) {
       }
       const itemAtts = Array.isArray(item.attachments) ? item.attachments : []
       if (itemAtts.length > 0) {
-        const cap = composerAttachments.attachmentCapability()
-        const hasImage = itemAtts.some((a) => a && a.kind !== 'file')
-        const hasFile = itemAtts.some((a) => a && a.kind === 'file')
-        if (!cap || (hasImage && !cap.available)) {
-          setTip('宿主没有可用的图片上传通道，暂无法载入含图片附件的待发')
-          return { ok: false, error: '宿主没有可用的图片上传通道' }
-        }
-        if (hasFile && cap.files === false) {
-          setTip('宿主没有可用的文件上传通道，暂无法载入含文件附件的待发')
-          return { ok: false, error: '宿主没有可用的文件上传通道' }
+        const capCheck = composerAttachments.canUploadAttachments(itemAtts)
+        if (!capCheck.ok) {
+          const msg = capCheck.error + '，暂无法载入含附件的待发'
+          setTip(msg)
+          return { ok: false, error: capCheck.error }
         }
       }
       // Hydrate held blobs into standalone File/Blob objects BEFORE deleting the held item,
@@ -2242,7 +2221,16 @@ export function createComposer(deps) {
           }
         }
       }
-      if (hasStashableComposer(win)) {
+      // TOCTOU re-check BEFORE auto-stashing: if user closed window or switched session while fetching blobs,
+      // abort before touching the new session's composer!
+      const preStashWin = windowById(id)
+      if (!preStashWin || !aiOfWindow(preStashWin)) return { ok: false, error: '窗口已关闭' }
+      const preStashSid = String(targetSessionOf(id) || '')
+      if (preStashSid !== expectedSessionId || isSessionArchived(preStashSid)) {
+        setTip('会话已切换，已取消载入待发')
+        return { ok: false, error: '会话已切换' }
+      }
+      if (hasStashableComposer(preStashWin)) {
         const stashed = await stashComposerToHeldInternal(id)
         if (!stashed || !stashed.ok) {
           return { ok: false, error: (stashed && stashed.error) || '自动暂存原输入框失败，已取消载入' }
@@ -2341,16 +2329,10 @@ export function createComposer(deps) {
       return { ok: false, error: '待发消息为空' }
     }
     if (itemAtts.length > 0) {
-      const cap = composerAttachments.attachmentCapability()
-      const hasImage = itemAtts.some((a) => a && a.kind !== 'file')
-      const hasFile = itemAtts.some((a) => a && a.kind === 'file')
-      if (!cap || (hasImage && !cap.available)) {
-        setTip('宿主没有可用的图片上传通道，待发已保留')
-        return { ok: false, error: '宿主没有可用的图片上传通道' }
-      }
-      if (hasFile && cap.files === false) {
-        setTip('宿主没有可用的文件上传通道，待发已保留')
-        return { ok: false, error: '宿主没有可用的文件上传通道' }
+      const capCheck = composerAttachments.canUploadAttachments(itemAtts)
+      if (!capCheck.ok) {
+        setTip(capCheck.error + '，待发已保留')
+        return { ok: false, error: capCheck.error }
       }
     }
 
@@ -2472,6 +2454,14 @@ export function createComposer(deps) {
             sessionId: targetSession,
             text: text || composerAttachments.attachmentPendingText(itemAtts),
             job: (assignedEntryId) => performSend(id, context, assignedEntryId),
+            onCancel: () => {
+              if (unitId) removePending(unitId, requestId)
+              if (!context.finished) {
+                context.finished = true
+                context.onFailed('发送队列已取消')
+                context.done()
+              }
+            },
           })
         }
         await done

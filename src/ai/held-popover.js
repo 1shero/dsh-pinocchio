@@ -18,6 +18,8 @@ import {
 
 const POPOVER_WIDTH = 420
 const POPOVER_MIN_HEADROOM = 220
+const EMPTY_ITEMS = Object.freeze([])
+const EMPTY_CTX = Object.freeze({})
 
 function finiteTs(value) {
   const n = Number(value)
@@ -106,10 +108,10 @@ export function createHeldPopover(deps) {
   function HeldPopover(props) {
     const p = props || {}
     const open = Boolean(p.open)
-    const items = Array.isArray(p.items) ? p.items : []
+    const items = Array.isArray(p.items) ? p.items : EMPTY_ITEMS
     const activeTab = String(p.activeTab || 'session')
     const anchorRect = p.anchorRect || null
-    const ctx = p.classificationCtx || {}
+    const ctx = p.classificationCtx || EMPTY_CTX
     const isArchived = Boolean(p.isArchived)
     const activeSessionBusy = Boolean(p.activeSessionBusy)
     const imageLimits = p.imageLimits || null
@@ -136,6 +138,18 @@ export function createHeldPopover(deps) {
     const fileInputRef = React.useRef(null)
     const lastOtherTapRef = React.useRef({ id: '', at: 0 })
     const saveChainRef = React.useRef(Promise.resolve())
+    const latestRef = React.useRef(null)
+    latestRef.current = {
+      items,
+      activeTab,
+      ctx,
+      imageLimits,
+      onClose,
+      onCreate,
+      onUpdate,
+      onTip,
+      onCheckRefs,
+    }
 
     const [editing, setEditing] = React.useState(null)
     const [sendingIds, setSendingIds] = React.useState(() => new Set())
@@ -147,19 +161,29 @@ export function createHeldPopover(deps) {
 
     const viewModel = React.useMemo(() => filterAndSortHeldItems(items, activeTab, ctx), [items, activeTab, ctx])
 
-    // Non-blocking reference liveness check for visible tab items
-    React.useEffect(() => {
-      if (!open || !onCheckRefs) return undefined
-      const paths = []
+    const visibleRefPaths = React.useMemo(() => {
+      const seen = new Set()
+      const list = []
       for (const row of viewModel.rows) {
         const refs = Array.isArray(row.item && row.item.references) ? row.item.references : []
         for (const r of refs) {
-          if (r && r.path) paths.push(r.path)
+          if (!r || !r.path) continue
+          const k = normalizePathKey(r.path)
+          if (!k || seen.has(k)) continue
+          seen.add(k)
+          list.push(r.path)
         }
       }
-      if (paths.length === 0) return undefined
+      return list
+    }, [viewModel])
+    const visibleRefKey = visibleRefPaths.join('\0')
+
+    // Non-blocking reference liveness check for visible tab items (re-runs on in-place ref edits too).
+    React.useEffect(() => {
+      const checkFn = latestRef.current && latestRef.current.onCheckRefs
+      if (!open || !checkFn || visibleRefPaths.length === 0) return undefined
       let alive = true
-      Promise.resolve(onCheckRefs(paths))
+      Promise.resolve(checkFn(visibleRefPaths))
         .then((res) => {
           if (!alive || !res || !res.exists) return
           setRefExistsMap((prev) => Object.assign({}, prev, res.exists))
@@ -168,7 +192,7 @@ export function createHeldPopover(deps) {
       return () => {
         alive = false
       }
-    }, [open, activeTab, items.length])
+    }, [open, visibleRefKey])
 
     const focusEditTextarea = React.useCallback(() => {
       const schedule = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : (fn) => setTimeout(fn, 0)
@@ -184,61 +208,60 @@ export function createHeldPopover(deps) {
       })
     }, [])
 
-    const commitEditExit = React.useCallback(
-      async (trigger) => {
-        const cur = editingRef.current
-        if (!cur) {
-          if (trigger === 'outside-popover') onClose()
-          return { ok: true }
-        }
-        const decision = resolveEditExitAction(cur.before, cur.draft, trigger, cur.isNew)
-        editingRef.current = null
-        setEditing(null)
+    const commitEditExit = React.useCallback(async (trigger) => {
+      const live = latestRef.current
+      const cur = editingRef.current
+      if (!cur) {
+        if (trigger === 'outside-popover') live.onClose()
+        return { ok: true }
+      }
+      const decision = resolveEditExitAction(cur.before, cur.draft, trigger, cur.isNew)
+      editingRef.current = null
+      setEditing(null)
 
-        let savePromise = Promise.resolve({ ok: true })
-        if (decision.action === 'save') {
-          const check = validateHeldPayload(cur.draft, imageLimits)
-          if (!check.ok) {
-            onTip(check.error)
-            editingRef.current = cur
-            setEditing(cur)
-            return { ok: false, error: check.error }
-          }
-          const runPersist = async () => {
-            if (cur.isNew) {
-              const binding = resolveNewItemBinding(cur.tabAtStart || activeTab, ctx)
-              return onCreate({
-                text: cur.draft.text,
-                references: cur.draft.references,
-                blobRefs: cur.draft.attachments,
-                ...binding,
-              })
-            }
-            const keepAttachmentIds = cur.draft.attachments
-              .filter((a) => cur.originalBlobIds.has(a.blobId))
-              .map((a) => a.blobId)
-            const addBlobRefs = cur.draft.attachments.filter((a) => !cur.originalBlobIds.has(a.blobId))
-            return onUpdate({
-              id: cur.id,
+      let savePromise = Promise.resolve({ ok: true })
+      if (decision.action === 'save') {
+        const check = validateHeldPayload(cur.draft, live.imageLimits)
+        if (!check.ok) {
+          live.onTip(check.error)
+          editingRef.current = cur
+          setEditing(cur)
+          return { ok: false, error: check.error }
+        }
+        const runPersist = async () => {
+          const curLive = latestRef.current
+          if (cur.isNew) {
+            const binding = resolveNewItemBinding(cur.tabAtStart || curLive.activeTab, curLive.ctx)
+            return curLive.onCreate({
               text: cur.draft.text,
               references: cur.draft.references,
-              keepAttachmentIds,
-              addBlobRefs,
+              blobRefs: cur.draft.attachments,
+              ...binding,
             })
           }
-          savePromise = saveChainRef.current.then(runPersist, runPersist)
-          saveChainRef.current = savePromise.catch(() => {})
-        } else if (decision.action === 'revert' && decision.notify) {
-          onTip(decision.notify)
+          const keepAttachmentIds = cur.draft.attachments
+            .filter((a) => cur.originalBlobIds.has(a.blobId))
+            .map((a) => a.blobId)
+          const addBlobRefs = cur.draft.attachments.filter((a) => !cur.originalBlobIds.has(a.blobId))
+          return curLive.onUpdate({
+            id: cur.id,
+            text: cur.draft.text,
+            references: cur.draft.references,
+            keepAttachmentIds,
+            addBlobRefs,
+          })
         }
+        savePromise = saveChainRef.current.then(runPersist, runPersist)
+        saveChainRef.current = savePromise.catch(() => {})
+      } else if (decision.action === 'revert' && decision.notify) {
+        live.onTip(decision.notify)
+      }
 
-        if (decision.closePopover) onClose()
-        const result = await savePromise.catch((err) => ({ ok: false, error: String((err && err.message) || err) }))
-        if (result && result.ok === false && result.error) onTip(result.error)
-        return result || { ok: true }
-      },
-      [activeTab, ctx, imageLimits, onClose, onCreate, onTip, onUpdate],
-    )
+      if (decision.closePopover) live.onClose()
+      const result = await savePromise.catch((err) => ({ ok: false, error: String((err && err.message) || err) }))
+      if (result && result.ok === false && result.error) latestRef.current.onTip(result.error)
+      return result || { ok: true }
+    }, [])
 
     // Allow app.js (window close / Workspace Manager open) to flush active edits safely.
     React.useEffect(() => {
@@ -263,7 +286,7 @@ export function createHeldPopover(deps) {
         const next = {
           id: item.id,
           isNew: false,
-          tabAtStart: activeTab,
+          tabAtStart: latestRef.current.activeTab,
           originalBlobIds: new Set(snap.attachments.map((a) => a.blobId)),
           before: snap,
           draft: {
@@ -276,7 +299,7 @@ export function createHeldPopover(deps) {
         setEditing(next)
         focusEditTextarea()
       },
-      [activeTab, commitEditExit, focusEditTextarea],
+      [commitEditExit, focusEditTextarea],
     )
 
     const startNewItem = React.useCallback(async () => {
@@ -326,7 +349,7 @@ export function createHeldPopover(deps) {
           const id = String(tappedCard.getAttribute('data-held-id') || '')
           if (id && lastOtherTapRef.current.id === id && Date.now() - lastOtherTapRef.current.at < 380) {
             lastOtherTapRef.current = { id: '', at: 0 }
-            const found = items.find((it) => it && it.id === id)
+            const found = latestRef.current.items.find((it) => it && it.id === id)
             if (found) startEditItem(found).catch(() => {})
           }
         }
@@ -342,7 +365,7 @@ export function createHeldPopover(deps) {
         if (editingRef.current) {
           commitEditExit('escape').catch(() => {})
         } else {
-          onClose()
+          latestRef.current.onClose()
         }
       }
       document.addEventListener('pointerdown', onPointerDown, true)
@@ -351,7 +374,7 @@ export function createHeldPopover(deps) {
         document.removeEventListener('pointerdown', onPointerDown, true)
         window.removeEventListener('keydown', onKeyDown, true)
       }
-    }, [open, items, commitEditExit, startEditItem, onClose])
+    }, [open, commitEditExit, startEditItem])
 
     if (!open) return null
 
@@ -477,6 +500,32 @@ export function createHeldPopover(deps) {
       }).catch(() => {})
     }
 
+    const appendRefsToEditDraft = (editId, incomingRefs) => {
+      if (!Array.isArray(incomingRefs) || incomingRefs.length === 0) return
+      setEditing((prev) => {
+        if (!prev || prev.id !== editId) return prev
+        const seen = new Set(prev.draft.references.map((r) => normalizePathKey(r.path)))
+        const nextRefs = prev.draft.references.slice()
+        for (const r of incomingRefs) {
+          const rawPath = String((r && r.path) || '').trim()
+          const k = normalizePathKey(rawPath)
+          if (!k || seen.has(k)) continue
+          seen.add(k)
+          const name =
+            String((r && r.name) || '') ||
+            rawPath
+              .split(/[\\/]+/)
+              .filter(Boolean)
+              .pop() ||
+            rawPath
+          nextRefs.push({ path: rawPath, name })
+        }
+        const next = { ...prev, draft: { ...prev.draft, references: nextRefs } }
+        editingRef.current = next
+        return next
+      })
+    }
+
     const renderEditCard = (editState, labelText) => {
       const draft = editState.draft
       return h(
@@ -498,27 +547,10 @@ export function createHeldPopover(deps) {
             const hasInternal = Boolean(drag && typeof drag.isEmpty === 'function' && !drag.isEmpty())
             if (hasInternal) {
               const paths = drag.getSelection().slice()
-              if (paths.length > 0) {
-                setEditing((prev) => {
-                  if (!prev || prev.id !== editState.id) return prev
-                  const seen = new Set(prev.draft.references.map((r) => normalizePathKey(r.path)))
-                  const nextRefs = prev.draft.references.slice()
-                  for (const rawPath of paths) {
-                    const k = normalizePathKey(rawPath)
-                    if (!k || seen.has(k)) continue
-                    seen.add(k)
-                    const name =
-                      String(rawPath)
-                        .split(/[\\/]+/)
-                        .filter(Boolean)
-                        .pop() || rawPath
-                    nextRefs.push({ path: String(rawPath), name })
-                  }
-                  const next = { ...prev, draft: { ...prev.draft, references: nextRefs } }
-                  editingRef.current = next
-                  return next
-                })
-              }
+              appendRefsToEditDraft(
+                editState.id,
+                paths.map((rawPath) => ({ path: String(rawPath) })),
+              )
               return
             }
             const files = event.dataTransfer && event.dataTransfer.files ? Array.from(event.dataTransfer.files) : []
@@ -534,22 +566,7 @@ export function createHeldPopover(deps) {
                 uploadFiles.push(f)
               }
             }
-            if (localRefs.length > 0) {
-              setEditing((prev) => {
-                if (!prev || prev.id !== editState.id) return prev
-                const seen = new Set(prev.draft.references.map((r) => normalizePathKey(r.path)))
-                const nextRefs = prev.draft.references.slice()
-                for (const r of localRefs) {
-                  const k = normalizePathKey(r.path)
-                  if (!k || seen.has(k)) continue
-                  seen.add(k)
-                  nextRefs.push(r)
-                }
-                const next = { ...prev, draft: { ...prev.draft, references: nextRefs } }
-                editingRef.current = next
-                return next
-              })
-            }
+            appendRefsToEditDraft(editState.id, localRefs)
             if (uploadFiles.length > 0) addFilesToEditDraft(uploadFiles).catch(() => {})
           },
         },
@@ -947,7 +964,7 @@ export function createHeldPopover(deps) {
                             disabled: sending,
                             title: '归属到当前打开的会话',
                             onClick: () => {
-                              runActionAfterFlush(() => onReassign(item)).catch(() => {})
+                              runActionAfterFlush(() => onReassign(item.id)).catch(() => {})
                             },
                           },
                           '归属当前',
@@ -1010,7 +1027,7 @@ export function createHeldPopover(deps) {
                         title: '划掉 / 删除（5 秒内可撤销）',
                         'aria-label': '删除待发',
                         onClick: () => {
-                          runActionAfterFlush(() => onDelete(item)).catch(() => {})
+                          runActionAfterFlush(() => onDelete(item.id)).catch(() => {})
                         },
                       },
                       '✓',

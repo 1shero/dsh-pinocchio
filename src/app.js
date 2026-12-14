@@ -176,7 +176,7 @@ import {
 } from './files/tabs-state.js'
 import { buildColumnChain, selectInColumnTrail, stepColumnSelection } from './files/column-state.js'
 import { flattenListTree, stepListTreeKey, toggleExpandedPath } from './files/list-tree.js'
-import { HELD_BLOB_ENDPOINT, collectDroppedFileItems, uploadExternalFileStream } from './files/external-drop.js'
+import { collectDroppedFileItems, uploadExternalFileStream, uploadHeldBlobStream } from './files/external-drop.js'
 import {
   GRID_ZOOM_DESKTOP_KEY,
   GRID_ZOOM_WINDOW_KEY,
@@ -6514,22 +6514,8 @@ export default function factory(require) {
     if (nextPulse) patch({ heldPulseByWindow: nextPulse })
   }
 
-  async function uploadHeldBlob({ body, name, mediaType, kind }) {
-    const qs = new URLSearchParams({
-      name: String(name || '附件'),
-      kind: kind === 'image' ? 'image' : 'file',
-    })
-    if (mediaType) qs.set('mediaType', String(mediaType))
-    const res = await fetch(`${HELD_BLOB_ENDPOINT}?${qs.toString()}`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/octet-stream' },
-      body,
-    })
-    const json = await res.json().catch(() => null)
-    if (!res.ok || !json || json.ok === false) {
-      throw new Error((json && json.error) || `附件写入失败 (${res.status})`)
-    }
-    return json.value
+  function uploadHeldBlob(opts) {
+    return uploadHeldBlobStream(opts)
   }
 
   function upsertLocalHeldItem(item, revision) {
@@ -6604,7 +6590,8 @@ export default function factory(require) {
     }
   }
 
-  async function deleteHeldItem(id, opts = {}) {
+  async function deleteHeldItem(idOrItem, opts = {}) {
+    const id = typeof idOrItem === 'object' && idOrItem ? String(idOrItem.id || '') : String(idOrItem || '')
     if (!id) return { ok: false, error: '无效的待发 id' }
     const soft = opts.soft !== false
     try {
@@ -6647,7 +6634,9 @@ export default function factory(require) {
     }
   }
 
-  async function reassignHeldItem(id, winId) {
+  async function reassignHeldItem(idOrItem, winId) {
+    const id = typeof idOrItem === 'object' && idOrItem ? String(idOrItem.id || '') : String(idOrItem || '')
+    if (!id) return { ok: false, error: '无效的待发 id' }
     const win = windowById(winId)
     if (!win) return { ok: false, error: '窗口已关闭' }
     const ctx = buildHeldClassificationContext(win)
@@ -8939,7 +8928,7 @@ export default function factory(require) {
         !isNewMode &&
         ((activeUnit && activeUnit.ai && activeUnit.ai.busy) || (aiOfWindow(win) && aiOfWindow(win).busy)),
       )
-      const imageLimits = (state.info && state.info.attachments && state.info.attachments.imageLimits) || null
+      const imageLimits = (state.info && state.info.attachments && state.info.attachments.limits) || null
       return h(ensureRealHeldPopover(chunk.mod).HeldPopover, {
         open: true,
         items: Array.isArray(items) ? items : [],
@@ -8966,7 +8955,10 @@ export default function factory(require) {
         onSend: (item) => composer.submitHeldMessage(win.id, item),
         onLoadToComposer: async (item) => {
           const res = await composer.loadHeldIntoComposer(win.id, item)
-          if (res && res.ok) patch({ heldPopover: null })
+          if (res && res.ok) {
+            patch({ heldPopover: null })
+            viewState.focusInput(win.id)
+          }
           return res
         },
         onReassign: (id) => reassignHeldItem(id, win.id),

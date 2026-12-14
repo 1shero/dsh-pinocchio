@@ -93,8 +93,26 @@ export function createComposerAttachments(deps) {
     } catch (error) {
       value = null
     }
-    if (!value || typeof value !== 'object' || value.available !== true) return null
+    if (!value || typeof value !== 'object') return null
+    const hasImage = value.available === true
+    const hasFiles = value.files === true
+    if (!hasImage && !hasFiles) return null
     return value
+  }
+
+  function canUploadAttachments(list) {
+    const entries = Array.isArray(list) ? list.filter(Boolean) : []
+    if (entries.length === 0) return { ok: true }
+    const cap = attachmentCapability()
+    const hasImage = entries.some((a) => a.kind !== 'file')
+    const hasFile = entries.some((a) => a.kind === 'file')
+    if (hasImage && !canUploadKind(cap, true)) {
+      return { ok: false, error: '宿主没有可用的图片上传通道' }
+    }
+    if (hasFile && !canUploadKind(cap, false)) {
+      return { ok: false, error: '宿主没有可用的文件上传通道' }
+    }
+    return { ok: true }
   }
 
   function attachmentListOf(win) {
@@ -448,6 +466,7 @@ export function createComposerAttachments(deps) {
     // Send orchestration reads the same list and cleans up after acceptance
     // through these accessors; it never mutates `ai.attachments` itself.
     attachmentCapability,
+    canUploadAttachments,
     attachmentListOf,
     removeSentAttachments,
     restoreAttachments,

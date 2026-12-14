@@ -98,6 +98,7 @@ export function createWorkspaceQueues(deps) {
       placement: 'queued',
       accepted: false,
       job: entry && typeof entry.job === 'function' ? entry.job : null,
+      onCancel: entry && typeof entry.onCancel === 'function' ? entry.onCancel : null,
     }
     queue.pending.push(next)
     emit(key)
@@ -192,7 +193,14 @@ export function createWorkspaceQueues(deps) {
     const wanted = text(entryId)
     const index = queue.pending.findIndex((entry) => entry.id === wanted)
     if (index < 0) return false
-    queue.pending.splice(index, 1)
+    const [removed] = queue.pending.splice(index, 1)
+    if (removed && typeof removed.onCancel === 'function') {
+      try {
+        removed.onCancel()
+      } catch {
+        /* Best effort cancellation notification. */
+      }
+    }
     emit(key)
     return true
   }
@@ -215,8 +223,18 @@ export function createWorkspaceQueues(deps) {
 
   function dispose() {
     for (const key of queues.keys()) {
-      queues.get(key).pending.length = 0
-      queues.get(key).inFlight = null
+      const queue = queues.get(key)
+      const pendingCopy = queue.pending.splice(0, queue.pending.length)
+      queue.inFlight = null
+      for (const item of pendingCopy) {
+        if (item && typeof item.onCancel === 'function') {
+          try {
+            item.onCancel()
+          } catch {
+            /* Best effort cancellation notification. */
+          }
+        }
+      }
       emit(key)
     }
     queues.clear()

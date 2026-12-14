@@ -17,14 +17,14 @@ import {
   validateHeldPayload,
 } from '../src/ai/held-model.js'
 import { createHeldEntryButton } from '../src/ai/held-entry.js'
-import { computeHeldPopoverPosition } from '../src/ai/held-popover.js'
+import { computeHeldPopoverPosition, createHeldPopover } from '../src/ai/held-popover.js'
 import { AI_CSS } from '../src/ui/styles/ai.js'
 import { OVERLAYS_CSS } from '../src/ui/styles-overlays.js'
 import { LIGHT_THEME_CSS } from '../src/ui/styles-light.js'
 
 let passed = 0
-function test(name, fn) {
-  fn()
+async function test(name, fn) {
+  await fn()
   passed += 1
   console.log('  ok  ' + name)
 }
@@ -429,7 +429,11 @@ test('HeldEntryButton VNode structure, popover bottom-anchoring & 4-theme CSS co
   assert.ok(below.top !== null && below.bottom === null)
 
   // 4-theme CSS coverage & Pitfall checks (no backdrop-filter on scroll cards, flex:0 0 auto + min-height:0)
-  assert.ok(AI_CSS.includes('.fm-cmd-sidechat-float:has(.fm-held-entry-btn.is-pinned):not([data-menu-open="1"])'))
+  assert.ok(
+    AI_CSS.includes('.fm-cmd-sidechat-float:where(:has(.fm-held-entry-btn.is-pinned):not([data-menu-open="1"]))'),
+    'low-specificity :where pinning allows hover/focus to reveal sibling capsules',
+  )
+  assert.ok(AI_CSS.includes('.fm-cmd.is-archived .fm-held-entry-btn{cursor:default;opacity:1}'))
   assert.ok(AI_CSS.includes('.fm-root[data-fm-theme="glass"] .fm-held-entry-btn.is-save-mode'))
   assert.ok(AI_CSS.includes('@media (prefers-reduced-motion:reduce)'))
   assert.ok(OVERLAYS_CSS.includes('.fm-held-popover{position:fixed;'))
@@ -446,6 +450,177 @@ test('HeldEntryButton VNode structure, popover bottom-anchoring & 4-theme CSS co
   assert.ok(LIGHT_THEME_CSS.includes('.fm-held-popover{'))
   assert.ok(LIGHT_THEME_CSS.includes('[data-fm-theme="glass"][data-fm-appearance="light"] .fm-held-popover{'))
   assert.ok(LIGHT_THEME_CSS.includes('.fm-held-floating-undo{'))
+})
+
+await test('HeldPopover component wires string ids to onDelete/onReassign, inline edit chip removal & Esc auto-save', async () => {
+  const h = (type, props, ...children) => ({
+    type,
+    props: props || {},
+    children: children.flat(Infinity).filter((c) => c !== null && c !== undefined && c !== false),
+  })
+  const walk = (node, out = []) => {
+    if (!node || typeof node !== 'object') return out
+    if (Array.isArray(node)) {
+      for (const n of node) walk(n, out)
+      return out
+    }
+    out.push(node)
+    if (Array.isArray(node.children)) walk(node.children, out)
+    return out
+  }
+
+  const slots = []
+  let cursor = 0
+  const effects = []
+  const fakeReact = {
+    useRef(init) {
+      const idx = cursor++
+      if (!(idx in slots)) slots[idx] = { current: init }
+      return slots[idx]
+    },
+    useState(init) {
+      const idx = cursor++
+      if (!(idx in slots)) slots[idx] = typeof init === 'function' ? init() : init
+      const setter = (next) => {
+        slots[idx] = typeof next === 'function' ? next(slots[idx]) : next
+      }
+      return [slots[idx], setter]
+    },
+    useMemo(fn) {
+      return fn()
+    },
+    useCallback(fn) {
+      return fn
+    },
+    useEffect(fn, deps) {
+      effects.push({ fn, deps })
+    },
+  }
+
+  const prevDoc = globalThis.document
+  const prevWin = globalThis.window
+  const winListeners = new Map()
+  const docListeners = new Map()
+  globalThis.document = {
+    addEventListener(type, fn) {
+      docListeners.set(type, fn)
+    },
+    removeEventListener(type) {
+      docListeners.delete(type)
+    },
+  }
+  globalThis.window = {
+    innerWidth: 1280,
+    innerHeight: 760,
+    addEventListener(type, fn) {
+      winListeners.set(type, fn)
+    },
+    removeEventListener(type) {
+      winListeners.delete(type)
+    },
+  }
+
+  try {
+    const { HeldPopover } = createHeldPopover({ h, React: fakeReact })
+    const deletedIds = []
+    const reassignedIds = []
+    const updates = []
+    let closeCalls = 0
+    const item1 = {
+      id: 'held-str-1',
+      text: '初始文案',
+      references: [{ path: 'D:\\work\\alpha\\a.js', name: 'a.js' }],
+      attachments: [],
+      sessionId: 'sess-2',
+      sessionTitle: '会话B',
+      workspacePath: 'D:\\work\\alpha',
+      workspaceTitle: 'Alpha',
+      createdAt: 100,
+      pinned: false,
+    }
+    const baseProps = {
+      open: true,
+      items: [item1],
+      activeTab: 'workspace',
+      classificationCtx: makeCtx(),
+      onDelete: async (id) => {
+        deletedIds.push(id)
+        return { ok: true }
+      },
+      onReassign: async (id) => {
+        reassignedIds.push(id)
+        return { ok: true }
+      },
+      onUpdate: async (payload) => {
+        updates.push(payload)
+        return { ok: true }
+      },
+      onClose: () => {
+        closeCalls += 1
+      },
+    }
+    const render = () => {
+      cursor = 0
+      effects.length = 0
+      const tree = HeldPopover(baseProps)
+      for (const eff of effects) eff.fn()
+      return walk(tree)
+    }
+
+    // 1. Verify onDelete & onReassign receive STRING item.id (never the item object!)
+    const nodes1 = render()
+    const reassignBtn = nodes1.find((n) => n.props && n.props['data-held-action'] === 'reassign')
+    const delBtn = nodes1.find((n) => n.props && n.props['data-held-action'] === 'delete')
+    assert.ok(reassignBtn && delBtn, 'reassign and delete buttons render')
+    reassignBtn.props.onClick()
+    delBtn.props.onClick()
+    await new Promise((r) => setTimeout(r, 0))
+    assert.deepEqual(reassignedIds, ['held-str-1'])
+    assert.deepEqual(deletedIds, ['held-str-1'])
+
+    // 2. Enter inline edit, modify text & remove ref chip (×), then press window-level Esc -> auto-saves!
+    const editBtn = nodes1.find((n) => n.props && n.props['data-held-action'] === 'edit')
+    editBtn.props.onClick()
+    await new Promise((r) => setTimeout(r, 0))
+    const editNodes = render()
+    const ta = editNodes.find((n) => n.type === 'textarea')
+    const chipX = editNodes.find((n) => n.props && n.props.className === 'fm-held-chip-x')
+    assert.ok(ta && chipX, 'inline editor renders textarea and removable reference chip')
+    ta.props.onChange({ currentTarget: { value: '编辑后文案' } })
+    chipX.props.onClick()
+    render()
+
+    const keyListener = winListeners.get('keydown')
+    assert.equal(typeof keyListener, 'function', 'window Escape capture listener registered')
+    keyListener({
+      key: 'Escape',
+      isComposing: false,
+      preventDefault() {},
+      stopPropagation() {},
+    })
+    await new Promise((r) => setTimeout(r, 0))
+    assert.equal(updates.length, 1, 'Esc auto-saves modified edit')
+    assert.equal(updates[0].id, 'held-str-1')
+    assert.equal(updates[0].text, '编辑后文案')
+    assert.equal(updates[0].references.length, 0, 'chip removal persisted on Esc auto-save')
+    assert.equal(closeCalls, 0, 'first Esc exits edit without closing popover')
+
+    // 3. Explicit Cancel button discards changes without calling onUpdate
+    const editBtn2 = render().find((n) => n.props && n.props['data-held-action'] === 'edit')
+    editBtn2.props.onClick()
+    await new Promise((r) => setTimeout(r, 0))
+    render()
+      .find((n) => n.type === 'textarea')
+      .props.onChange({ currentTarget: { value: '放弃的改动' } })
+    const cancelBtn = render().find((n) => n.props && n.props['data-held-edit-cancel'] === '1')
+    assert.ok(cancelBtn, 'explicit Cancel button renders inside edit card')
+    cancelBtn.props.onClick()
+    await new Promise((r) => setTimeout(r, 0))
+    assert.equal(updates.length, 1, 'Cancel discards without saving')
+  } finally {
+    globalThis.document = prevDoc
+    globalThis.window = prevWin
+  }
 })
 
 console.log(`\nai-held-model unit: ${passed} tests passed`)

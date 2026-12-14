@@ -361,4 +361,37 @@ await test('dispose() clears timers without permanently breaking subsequent oper
   })
 })
 
+await test('stale pendingBlobs are evicted by sweepOrphanBlobs and failed creates roll back pre-streamed blobs', async () => {
+  await withTempStore(async ({ store }) => {
+    // 1. Cancelled upload: pre-streamed blob never attached to any item gets evicted when stale
+    const abandoned = await store.saveBlobStream({
+      stream: Readable.from([PNG_1X1]),
+      name: 'abandoned.png',
+      mediaType: 'image/png',
+      kind: 'image',
+    })
+    const abandonedFile = (await store.resolveBlobFile(abandoned.blobId)).file
+    const oldTime = new Date(Date.now() - 2 * 60 * 60 * 1000)
+    await utimes(abandonedFile, oldTime, oldTime)
+    const swept = await store.sweepOrphanBlobs({ nowMs: Date.now() + 2 * 60 * 60 * 1000, minAgeMs: 60_000 })
+    assert.equal(swept.removed, 1)
+    await assert.rejects(() => stat(abandonedFile), { code: 'ENOENT' })
+
+    // 2. Index write failure rolls back newly written blobs on disk and in pendingBlobs
+    const preBlob = await store.saveBlobStream({
+      stream: Readable.from([PNG_1X1]),
+      name: 'rollback.png',
+      mediaType: 'image/png',
+      kind: 'image',
+    })
+    const preBlobFile = (await store.resolveBlobFile(preBlob.blobId)).file
+    // Force persistIndex failure by replacing index.json with a directory
+    await rm(store.indexPath, { force: true })
+    await mkdir(store.indexPath, { recursive: true })
+    await assert.rejects(() => store.create({ text: 'will fail persist', blobRefs: [preBlob] }))
+    await assert.rejects(() => stat(preBlobFile), { code: 'ENOENT' })
+    await rm(store.indexPath, { recursive: true, force: true })
+  })
+})
+
 console.log(`\nai-held-store unit: ${passed} tests passed`)

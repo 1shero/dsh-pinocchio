@@ -94,6 +94,8 @@ export function resolveLimits(host) {
   const maxImageBytes = positiveInteger(source.maxImageBytes) || CLIENT_IMAGE_LIMITS.maxImageBytes
   const maxImagesPerMessage = positiveInteger(source.maxImagesPerMessage) || CLIENT_IMAGE_LIMITS.maxImagesPerMessage
   const maxMessageImageBytes = positiveInteger(source.maxMessageImageBytes) || CLIENT_IMAGE_LIMITS.maxMessageImageBytes
+  const maxImagePixels = positiveInteger(source.maxImagePixels) || CLIENT_IMAGE_LIMITS.maxImagePixels
+  const maxImageDimension = positiveInteger(source.maxImageDimension) || CLIENT_IMAGE_LIMITS.maxImageDimension
   let mediaTypes = IMAGE_MEDIA_TYPES
   if (Array.isArray(source.mediaTypes) && source.mediaTypes.length > 0) {
     const accepted = new Set(source.mediaTypes.map(normalizeMediaType))
@@ -103,6 +105,8 @@ export function resolveLimits(host) {
     maxImageBytes,
     maxImagesPerMessage,
     maxMessageImageBytes,
+    maxImagePixels,
+    maxImageDimension,
     mediaTypes: Object.freeze(mediaTypes === IMAGE_MEDIA_TYPES ? mediaTypes.slice() : mediaTypes),
   })
 }

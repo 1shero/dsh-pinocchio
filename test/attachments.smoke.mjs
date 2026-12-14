@@ -70,6 +70,8 @@ eq(
     maxImageBytes: 1024,
     maxImagesPerMessage: 2,
     maxMessageImageBytes: 2048,
+    maxImagePixels: CLIENT_IMAGE_LIMITS.maxImagePixels,
+    maxImageDimension: CLIENT_IMAGE_LIMITS.maxImageDimension,
     mediaTypes: ['image/png'],
   },
 )
@@ -706,6 +708,8 @@ const customHostLimits = resolveLimits({
   maxImageBytes: 80 * 1024 * 1024,
   maxImagesPerMessage: 32,
   maxMessageImageBytes: 300 * 1024 * 1024,
+  maxImagePixels: 100_000_000,
+  maxImageDimension: 80_000,
 })
 eq(
   'higher custom Host image byte limit passes through without clamping',
@@ -718,6 +722,8 @@ eq(
   customHostLimits.maxMessageImageBytes,
   300 * 1024 * 1024,
 )
+eq('custom Host maxImagePixels passes through', customHostLimits.maxImagePixels, 100_000_000)
+eq('custom Host maxImageDimension passes through', customHostLimits.maxImageDimension, 80_000)
 
 // Generic files never consume image quota and 0-byte empty files are allowed.
 const zeroByteFile = await readAttachmentFile({

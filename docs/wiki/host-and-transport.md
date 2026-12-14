@@ -4,9 +4,9 @@
 
 ---
 
-## 1. Client ↔ Host HTTP 路由（5 类精确路由）
+## 1. Client ↔ Host HTTP 路由（7 类精确路由）
 
-所有浏览器到插件 Host 的请求一律使用宿主现有同源连接凭证（`ctx.connection.requestRejection({ headers })` 校验），**不注入自造令牌、不使用静态资源不兼容的 `host.call`**。`lib/http-routes.js` 通过 `ctx.webServer.register({ kind: 'exact', path, handler })` 注册以下 **5** 类精确路由（共计 11 个 exact path 条目，含 7 个分块脚本）：
+所有浏览器到插件 Host 的请求一律使用宿主现有同源连接凭证（`ctx.connection.requestRejection({ headers })` 校验），**不注入自造令牌、不使用静态资源不兼容的 `host.call`**。`lib/http-routes.js` 通过 `ctx.webServer.register({ kind: 'exact', path, handler })` 注册以下 **7** 类精确路由（共计 13 个 exact path 条目，含 7 个分块脚本）：
 
 | 路由路径 | HTTP 方法 | 安全策略与请求约束 | 用途与响应形态 |
 | :--- | :--- | :--- | :--- |
@@ -14,6 +14,8 @@
 | `/api/pinocchio/pdf` | `GET` / `HEAD` | 同源鉴权；校验 `sec-fetch-dest` 属于 `iframe / embed / object / document / frame`；`resolvePdfPath` 仅允许绝对路径、`.pdf` 后缀及普通文件 | PDF 内嵌阅读器字节流。支持单段 `Range`（206 Partial Content / 416）；强制 `inline`、`nosniff`、`cache-control: no-store` 与 `default-src 'none'; object-src 'none'; frame-ancestors 'self'` CSP。客户端 `src/preview/actions.js` 发起相对路径 `api/pinocchio/pdf?path=...`（在根路径页面下等价命中本路由） |
 | `/api/pinocchio/wallpaper` | `GET` / `HEAD` | 同源鉴权；校验 `sec-fetch-dest` 属于 `image / empty / document`；由 `lib/wallpapers.js` 解析安全 `id` | 流式读取 `%LOCALAPPDATA%\dsh-pinocchio\wallpapers\` 下的自定义进口壁纸（按文件头魔数检测真实 MIME，禁止信任文件名后缀；附加 `private, max-age=31536000, immutable` 强缓存头） |
 | `/api/pinocchio/upload` | `POST` | 同源鉴权；`MAX_UPLOAD_BYTES = 2 GB`（超限返 `413`）；`resolveUploadTarget` 校验绝对 `destDir`、禁用 `..`/驱动器前缀/Windows 非法文件名字符与空字节（`400`） | 浏览器拖入外部 OS 文件（无法读取原生 `path` 时）的流式上传降级通道。Query 参数 `destDir`、`relPath`（或 `name`）、`conflict=rename \| overwrite \| skip`；先写入 `.dsh-upload-<uuid>.part` 临时文件再原子 `rename` 落盘，异常或中断自动清理 `.part` 并触发文件变更/工作区索引失效联动 |
+| `/api/pinocchio/held-blob` | `POST` / `GET` / `HEAD` | 同源鉴权；`GET`/`HEAD` 校验 `sec-fetch-dest` 属于 `image / empty`；图片遵循宿主 `imageLimits`，通用文件无大小上限且允许 0 字节；禁用路径穿越 | 「待发消息」独立永久附件流式写入与读取通道（存盘于 `<DATA_DIR>/ai-panel/held-messages/blobs/`，不随缓存清理删除），支持缩略图预览与「载入输入框」无损水合 |
+| `/api/pinocchio/session-upload` | `POST` | 同源鉴权；校验必填 `sessionId`；绕过 64 MiB JSON RPC 上限 | 浏览器 `File`/`Blob` 直通宿主 `fileUploads.uploadImageStream` / `uploadStream` 的流式附件上传通道，返回真实 `receiptId` |
 | `/api/pinocchio/bundle/<name>.js` | `GET` / `HEAD` | 同源鉴权；仅开放白名单 `CHUNK_NAMES`（`shiki`、`katex`、`prism`、`toaster`、`workspace-manager`、`theme-light`、`ui-overlays` 7 项）；校验 `sec-fetch-dest` 属于 `script / empty` | 逐项以 `kind: 'exact'` 分发预构建分块 `client-<name>.js`。支持基于 `size + mtimeMs` 的 Weak ETag 与 `304 Not Modified`；客户端 `src/core/chunk-loader.js` 的 `revalidateChunks()` 可发 `HEAD` 探测热更新后的变更并自动附加 `?v=<etag>` 清理重拉 |
 
 ### 为何采用 `handler` 同源 HTTP 路由而非其它方式
@@ -63,7 +65,7 @@ Host 模块只在导出顶层声明 `export const inject = ['webServer']`，业�
 
 | Host 服务名 | 插件消费场景 |
 | :--- | :--- |
-| `webServer` / `connection` | 挂载 `/api/pinocchio/*` 5 类精确路由、鉴权、调试阶段导出 `authenticatedUrl` |
+| `webServer` / `connection` | 挂载 `/api/pinocchio/*` 7 类精确路由、鉴权、调试阶段导出 `authenticatedUrl` |
 | `sessionController` / `sessions` / `agents` | 会话创建（`{ workspaceId }` 与 `{ cwd }` 严禁混传）、列表与 projections（复用 `sharedSessionList` 800ms TTL 共享缓存）、取消/停止、改名/Fork/follow/events/resolveAgent |
 | `sessionPersistence` / `sessionProjectionCache` | `session-transfer`（工作区迁徙与 Sidechat 转正）与 `session-trash` 的日志克隆与投影缓存交互 |
 | `workspaceRegistry` / `workspaceController` | `list`/`resolveByPath`/`create`/`rename`/`delete`/`archiveSession`/`unarchiveSession`/`pinSession`/`unpinSession`/`follow` |
@@ -73,9 +75,9 @@ Host 模块只在导出顶层声明 `export const inject = ['webServer']`，业�
 
 ---
 
-## 4. Host RPC 动作目录概览（183 个注册动作）
+## 4. Host RPC 动作目录概览（190 个注册动作）
 
-全部 RPC 动作定义于 `lib/action-catalog.js` 的 `ACTION_NAMES`（当前共 **183** 个，受 `node scripts/check-action-catalog.mjs` 与 `index.js` 唯一 `switch (action)` 双向校验）。文件变更动作另通过 `mutationScope(action)` 划分为 `paths`（局部路径缓存失效，8 项：`newFolder`、`newFile`、`rename`、`batchRename`、`paste`、`trash`、`copy`、`archive`）与 `all`（全量缓存失效，9 项：`trashRestore`、`trashDelete`、`trashEmpty`、`undo`、`redo`、`supervisorOrganizeFiles`、`supervisorChatWithdraw`、`toasterOutputs`、`workspaceRelocateStart`）；`summarizeAction()` 负责为审计日志脱敏截取路径及统计数量，绝不把文件内容或敏感原文写入 `log.jsonl`。各可选组件专属动作均在 `index.js` 按 `aiActive()` / `workspaceManagerActive()` / `balanceActive()` / `toasterActive()` / `prismActive()` / `upstreamActive()` 实施 fail-closed 门控（跨组件 `aiUsageLogs` 与全套 `aiPhase*` 均要求 `aiActive() || workspaceManagerActive()`）。
+全部 RPC 动作定义于 `lib/action-catalog.js` 的 `ACTION_NAMES`（当前共 **190** 个，受 `node scripts/check-action-catalog.mjs` 与 `index.js` 唯一 `switch (action)` 双向校验）。文件变更动作另通过 `mutationScope(action)` 划分为 `paths`（局部路径缓存失效，8 项：`newFolder`、`newFile`、`rename`、`batchRename`、`paste`、`trash`、`copy`、`archive`）与 `all`（全量缓存失效，9 项：`trashRestore`、`trashDelete`、`trashEmpty`、`undo`、`redo`、`supervisorOrganizeFiles`、`supervisorChatWithdraw`、`toasterOutputs`、`workspaceRelocateStart`）；`summarizeAction()` 负责为审计日志脱敏截取路径及统计数量，绝不把文件内容或敏感原文写入 `log.jsonl`。各可选组件专属动作均在 `index.js` 按 `aiActive()` / `workspaceManagerActive()` / `balanceActive()` / `toasterActive()` / `prismActive()` / `upstreamActive()` 实施 fail-closed 门控（跨组件 `aiUsageLogs` 与全套 `aiPhase*` 均要求 `aiActive() || workspaceManagerActive()`）。
 
 | 业务域（动作数） | 代表 RPC Action 与核心职责 |
 | :--- | :--- |
@@ -83,11 +85,11 @@ Host 模块只在导出顶层声明 `export const inject = ['webServer']`，业�
 | 文件浏览、变更、回收站与预览管线（40） | `list`、`dirWatchPoll`、`historyState`、`newFolder`、`newFile`、`rename`、`batchRename`、`copy`、`paste`、`trash`/`trashList`/`Restore`/`Delete`/`Empty`、`fileOpStart`/`Status`/`Cancel`、`archive`/`archiveList`/`Inspect`、`search`、`statMeta`、`diskSpace`、`folderStatsStart`/`Status`/`Cancel`、`clipboardWrite`/`Read`、`openFile`、`openTerminal`、`pickDirectory`、`preview`、`officeToPdf`、`pdfBytes`、`thumb`/`thumbSmall`/`thumbsProbe`、`icon`/`iconBatch`、`changesSummary` |
 | 桌面壁纸与余额记账（10） | `wallpaperList`、`wallpaperImport`、`wallpaperDelete`（3）；`balanceGet`、`balanceRecords`、`balanceSettingsGet`/`Save`、`balanceAdjustmentsGet`/`Save`、`balanceKeySave`（7，`pinocchio-balance` 门控） |
 | 会话运行、模型权限、附件斜杠与迁移回收（38） | `sessionList`、`sessionCreate`、`sessionPrompt`、`sessionCancel`、`sessionUpdateQueue`、`sessionState`、`sessionEvents`、`sessionFollow`、`sessionDrain`、`sessionStop`、`sessionRename`、`sessionFork`、`sessionArchive`/`Unarchive`、`sessionPin`/`Unpin`、`sessionUploadImage`/`File`、`sessionAttachment`、`modelCatalog`、`sessionSelectModel`、`permissionCatalog`/`State`/`Set`、`aiSlashCatalog`/`Execute`、`protocolStatus`、`questionAnswer`、`sessionMoveStart`/`Status`/`Cancel`、`sessionTrash`/`List`/`Restore`/`Purge`/`Empty`、`orphanSessionPatrolScan`/`Trash` |
-| AI 单轮摘要、Diff、搜索、阶段章节与 Sidechat（22） | `aiTurnSummaryGet`/`Request`/`Batch`/`Cancel`、`aiTurnDiff`、`aiTurnSearch`/`History`、`aiUsageLogs`、`aiPhaseGet`/`OrganizeHistory`/`Status`/`Cancel`/`DetectBoundary`/`SummarizeSpan`/`SaveManual`/`RejectCut`、`aiSidechatList`/`ForkAndSend`/`Close`/`Resume`/`Promote`/`Delete` |
+| AI 单轮摘要、Diff、搜索、阶段章节、Sidechat 与待发消息（29） | `aiTurnSummaryGet`/`Request`/`Batch`/`Cancel`、`aiTurnDiff`、`aiTurnSearch`/`History`、`aiUsageLogs`、`aiPhaseGet`/`OrganizeHistory`/`Status`/`Cancel`/`DetectBoundary`/`SummarizeSpan`/`SaveManual`/`RejectCut`、`aiSidechatList`/`ForkAndSend`/`Close`/`Resume`/`Promote`/`Delete`、`aiHeldList`/`Create`/`Update`/`Delete`/`Restore`/`StageForSession`/`CheckRefs` |
 | 工作区、总管统计、工作日程、简报、迁徙与 AI 总管 Chat（28） | `workspaceList`/`Create`/`Rename`/`Delete`/`State`、`workspaceMetrics`、`workspaceCards`、`workspaceSessions`、`workspacePreview`、`workspaceSchedule`、`workspaceScheduleDetail`、`cardSummaryRequest`、`workspaceBriefingState`/`Request`、`pendingInbox`、`workspaceRelocateInspect`/`Start`/`Status`/`Cancel`、`supervisorChatState`/`Send`/`Reset`/`Withdraw`/`LogReply`/`Sessions`、`supervisorMemory`、`supervisorStaleSessions`、`supervisorOrganizeFiles` |
 | 通知中心、面包机 v5、棱镜与溯流证据墙（35） | 通知中心 7 项（`notifState`、`notifSettingsSave`、`notifReplySummarize`/`Commit`/`Dismiss`、`notifInteractionSave`/`Delete`）；面包机 9 项（`toasterState`/`Save`/`Place`/`Watch`/`InspectDrop`/`Enqueue`/`Control`/`Outputs`/`Dock`）；棱镜 5 项（`prismState`/`Preflight`/`Generate`/`Config`/`GitDiff`）；溯流 · 证据墙 14 项（`upstreamBoardList`/`Get`/`Start`/`Expand`/`Synthesize`/`Audit`/`Update`/`Status`/`Cancel`/`Close`/`Delete`、`upstreamDiagGet`/`Probe`、`upstreamResetAll`） |
 
-> 注：精确计数（10 + 40 + 10 + 38 + 22 + 28 + 35 = **183**）以 [lib/action-catalog.js](../../lib/action-catalog.js) 中冻结的 `ACTION_NAMES` 数组及 `node scripts/check-action-catalog.mjs` 的校验输出为唯一准绳。
+> 注：精确计数（10 + 40 + 10 + 38 + 29 + 28 + 35 = **190**）以 [lib/action-catalog.js](../../lib/action-catalog.js) 中冻结的 `ACTION_NAMES` 数组及 `node scripts/check-action-catalog.mjs` 的校验输出为唯一准绳。
 
 ---
 

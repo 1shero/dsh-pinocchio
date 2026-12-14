@@ -4241,64 +4241,25 @@ async function dispatch(action, payload) {
       if (!item) throw new Error('待发消息不存在或已被移除')
       const attachments = Array.isArray(item.attachments) ? item.attachments : []
       if (attachments.length === 0) return { ok: true, id: itemId, receipts: [] }
-      const uploads = hostGet('fileUploads')
       const receipts = []
       for (const att of attachments) {
         const resolved = await aiHeldStore.resolveBlobFile(att.blobId)
-        const isImage = att.kind === 'image'
-        if (isImage) {
-          if (!uploads || typeof uploads.uploadImageStream !== 'function') {
-            throw new Error('宿主没有可用的图片上传服务（fileUploads.uploadImageStream）')
-          }
-          const value = await uploads.uploadImageStream({
-            sessionId,
-            data: fs.createReadStream(resolved.file),
-            mediaType: resolved.mime,
-            ...(resolved.name ? { name: resolved.name } : {}),
-          })
-          if (!value || !value.receiptId) throw new Error('Host 没有返回图片上传收据')
-          receipts.push({
-            blobId: att.blobId,
-            kind: 'image',
-            receiptId: String(value.receiptId),
-            name: resolved.name,
-            size: resolved.size,
-            image: value.image || null,
-          })
-        } else {
-          if (!uploads || (typeof uploads.uploadStream !== 'function' && typeof uploads.upload !== 'function')) {
-            throw new Error('宿主没有可用的文件上传服务（fileUploads.uploadStream / upload）')
-          }
-          let value
-          if (typeof uploads.uploadStream === 'function') {
-            value = await uploads.uploadStream({
-              sessionId,
-              data: fs.createReadStream(resolved.file),
-              ...(resolved.name ? { name: resolved.name } : {}),
-            })
-          } else {
-            const agent = await hostAgentForSession(sessionId)
-            if (!agent) throw new Error('会话没有可用的 live agent')
-            const rawBytes = await rawFsp.readFile(resolved.file)
-            value = await uploads.upload(
-              agent,
-              {
-                data: rawBytes.toString('base64'),
-                ...(resolved.name ? { name: resolved.name } : {}),
-              },
-              new AbortController().signal,
-            )
-          }
-          if (!value || !value.receiptId) throw new Error('Host 没有返回文件上传收据')
-          receipts.push({
-            blobId: att.blobId,
-            kind: 'file',
-            receiptId: String(value.receiptId),
-            name: resolved.name,
-            size: resolved.size,
-            file: value.file || null,
-          })
-        }
+        const staged = await stageStreamToHostSession({
+          sessionId,
+          stream: fs.createReadStream(resolved.file),
+          readBuffer: () => rawFsp.readFile(resolved.file),
+          name: resolved.name,
+          mediaType: resolved.mime,
+          kind: att.kind === 'image' ? 'image' : 'file',
+        })
+        receipts.push({
+          blobId: att.blobId,
+          kind: staged.kind,
+          receiptId: staged.receiptId,
+          name: resolved.name,
+          size: resolved.size,
+          ...(staged.kind === 'image' ? { image: staged.image } : { file: staged.file }),
+        })
       }
       return { ok: true, id: itemId, receipts }
     }
@@ -5144,6 +5105,61 @@ function activate(
     }
   })
 
+  async function stageStreamToHostSession({ sessionId, stream, readBuffer, name, mediaType, kind }) {
+    const uploads = hostGet('fileUploads')
+    const cleanMedia = String(mediaType || '')
+      .trim()
+      .toLowerCase()
+    const isImage = kind === 'image' || cleanMedia.startsWith('image/')
+    if (isImage) {
+      if (!uploads || typeof uploads.uploadImageStream !== 'function') {
+        throw new Error('宿主没有可用的图片上传服务（fileUploads.uploadImageStream）')
+      }
+      const value = await uploads.uploadImageStream({
+        sessionId,
+        data: stream,
+        mediaType: cleanMedia === 'image/jpg' ? 'image/jpeg' : cleanMedia,
+        ...(name ? { name: String(name) } : {}),
+      })
+      if (!value || !value.receiptId) throw new Error('Host 没有返回图片上传收据')
+      return { kind: 'image', receiptId: String(value.receiptId), image: value.image || null }
+    }
+    if (!uploads || (typeof uploads.uploadStream !== 'function' && typeof uploads.upload !== 'function')) {
+      throw new Error('宿主没有可用的文件上传服务（fileUploads.uploadStream / upload）')
+    }
+    if (typeof uploads.uploadStream === 'function') {
+      const value = await uploads.uploadStream({
+        sessionId,
+        data: stream,
+        ...(name ? { name: String(name) } : {}),
+      })
+      if (!value || !value.receiptId) throw new Error('Host 没有返回文件上传收据')
+      return { kind: 'file', receiptId: String(value.receiptId), file: value.file || null }
+    }
+    const agent = await hostAgentForSession(sessionId)
+    if (!agent) throw new Error('会话没有可用的 live agent')
+    let rawBytes
+    if (typeof readBuffer === 'function') {
+      rawBytes = await readBuffer()
+    } else {
+      const chunks = []
+      for await (const chunk of stream) {
+        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
+      }
+      rawBytes = Buffer.concat(chunks)
+    }
+    const value = await uploads.upload(
+      agent,
+      {
+        data: rawBytes.toString('base64'),
+        ...(name ? { name: String(name) } : {}),
+      },
+      new AbortController().signal,
+    )
+    if (!value || !value.receiptId) throw new Error('Host 没有返回文件上传收据')
+    return { kind: 'file', receiptId: String(value.receiptId), file: value.file || null }
+  }
+
   // Browser-facing routes (PDF stream, custom wallpaper stream, upload stream and RPC) live in lib/http-routes.js.
   ctx.effect(() =>
     createHttpRoutes({
@@ -5156,52 +5172,10 @@ function activate(
       },
       resolveHeldBlob: (id) => aiHeldStore.resolveBlobFile(id),
       uploadSessionStream: async ({ sessionId, name, mediaType, kind, stream }) => {
-        const uploads = hostGet('fileUploads')
-        const cleanMedia = String(mediaType || '')
-          .trim()
-          .toLowerCase()
-        const isImage = kind === 'image' || cleanMedia.startsWith('image/')
-        if (isImage) {
-          if (!uploads || typeof uploads.uploadImageStream !== 'function') {
-            throw new Error('宿主没有可用的图片上传服务（fileUploads.uploadImageStream）')
-          }
-          const value = await uploads.uploadImageStream({
-            sessionId,
-            data: stream,
-            mediaType: cleanMedia === 'image/jpg' ? 'image/jpeg' : cleanMedia,
-            ...(name ? { name: String(name) } : {}),
-          })
-          if (!value || !value.receiptId) throw new Error('Host 没有返回图片上传收据')
-          return { receiptId: String(value.receiptId), image: value.image || null }
-        }
-        if (!uploads || (typeof uploads.uploadStream !== 'function' && typeof uploads.upload !== 'function')) {
-          throw new Error('宿主没有可用的文件上传服务（fileUploads.uploadStream / upload）')
-        }
-        if (typeof uploads.uploadStream === 'function') {
-          const value = await uploads.uploadStream({
-            sessionId,
-            data: stream,
-            ...(name ? { name: String(name) } : {}),
-          })
-          if (!value || !value.receiptId) throw new Error('Host 没有返回文件上传收据')
-          return { receiptId: String(value.receiptId), file: value.file || null }
-        }
-        const chunks = []
-        for await (const chunk of stream) {
-          chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
-        }
-        const agent = await hostAgentForSession(sessionId)
-        if (!agent) throw new Error('会话没有可用的 live agent')
-        const value = await uploads.upload(
-          agent,
-          {
-            data: Buffer.concat(chunks).toString('base64'),
-            ...(name ? { name: String(name) } : {}),
-          },
-          new AbortController().signal,
-        )
-        if (!value || !value.receiptId) throw new Error('Host 没有返回文件上传收据')
-        return { receiptId: String(value.receiptId), file: value.file || null }
+        const staged = await stageStreamToHostSession({ sessionId, stream, name, mediaType, kind })
+        return staged.kind === 'image'
+          ? { receiptId: staged.receiptId, image: staged.image }
+          : { receiptId: staged.receiptId, file: staged.file }
       },
       beforeOverwrite: (paths) => prepareToasterFileMutation(paths),
       beginWrite: (dirs) => beginToasterInAppWrite(dirs),
