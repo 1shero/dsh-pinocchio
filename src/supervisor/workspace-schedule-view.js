@@ -24,7 +24,7 @@ import {
   formatWeekdayZh,
   get3DayBucketEnd,
   getActiveWorkspaceIdsInWindow,
-  getMonthGridDates,
+  getAgendaDates,
   getVisibleDates,
   packDayBlocks,
   resolveWsSwatchKey,
@@ -171,7 +171,7 @@ export function createWorkspaceScheduleView(deps = {}) {
     const lastBlockClickRef = React.useRef({ id: '', ts: 0 })
     const programmaticAgendaScrollUntilRef = React.useRef(0)
     const programmaticGridScrollUntilRef = React.useRef(0)
-    const pendingAgendaScrollDateRef = React.useRef(todayIso)
+    const pendingAgendaScrollRef = React.useRef({ iso: todayIso, subOffset: 0, guardMs: 240 })
     const suppressStageClickUntilRef = React.useRef(0)
     const popDragCleanupRef = React.useRef(null)
     const partialTimerRef = React.useRef(null)
@@ -329,20 +329,22 @@ export function createWorkspaceScheduleView(deps = {}) {
       localRefreshSeq,
     ])
 
-    // Scroll sidebar agenda cleanly to target date (exact grp.offsetTop, 0px flush seam)
-    const scrollAgendaToDate = (iso) => {
+    // Scroll sidebar agenda cleanly to target date (exact grp.offsetTop + optional subOffset, 0px flush seam)
+    const scrollAgendaToDate = (iso, { subOffset = 0, guardMs = 240 } = {}) => {
       const el = agendaScrollRef.current
       if (!el || typeof el.querySelector !== 'function') return false
       const grp = el.querySelector(`[data-fm-sched-date="${iso}"]`)
       if (!grp) return false
-      programmaticAgendaScrollUntilRef.current = nowFn() + 450
-      el.scrollTop = grp.offsetTop
+      programmaticAgendaScrollUntilRef.current = nowFn() + guardMs
+      el.scrollTop = Math.max(0, grp.offsetTop + Math.max(0, Number(subOffset) || 0))
       return true
     }
 
-    const requestAgendaScroll = (iso) => {
-      pendingAgendaScrollDateRef.current = iso
-      if (scrollAgendaToDate(iso)) pendingAgendaScrollDateRef.current = ''
+    const requestAgendaScroll = (iso, { willChangeMonth = false, subOffset = 0, guardMs = 240 } = {}) => {
+      pendingAgendaScrollRef.current = { iso, subOffset, guardMs }
+      if (!willChangeMonth && scrollAgendaToDate(iso, { subOffset, guardMs })) {
+        pendingAgendaScrollRef.current = null
+      }
     }
 
     // Focus a date (from mini-month, toolbar nav, or day header)
@@ -351,9 +353,10 @@ export function createWorkspaceScheduleView(deps = {}) {
       setFocusedDate(iso)
       setAnchorDate(scheduleUi.span === '3day' ? get3DayBucketEnd(iso, todayIso) : iso)
       const ym = isoYearMonth(iso)
+      const willChangeMonth = ym.year !== miniYear || ym.month0 !== miniMonth
       setMiniYear(ym.year)
       setMiniMonth(ym.month0)
-      if (syncAgenda) requestAgendaScroll(iso)
+      if (syncAgenda) requestAgendaScroll(iso, { willChangeMonth })
     }
 
     const stepRange = (dir) => {
@@ -366,9 +369,10 @@ export function createWorkspaceScheduleView(deps = {}) {
       setAnchorDate(nextAnchor)
       setFocusedDate(nextFocus)
       const ym = isoYearMonth(nextFocus)
+      const willChangeMonth = ym.year !== miniYear || ym.month0 !== miniMonth
       setMiniYear(ym.year)
       setMiniMonth(ym.month0)
-      requestAgendaScroll(nextFocus)
+      requestAgendaScroll(nextFocus, { willChangeMonth })
     }
 
     // Disabled / degraded state when pinocchio-workspace-manager component is off
@@ -426,19 +430,18 @@ export function createWorkspaceScheduleView(deps = {}) {
       phaseCountsByType.set(pt, (phaseCountsByType.get(pt) || 0) + 1)
     }
 
-    // Agenda list covers full 42-day mini-month grid union visibleDates (seamless month-edge scroll)
-    const agendaGrid = getMonthGridDates(miniYear, miniMonth)
-    const agendaDateSet = new Set(agendaGrid.map((c) => c.iso))
-    for (const d of visibleDates) agendaDateSet.add(d)
-    const agendaDates = Array.from(agendaDateSet).sort()
+    // Agenda list covers buffered range (-21d .. +35d around miniMonth) union visibleDates so
+    // scrolling downward across month-end always reaches next month's 1st cleanly without hitting bottom.
+    const agendaDates = getAgendaDates(miniYear, miniMonth, visibleDates)
     const agendaDatesKey = `${agendaDates[0] || ''}:${agendaDates[agendaDates.length - 1] || ''}`
 
-    // Flush deferred agenda scroll after React commits month/tab changes (Important #4)
-    React.useEffect(() => {
+    // Flush deferred agenda scroll synchronously before paint after React commits month/tab changes
+    const useIsoLayoutEffect = React.useLayoutEffect || React.useEffect
+    useIsoLayoutEffect(() => {
       if (scheduleUi.sideTab !== 'agenda') return
-      const target = pendingAgendaScrollDateRef.current
-      if (target && scrollAgendaToDate(target)) {
-        pendingAgendaScrollDateRef.current = ''
+      const pending = pendingAgendaScrollRef.current
+      if (pending && pending.iso && scrollAgendaToDate(pending.iso, pending)) {
+        pendingAgendaScrollRef.current = null
       }
     }, [agendaDatesKey, scheduleUi.sideTab])
 
@@ -707,23 +710,32 @@ export function createWorkspaceScheduleView(deps = {}) {
       const container = ev && ev.currentTarget ? ev.currentTarget : agendaScrollRef.current
       if (!container || typeof container.querySelectorAll !== 'function') return
       const groups = container.querySelectorAll('[data-fm-sched-date]')
-      const scrollTop = container.scrollTop + 4
+      const rawScrollTop = container.scrollTop
+      const probeTop = rawScrollTop + 4
       let topIso = ''
+      let topGroup = null
       for (let i = 0; i < groups.length; i += 1) {
         const g = groups[i]
-        if (g.offsetTop <= scrollTop) topIso = g.getAttribute('data-fm-sched-date') || ''
-        else break
+        if (g.offsetTop <= probeTop) {
+          topIso = g.getAttribute('data-fm-sched-date') || ''
+          topGroup = g
+        } else {
+          break
+        }
       }
-      if (!topIso || topIso === focusedDate) return
+      if (!topIso) return
+      const ym = isoYearMonth(topIso)
+      const monthChanged = ym.year !== miniYear || ym.month0 !== miniMonth
+      if (topIso === focusedDate && !monthChanged) return
       dismissDetailPopover()
-      setFocusedDate(topIso)
+      if (topIso !== focusedDate) setFocusedDate(topIso)
       if (!visibleDates.includes(topIso)) {
         const nextAnchor = scheduleUi.span === '3day' ? get3DayBucketEnd(topIso, todayIso) : topIso
         setAnchorDate(nextAnchor)
       }
-      const ym = isoYearMonth(topIso)
-      if (ym.year !== miniYear || ym.month0 !== miniMonth) {
-        pendingAgendaScrollDateRef.current = topIso
+      if (monthChanged) {
+        const subOffset = topGroup ? Math.max(0, rawScrollTop - topGroup.offsetTop) : 0
+        pendingAgendaScrollRef.current = { iso: topIso, subOffset, guardMs: 80 }
         setMiniYear(ym.year)
         setMiniMonth(ym.month0)
       }
@@ -779,20 +791,26 @@ export function createWorkspaceScheduleView(deps = {}) {
       swatchAnchorTop,
       agendaScrollRef,
       onMiniPrev: () => {
-        if (miniMonth === 0) {
-          setMiniYear(miniYear - 1)
-          setMiniMonth(11)
-        } else {
-          setMiniMonth(miniMonth - 1)
-        }
+        const nextYear = miniMonth === 0 ? miniYear - 1 : miniYear
+        const nextMonth = miniMonth === 0 ? 11 : miniMonth - 1
+        const targetIso =
+          todayYM.year === nextYear && todayYM.month0 === nextMonth
+            ? todayIso
+            : `${nextYear}-${String(nextMonth + 1).padStart(2, '0')}-01`
+        pendingAgendaScrollRef.current = { iso: targetIso, subOffset: 0, guardMs: 250 }
+        setMiniYear(nextYear)
+        setMiniMonth(nextMonth)
       },
       onMiniNext: () => {
-        if (miniMonth === 11) {
-          setMiniYear(miniYear + 1)
-          setMiniMonth(0)
-        } else {
-          setMiniMonth(miniMonth + 1)
-        }
+        const nextYear = miniMonth === 11 ? miniYear + 1 : miniYear
+        const nextMonth = miniMonth === 11 ? 0 : miniMonth + 1
+        const targetIso =
+          todayYM.year === nextYear && todayYM.month0 === nextMonth
+            ? todayIso
+            : `${nextYear}-${String(nextMonth + 1).padStart(2, '0')}-01`
+        pendingAgendaScrollRef.current = { iso: targetIso, subOffset: 0, guardMs: 250 }
+        setMiniYear(nextYear)
+        setMiniMonth(nextMonth)
       },
       onSelectMiniDate: (iso) => navigateToDate(iso, { syncAgenda: true }),
       onAgendaScroll: handleAgendaScroll,
@@ -818,7 +836,7 @@ export function createWorkspaceScheduleView(deps = {}) {
         openBlockDetail(block, ev, gridRect)
       },
       onSetSideTab: (tab) => {
-        if (tab === 'agenda') pendingAgendaScrollDateRef.current = focusedDate
+        if (tab === 'agenda') pendingAgendaScrollRef.current = { iso: focusedDate, subOffset: 0, guardMs: 240 }
         patchUi({ sideTab: tab })
       },
       onToggleWsSection: () => patchUi({ wsSectionCollapsed: !scheduleUi.wsSectionCollapsed }),

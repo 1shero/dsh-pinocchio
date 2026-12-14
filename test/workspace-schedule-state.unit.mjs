@@ -21,6 +21,7 @@ import {
   filterScheduleBlocks,
   get3DayBucketEnd,
   getActiveWorkspaceIdsInWindow,
+  getAgendaDates,
   getMonthGridDates,
   getVisibleDates,
   packDayBlocks,
@@ -149,6 +150,16 @@ await run('Review Focus #4: fixed 3-day buckets anchored to todayIso across scro
   const grid = getMonthGridDates(2026, 11) // December 2026 (0-indexed month)
   assert.equal(grid.length, 42)
   assert.equal(grid[0].iso, '2026-11-30') // Monday
+
+  // Agenda date buffer must extend >= 21d before month start and >= 35d after month end so downward scroll never stalls before next month 1st
+  const octAgenda = getAgendaDates(2026, 9, ['2026-10-28', '2026-10-29', '2026-10-30'])
+  assert.equal(octAgenda[0], '2026-09-10')
+  assert.equal(octAgenda[octAgenda.length - 1], '2026-12-05')
+  assert.ok(octAgenda.includes('2026-11-01') && octAgenda.includes('2026-11-30'))
+  // Year rollover (December 2026 -> January/February 2027)
+  const decAgenda = getAgendaDates(2026, 11, ['2026-12-13'])
+  assert.equal(decAgenda[0], '2026-11-10')
+  assert.equal(decAgenda[decAgenda.length - 1], '2027-02-04')
   const win = computeRequestWindowMs(['2026-12-11', '2026-12-12', '2026-12-13'], 2026, 11)
   assert.ok(win.rangeStartMs < win.rangeEndMs)
   assert.ok(win.monthStartMs <= win.rangeStartMs)

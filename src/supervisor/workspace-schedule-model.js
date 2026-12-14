@@ -143,6 +143,33 @@ export function getMonthGridDates(year, month0) {
   return cells
 }
 
+/**
+ * Buffered agenda date range around `(year, month0)`: spans 21 days before the 1st of the month
+ * through 35 days after the last day of the month (union the 42-day mini-month grid & visibleDates).
+ * Ensures downward scrolling always has >1800px of scrollable tail below month-end so the 1st of
+ * the next month smoothly reaches the top sticky edge and triggers seamless month rollover even on
+ * tall screens.
+ */
+export function getAgendaDates(year, month0, visibleDates = []) {
+  const y = Math.floor(Number(year))
+  const m = Math.floor(Number(month0))
+  const grid = getMonthGridDates(y, m)
+  const firstOfMonth = `${y}-${pad2(m + 1)}-01`
+  const lastDay = new Date(Date.UTC(y, m + 1, 0)).getUTCDate()
+  const lastOfMonth = `${y}-${pad2(m + 1)}-${pad2(lastDay)}`
+  const startIso = shiftIsoDate(firstOfMonth, -21)
+  const endIso = shiftIsoDate(lastOfMonth, 35)
+  const set = new Set()
+  for (let iso = startIso; iso <= endIso; iso = shiftIsoDate(iso, 1)) {
+    set.add(iso)
+  }
+  for (const c of grid) set.add(c.iso)
+  for (const d of Array.isArray(visibleDates) ? visibleDates : []) {
+    if (d) set.add(d)
+  }
+  return Array.from(set).sort()
+}
+
 function localDayStartMs(iso) {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || ''))
   if (!m) return Date.now()

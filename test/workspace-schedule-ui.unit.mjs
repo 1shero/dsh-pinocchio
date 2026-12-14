@@ -782,6 +782,133 @@ await run(
   },
 )
 
+await run(
+  'Bugfix: agenda downward scroll crosses into next month without stalling, mini-next aligns to target month, and cross-month click scrolls after new month commits',
+  async () => {
+    const fakeReact = createFakeReact()
+    let nowTs = Date.parse('2026-10-11T10:00:00+08:00')
+    const view = createWorkspaceScheduleView({
+      h,
+      React: fakeReact.api,
+      rpc: null,
+      now: () => nowTs,
+    })
+    let ui = Object.assign({}, DEFAULT_WORKSPACE_SCHEDULE_UI, {
+      surfaceMode: 'schedule',
+      span: '3day',
+      sideTab: 'agenda',
+    })
+    const renderNow = () => {
+      fakeReact.reset()
+      return expandTree(
+        view.WorkspaceScheduleView({
+          snapshot: { scheduleFixture: { ok: true, available: true, blocks: [], workspaces: [], monthPips: {} } },
+          theme: 'light',
+          scheduleUi: ui,
+          onUpdateScheduleUi: (next) => {
+            ui = next
+          },
+        }),
+        new Map(),
+      )
+    }
+
+    const makeScrollContainer = (tree) => {
+      const dayNodes = walk(tree).filter((n) => n.props['data-fm-sched-date'])
+      const mockGroups = dayNodes.map((n, idx) => ({
+        offsetTop: idx * 54,
+        getAttribute: (k) => (k === 'data-fm-sched-date' ? n.props['data-fm-sched-date'] : null),
+      }))
+      const container = {
+        scrollTop: 0,
+        querySelector: (sel) => {
+          const m = /data-fm-sched-date="([^"]+)"/.exec(sel)
+          if (!m) return null
+          return mockGroups.find((g) => g.getAttribute('data-fm-sched-date') === m[1]) || null
+        },
+        querySelectorAll: () => mockGroups,
+      }
+      return { container, mockGroups, dayNodes }
+    }
+
+    let tree = renderNow()
+    let nodes = walk(tree)
+    let scrollElNode = nodes.find((n) => hasClass(n, 'fm-sched-agenda-scroll'))
+    assert.ok(scrollElNode, 'agenda scroll element must render')
+
+    // 1. October 2026 agenda must extend >= 35 days past Oct 31 so downward scroll never hits bottom at 10/29
+    const octDom = makeScrollContainer(tree)
+    const octAgendaDates = octDom.dayNodes.map((n) => n.props['data-fm-sched-date'])
+    assert.ok(
+      octAgendaDates.includes('2026-11-28') && octAgendaDates.includes('2026-12-01'),
+      `October agenda must buffer past 11/28 & 12/01, ended at ${octAgendaDates[octAgendaDates.length - 1]}`,
+    )
+
+    // Simulate scrolling DOWN past 10/31 onto 2026-11-01 (+12px subOffset)
+    scrollElNode.props.ref.current = octDom.container
+    nowTs += 1000
+    const octNov1 = octDom.container.querySelector('[data-fm-sched-date="2026-11-01"]')
+    assert.ok(octNov1)
+    octDom.container.scrollTop = octNov1.offsetTop + 12
+    scrollElNode.props.onScroll({ currentTarget: octDom.container })
+
+    // Next render commits November (11月) and preserves subOffset (+12px) against November's DOM
+    tree = renderNow()
+    nodes = walk(tree)
+    assert.ok(textOf(nodes.find((n) => hasClass(n, 'fm-sched-mini-month'))).includes('11月'))
+
+    // 2. Click mini-next (>) from November -> December, then mini-prev (<) back to November -> aligns to 2026-11-01
+    const novDom = makeScrollContainer(tree)
+    scrollElNode = nodes.find((n) => hasClass(n, 'fm-sched-agenda-scroll'))
+    scrollElNode.props.ref.current = novDom.container
+    nodes.find((n) => n.props['data-fm-sched-action'] === 'mini-next').props.onClick()
+    tree = renderNow()
+    const decDom = makeScrollContainer(tree)
+    nodes = walk(tree)
+    assert.ok(textOf(nodes.find((n) => hasClass(n, 'fm-sched-mini-month'))).includes('12月'))
+    scrollElNode = nodes.find((n) => hasClass(n, 'fm-sched-agenda-scroll'))
+    scrollElNode.props.ref.current = decDom.container
+    nodes.find((n) => n.props['data-fm-sched-action'] === 'mini-prev').props.onClick()
+    // Bind November DOM before render to simulate React committing November groups before useLayoutEffect
+    scrollElNode.props.ref.current = novDom.container
+    tree = renderNow()
+    const nov1Grp = novDom.container.querySelector('[data-fm-sched-date="2026-11-01"]')
+    assert.equal(
+      novDom.container.scrollTop,
+      nov1Grp.offsetTop,
+      `mini-prev must scroll agenda to 2026-11-01 (${nov1Grp.offsetTop}), got ${novDom.container.scrollTop}`,
+    )
+
+    // Scrolling right after mini-month switch at 11/01+6px must STAY in 11月 (never snap back!)
+    nowTs += 1000
+    novDom.container.scrollTop = nov1Grp.offsetTop + 6
+    nodes = walk(tree)
+    nodes.find((n) => hasClass(n, 'fm-sched-agenda-scroll')).props.onScroll({ currentTarget: novDom.container })
+    tree = renderNow()
+    assert.ok(
+      textOf(walk(tree).find((n) => hasClass(n, 'fm-sched-mini-month'))).includes('11月'),
+      'scrolling after mini-month switch must stay in target month',
+    )
+
+    // 3. Cross-month click on a trailing day in mini-month (2026-12-01 while viewing November):
+    // must NOT clear pending scroll against November's DOM, so after December commits scrollTop lands on December's 2026-12-01!
+    const dec1MiniBtn = walk(tree).find((n) => n.props['data-fm-sched-mini-date'] === '2026-12-01')
+    assert.ok(dec1MiniBtn)
+    dec1MiniBtn.props.onClick()
+    decDom.container.scrollTop = 9999
+    walk(tree).find((n) => hasClass(n, 'fm-sched-agenda-scroll')).props.ref.current = decDom.container
+    tree = renderNow()
+    const dec1After = decDom.container.querySelector('[data-fm-sched-date="2026-12-01"]')
+    assert.equal(
+      decDom.container.scrollTop,
+      dec1After.offsetTop,
+      `cross-month mini click must scroll to 2026-12-01 AFTER December commits (${dec1After.offsetTop}), got ${decDom.container.scrollTop}`,
+    )
+
+    fakeReact.dispose()
+  },
+)
+
 if (failures.length > 0) {
   console.error(`workspace-schedule-ui.unit.mjs FAILED (${passed} passed, ${failures.length} failed):`)
   for (const f of failures) console.error(' -', f)
