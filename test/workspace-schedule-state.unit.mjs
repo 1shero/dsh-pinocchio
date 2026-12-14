@@ -13,7 +13,9 @@ import {
   SCHEDULE_PHASE_TYPES,
   SCHEDULE_PX_PER_HOUR,
   SCHEDULE_WS_SWATCHES,
+  buildCompositeLeftStripBackground,
   computeDurationStats,
+  computeHoverTooltipPosition,
   computePopoverPosition,
   computeRequestWindowMs,
   defaultWsSwatchKey,
@@ -24,6 +26,7 @@ import {
   getAgendaDates,
   getMonthGridDates,
   getVisibleDates,
+  groupDayBlocksForGrid,
   packDayBlocks,
   shiftIsoDate,
   sortScheduleWorkspaces,
@@ -306,6 +309,137 @@ await run(
     const posLeft = computePopoverPosition({ left: 720, right: 960, top: 120, bottom: 200 }, stage, 840)
     assert.equal(posLeft.side, 'left')
     assert.ok(posLeft.left + 392 <= 720)
+  },
+)
+
+await run(
+  'groupDayBlocksForGrid merges sequential same-session chapters, respects silent gaps, keeps parallel sessions side-by-side, and computes gradient strip & tooltip bounds',
+  async () => {
+    // 6 sequential 10m chapters of s-main (19:50..20:50) + 1 after 90m silent gap (22:20..22:40) + 1 parallel session s-other (20:00..20:40)
+    const dayBlocks = [
+      {
+        id: 'c1',
+        sessionId: 's-main',
+        workspaceId: 'w1',
+        workspaceName: 'df',
+        date: '2026-12-13',
+        startMin: 1190,
+        endMin: 1200,
+        startSeq: 1,
+        endSeq: 10,
+        phaseType: 'design',
+        turnCount: 2,
+        title: '章1',
+      },
+      {
+        id: 'c2',
+        sessionId: 's-main',
+        workspaceId: 'w1',
+        workspaceName: 'df',
+        date: '2026-12-13',
+        startMin: 1200,
+        endMin: 1215,
+        startSeq: 11,
+        endSeq: 20,
+        phaseType: 'implement',
+        turnCount: 3,
+        title: '章2',
+      },
+      {
+        id: 'c3',
+        sessionId: 's-main',
+        workspaceId: 'w1',
+        workspaceName: 'df',
+        date: '2026-12-13',
+        startMin: 1215,
+        endMin: 1230,
+        startSeq: 21,
+        endSeq: 30,
+        phaseType: 'implement',
+        turnCount: 3,
+        title: '章3',
+      },
+      {
+        id: 'c4',
+        sessionId: 's-main',
+        workspaceId: 'w1',
+        workspaceName: 'df',
+        date: '2026-12-13',
+        startMin: 1230,
+        endMin: 1240,
+        startSeq: 31,
+        endSeq: 40,
+        phaseType: 'debug',
+        turnCount: 2,
+        title: '章4',
+      },
+      {
+        id: 'c5',
+        sessionId: 's-main',
+        workspaceId: 'w1',
+        workspaceName: 'df',
+        date: '2026-12-13',
+        startMin: 1340,
+        endMin: 1360,
+        startSeq: 41,
+        endSeq: 50,
+        phaseType: 'polish',
+        turnCount: 2,
+        title: '晚间续篇',
+      },
+      {
+        id: 'o1',
+        sessionId: 's-other',
+        workspaceId: 'w2',
+        workspaceName: 'docs',
+        date: '2026-12-13',
+        startMin: 1200,
+        endMin: 1240,
+        startSeq: 1,
+        endSeq: 8,
+        phaseType: 'research',
+        turnCount: 4,
+        title: '并行调研',
+      },
+    ]
+    const grouped = groupDayBlocksForGrid(dayBlocks, 30)
+    assert.equal(
+      grouped.length,
+      3,
+      '4 sequential chapters -> 1 composite, 1 post-gap solo -> 1 single, 1 parallel -> 1 single',
+    )
+
+    const comp = grouped.find((g) => g.isComposite)
+    assert.ok(comp)
+    assert.equal(comp.blocks.length, 4)
+    assert.equal(comp.startMin, 1190)
+    assert.equal(comp.endMin, 1240)
+    assert.equal(comp.dominantPhaseType, 'implement', 'implement has 30m > design 10m & debug 10m')
+    assert.equal(comp.totalTurns, 10)
+
+    const packed = packDayBlocks(grouped)
+    const packedComp = packed.find((p) => p.isComposite)
+    const packedOther = packed.find((p) => !p.isComposite && p.block.id === 'o1')
+    const packedLate = packed.find((p) => !p.isComposite && p.block.id === 'c5')
+    assert.equal(packedComp.totalCols, 2, 'only truly parallel sessions split columns (never 4-col staircase)')
+    assert.equal(packedOther.totalCols, 2)
+    assert.equal(packedLate.totalCols, 1)
+
+    const grad = buildCompositeLeftStripBackground(comp.blocks, 'phase', 'var(--fm-sched-ws-teal)')
+    assert.ok(
+      grad.startsWith('linear-gradient(to bottom,') &&
+        grad.includes('--fm-sched-ph-design') &&
+        grad.includes('--fm-sched-ph-debug'),
+    )
+    assert.equal(
+      buildCompositeLeftStripBackground(comp.blocks, 'workspace', 'var(--fm-sched-ws-teal)'),
+      'var(--fm-sched-ws-teal)',
+    )
+
+    // Hover tooltip flips inside stage near bottom-right corner
+    const tipNearEdge = computeHoverTooltipPosition(960, 660, { left: 0, top: 0, width: 1000, height: 700 })
+    assert.ok(tipNearEdge.left + 264 <= 1000, 'tooltip must flip left near right edge')
+    assert.ok(tipNearEdge.top + 92 <= 700, 'tooltip must flip up near bottom edge')
   },
 )
 

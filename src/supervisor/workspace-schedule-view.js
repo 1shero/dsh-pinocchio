@@ -14,7 +14,9 @@ import {
   SCHEDULE_MIN_BLOCK_PX,
   SCHEDULE_PHASE_TYPES,
   SCHEDULE_PX_PER_HOUR,
+  buildCompositeLeftStripBackground,
   computeDurationStats,
+  computeHoverTooltipPosition,
   computePopoverPosition,
   computeRequestWindowMs,
   filterScheduleBlocks,
@@ -26,6 +28,7 @@ import {
   getActiveWorkspaceIdsInWindow,
   getAgendaDates,
   getVisibleDates,
+  groupDayBlocksForGrid,
   packDayBlocks,
   resolveWsSwatchKey,
   shiftIsoDate,
@@ -128,6 +131,8 @@ export function createWorkspaceScheduleView(deps = {}) {
     const [swatchOpenFor, setSwatchOpenFor] = React.useState('')
     const [swatchAnchorTop, setSwatchAnchorTop] = React.useState(260)
     const [hoveredGroupKey, setHoveredGroupKey] = React.useState('')
+    const [unlockedScrollIds, setUnlockedScrollIds] = React.useState({})
+    const [hoveredChapterTip, setHoveredChapterTip] = React.useState(null)
     const [stageWidth, setStageWidth] = React.useState(0)
 
     // Detail popover state
@@ -190,6 +195,7 @@ export function createWorkspaceScheduleView(deps = {}) {
       selectedBlockAnchorRef.current = null
       setPopoverPos(null)
       setPopoverDragged(false)
+      setHoveredChapterTip(null)
       setDetailState({ blockId: '', data: null, loading: false, error: '' })
       setOrganizeJob(null)
       orgReqSeqRef.current += 1
@@ -199,6 +205,12 @@ export function createWorkspaceScheduleView(deps = {}) {
         orgPollTimerRef.current = null
       }
     }
+
+    // Auto-reset unlocked multi-chapter internal scroll states whenever leaving the current 1/3/7-day bucket
+    React.useEffect(() => {
+      setUnlockedScrollIds((prev) => (Object.keys(prev).length > 0 ? {} : prev))
+      setHoveredChapterTip(null)
+    }, [visibleDatesKey, scheduleUi.span])
 
     // Cleanup Escape handler, listeners, and timers on unmount
     React.useEffect(
@@ -569,6 +581,7 @@ export function createWorkspaceScheduleView(deps = {}) {
       setSelectedBlockId(block.id)
       setPopoverPos(pos)
       setPopoverDragged(false)
+      setHoveredChapterTip(null)
       setOrganizeJob(null)
 
       if (!rpc) {
@@ -785,8 +798,9 @@ export function createWorkspaceScheduleView(deps = {}) {
       }
     }
 
-    // Manual right-grid scroll auto-closes detail popover (guarded against programmatic scroll)
+    // Manual right-grid scroll auto-closes detail popover & hover tooltip (guarded against programmatic scroll)
     const handleGridScroll = () => {
+      if (hoveredChapterTip) setHoveredChapterTip(null)
       if (nowFn() < programmaticGridScrollUntilRef.current) return
       if (effectiveSelectedId) dismissDetailPopover()
     }
@@ -863,21 +877,28 @@ export function createWorkspaceScheduleView(deps = {}) {
         if (!visibleDates.includes(block.date)) {
           setAnchorDate(scheduleUi.span === '3day' ? get3DayBucketEnd(block.date, todayIso) : block.date)
         }
-        // Scroll grid to target block (guarded against auto-close) and anchor popover to grid card if present
+        // Sync-scroll right grid to highlight the target block (guarded against auto-close),
+        // while anchoring the detail popover directly beside the clicked left-sidebar Agenda item!
         const gridEl = calScrollRef.current
-        let gridRect = null
         if (gridEl) {
           const blockTopPx = ((Math.max(startHour * 60, block.startMin) - startHour * 60) / 60) * SCHEDULE_PX_PER_HOUR
           programmaticGridScrollUntilRef.current = nowFn() + 450
           if (typeof gridEl.scrollTop === 'number') gridEl.scrollTop = Math.max(0, blockTopPx - 80)
-          if (typeof gridEl.querySelector === 'function') {
-            const cardEl = gridEl.querySelector(`[data-fm-sched-block-id="${block.id}"]`)
-            if (cardEl && typeof cardEl.getBoundingClientRect === 'function') {
-              gridRect = cardEl.getBoundingClientRect()
-            }
-          }
         }
-        openBlockDetail(block, ev, gridRect)
+        const stageRect =
+          stageRef.current && typeof stageRef.current.getBoundingClientRect === 'function'
+            ? stageRef.current.getBoundingClientRect()
+            : { left: 0, top: 0, width: 1000, height: 680 }
+        const agendaRect =
+          ev && ev.currentTarget && typeof ev.currentTarget.getBoundingClientRect === 'function'
+            ? ev.currentTarget.getBoundingClientRect()
+            : {
+                left: stageRect.left + 8,
+                right: stageRect.left + 248,
+                top: stageRect.top + 220,
+                bottom: stageRect.top + 266,
+              }
+        openBlockDetail(block, ev, agendaRect)
       },
       onSetSideTab: (tab) => {
         if (tab === 'agenda') pendingAgendaScrollRef.current = { iso: focusedDate, subOffset: 0, guardMs: 240 }
@@ -1293,6 +1314,31 @@ export function createWorkspaceScheduleView(deps = {}) {
       }
     }
 
+    const showChapterTooltip = (ch, ev) => {
+      if (!ch || !ev) return
+      const stageRect =
+        stageRef.current && typeof stageRef.current.getBoundingClientRect === 'function'
+          ? stageRef.current.getBoundingClientRect()
+          : { left: 0, top: 0, width: 1000, height: 680 }
+      const pos = computeHoverTooltipPosition(ev.clientX, ev.clientY, stageRect)
+      setHoveredChapterTip({ block: ch, left: pos.left, top: pos.top })
+    }
+
+    const toggleCardScroll = (groupId) => {
+      setHoveredChapterTip(null)
+      setUnlockedScrollIds((prev) => {
+        const next = Object.assign({}, prev)
+        if (next[groupId]) delete next[groupId]
+        else next[groupId] = true
+        return next
+      })
+    }
+
+    const unlockCardScroll = (groupId) => {
+      setHoveredChapterTip(null)
+      setUnlockedScrollIds((prev) => (prev[groupId] ? prev : Object.assign({}, prev, { [groupId]: true })))
+    }
+
     const dayColumns = visibleDates.map((iso) => {
       const dayBlocks = (blocksByDay.get(iso) || [])
         .filter((b) => b.endMin > startHour * 60 && b.startMin < endHour * 60)
@@ -1303,7 +1349,8 @@ export function createWorkspaceScheduleView(deps = {}) {
           startMin: Math.max(startHour * 60, b.startMin),
           endMin: Math.min(endHour * 60, b.endMin),
         }))
-      const packed = packDayBlocks(dayBlocks)
+      const grouped = groupDayBlocksForGrid(dayBlocks, scheduleUi.gapMinutes)
+      const packed = packDayBlocks(grouped)
       const wd = formatWeekdayZh(iso)
       const isWeekend = wd === '周六' || wd === '周日'
       const isToday = iso === todayIso
@@ -1324,98 +1371,301 @@ export function createWorkspaceScheduleView(deps = {}) {
           },
         },
         isToday && showNowLine ? h('div', { className: 'fm-sched-now-line', style: { top: `${nowTopPx}px` } }) : null,
-        packed.map((b) => {
-          const clampedStart = b.startMin
-          const clampedEnd = b.endMin
-          const displayStart = b._origStartMin ?? b.startMin
-          const displayEnd = b._origEndMin ?? b.endMin
-          const topPx = ((clampedStart - startHour * 60) / 60) * SCHEDULE_PX_PER_HOUR
-          const rawH = ((clampedEnd - clampedStart) / 60) * SCHEDULE_PX_PER_HOUR
-          const heightPx = Math.max(SCHEDULE_MIN_BLOCK_PX, Math.round(rawH - 2))
-          const colW = 100 / Math.max(1, b.totalCols || 1)
-          const leftPct = (b.col || 0) * colW
+        packed.map((entry) => {
+          const colW = 100 / Math.max(1, entry.totalCols || 1)
+          const leftPct = (entry.col || 0) * colW
 
-          const ws = wsById.get(b.workspaceId) || { id: b.workspaceId, path: b.workspacePath }
-          const wsSwatch = resolveWsSwatchKey(ws, scheduleUi.wsColorMap)
-          const wsColorCss = `var(--fm-sched-ws-${wsSwatch})`
-          const pt = b.phaseType || 'none'
-          const barCss = scheduleUi.colorMode === 'workspace' ? wsColorCss : `var(--fm-sched-ph-${pt})`
-          const bgCss =
-            scheduleUi.colorMode === 'workspace' ? `var(--fm-sched-ws-${wsSwatch}-bg)` : `var(--fm-sched-ph-${pt}-bg)`
+          // Single-chapter or raw stretch -> render crisp existing flat card unchanged
+          if (!entry.isComposite) {
+            const b = entry.block
+            const clampedStart = b.startMin
+            const clampedEnd = b.endMin
+            const displayStart = b._origStartMin ?? b.startMin
+            const displayEnd = b._origEndMin ?? b.endMin
+            const topPx = ((clampedStart - startHour * 60) / 60) * SCHEDULE_PX_PER_HOUR
+            const rawH = ((clampedEnd - clampedStart) / 60) * SCHEDULE_PX_PER_HOUR
+            const heightPx = Math.max(SCHEDULE_MIN_BLOCK_PX, Math.round(rawH - 2))
 
-          const cardCls = ['fm-sched-ev']
-          if (heightPx <= 46) cardCls.push('is-compact')
-          else if (heightPx < 74) cardCls.push('is-medium')
-          if (b.id === effectiveSelectedId) cardCls.push('is-selected')
-          if (hoveredGroupKey && b.groupKey === hoveredGroupKey && b.id !== effectiveSelectedId)
-            cardCls.push('is-sibling')
-          if (b.isLive) cardCls.push('is-live')
+            const ws = wsById.get(b.workspaceId) || { id: b.workspaceId, path: b.workspacePath }
+            const wsSwatch = resolveWsSwatchKey(ws, scheduleUi.wsColorMap)
+            const wsColorCss = `var(--fm-sched-ws-${wsSwatch})`
+            const pt = b.phaseType || 'none'
+            const barCss = scheduleUi.colorMode === 'workspace' ? wsColorCss : `var(--fm-sched-ph-${pt})`
+            const bgCss =
+              scheduleUi.colorMode === 'workspace' ? `var(--fm-sched-ws-${wsSwatch}-bg)` : `var(--fm-sched-ph-${pt}-bg)`
 
-          const badges = []
-          if (scheduleUi.colorMode === 'workspace' && pt !== 'none') {
-            badges.push(
-              h(
-                'span',
-                {
-                  key: 'ph',
-                  className: 'fm-sched-ev-phase-pill',
-                  style: { color: `var(--fm-sched-ph-${pt})`, background: `var(--fm-sched-ph-${pt}-bg)` },
+            const cardCls = ['fm-sched-ev']
+            if (heightPx <= 46) cardCls.push('is-compact')
+            else if (heightPx < 74) cardCls.push('is-medium')
+            if (b.id === effectiveSelectedId) cardCls.push('is-selected')
+            if (hoveredGroupKey && b.groupKey === hoveredGroupKey && b.id !== effectiveSelectedId)
+              cardCls.push('is-sibling')
+            if (b.isLive) cardCls.push('is-live')
+
+            const badges = []
+            if (scheduleUi.colorMode === 'workspace' && pt !== 'none') {
+              badges.push(
+                h(
+                  'span',
+                  {
+                    key: 'ph',
+                    className: 'fm-sched-ev-phase-pill',
+                    style: { color: `var(--fm-sched-ph-${pt})`, background: `var(--fm-sched-ph-${pt}-bg)` },
+                  },
+                  PHASE_LABEL_MAP[pt] || pt,
+                ),
+              )
+            }
+            if (b.partTotal > 1) {
+              badges.push(h('span', { key: 'part', className: 'fm-sched-ev-part-pill' }, `${b.partIdx}/${b.partTotal}`))
+            }
+            if (scheduleUi.showTurnBadge === true) {
+              badges.push(h('span', { key: 'turns', className: 'fm-sched-ev-turn-pill' }, `${b.turnCount}轮`))
+            }
+
+            return h(
+              'div',
+              {
+                key: b.id,
+                className: cardCls.join(' '),
+                'data-fm-sched-block-id': b.id,
+                style: {
+                  top: `${topPx}px`,
+                  height: `${heightPx}px`,
+                  left: `calc(${leftPct}% + 0.5px)`,
+                  width: `calc(${colW}% - 1px)`,
+                  '--fm-sched-ev-bar': barCss,
+                  '--fm-sched-ev-bg': bgCss,
                 },
-                PHASE_LABEL_MAP[pt] || pt,
+                onClick: (ev) => {
+                  if (ev && ev.stopPropagation) ev.stopPropagation()
+                  openBlockDetail(Object.assign({}, b, { startMin: displayStart, endMin: displayEnd }), ev)
+                },
+                onMouseEnter: () => {
+                  if (b.partTotal > 1) setHoveredGroupKey(b.groupKey)
+                },
+                onMouseLeave: () => {
+                  if (hoveredGroupKey === b.groupKey) setHoveredGroupKey('')
+                },
+              },
+              h(
+                'div',
+                { className: 'fm-sched-ev-top' },
+                h(
+                  'div',
+                  { className: 'fm-sched-ev-meta' },
+                  b.isLive ? h('span', { className: 'fm-sched-live-dot' }) : null,
+                  h(
+                    'span',
+                    { className: 'fm-sched-ev-time' },
+                    formatMinuteHHMM(displayStart),
+                    h('span', { className: 'fm-sched-ev-time-end' }, `–${formatMinuteHHMM(displayEnd)}`),
+                  ),
+                  h('span', { className: 'fm-sched-ev-ws', style: { color: wsColorCss } }, b.workspaceName),
+                ),
+                badges.length > 0 ? h('div', { className: 'fm-sched-ev-badges' }, badges) : null,
               ),
+              h('div', { className: 'fm-sched-ev-title' }, b.title),
+              heightPx >= 64 && b.snippet ? h('div', { className: 'fm-sched-ev-snippet' }, b.snippet) : null,
             )
           }
-          if (b.partTotal > 1) {
-            badges.push(h('span', { key: 'part', className: 'fm-sched-ev-part-pill' }, `${b.partIdx}/${b.partTotal}`))
+
+          // Multi-chapter composite continuous time-block (A1+ design)
+          const chapters = entry.blocks
+          const topPx = ((entry.startMin - startHour * 60) / 60) * SCHEDULE_PX_PER_HOUR
+          const rawH = ((entry.endMin - entry.startMin) / 60) * SCHEDULE_PX_PER_HOUR
+          const heightPx = Math.max(SCHEDULE_MIN_BLOCK_PX, Math.round(rawH - 2))
+          const availPx = Math.max(0, heightPx - 22)
+          const maxRows = Math.max(1, Math.floor(availPx / 19))
+          const isShortMulti = maxRows === 1
+          const isScrollOpen = Boolean(unlockedScrollIds[entry.id])
+
+          const ws = wsById.get(entry.workspaceId) || { id: entry.workspaceId, path: entry.workspacePath }
+          const wsSwatch = resolveWsSwatchKey(ws, scheduleUi.wsColorMap)
+          const wsColorCss = `var(--fm-sched-ws-${wsSwatch})`
+          const domPt = entry.dominantPhaseType || 'none'
+          const barSolidCss = scheduleUi.colorMode === 'workspace' ? wsColorCss : `var(--fm-sched-ph-${domPt})`
+          const bgCss =
+            scheduleUi.colorMode === 'workspace'
+              ? `var(--fm-sched-ws-${wsSwatch}-bg)`
+              : `var(--fm-sched-ph-${domPt}-bg)`
+          const stripBg = buildCompositeLeftStripBackground(chapters, scheduleUi.colorMode, wsColorCss)
+
+          const containsSelected = chapters.some((ch) => ch.id === effectiveSelectedId)
+          const containsSibling = Boolean(
+            hoveredGroupKey && chapters.some((ch) => ch.groupKey === hoveredGroupKey && ch.id !== effectiveSelectedId),
+          )
+          const cardCls = ['fm-sched-ev', 'is-multi']
+          if (isShortMulti) cardCls.push('is-short-multi')
+          if (isScrollOpen) cardCls.push('is-scroll-open')
+          if (containsSelected) cardCls.push('is-selected')
+          if (containsSibling) cardCls.push('is-sibling')
+          if (entry.isLive) cardCls.push('is-live')
+
+          const openChapterFromCard = (ch, ev) => {
+            if (ev && ev.stopPropagation) ev.stopPropagation()
+            setHoveredChapterTip(null)
+            const targetEl = ev && ev.currentTarget ? ev.currentTarget : null
+            const outerEl = targetEl && typeof targetEl.closest === 'function' ? targetEl.closest('.fm-sched-ev') : null
+            let anchorRect = null
+            if (outerEl && typeof outerEl.getBoundingClientRect === 'function') {
+              const oR = outerEl.getBoundingClientRect()
+              const rR =
+                targetEl && typeof targetEl.getBoundingClientRect === 'function' ? targetEl.getBoundingClientRect() : oR
+              anchorRect = { left: oR.left, right: oR.right, top: rR.top, bottom: rR.bottom }
+            }
+            const origStart = ch._origStartMin ?? ch.startMin
+            const origEnd = ch._origEndMin ?? ch.endMin
+            openBlockDetail(Object.assign({}, ch, { startMin: origStart, endMin: origEnd }), ev, anchorRect)
           }
-          if (scheduleUi.showTurnBadge === true) {
-            badges.push(h('span', { key: 'turns', className: 'fm-sched-ev-turn-pill' }, `${b.turnCount}轮`))
+
+          const renderChapterRow = (ch, inlineMoreCount = 0) => {
+            const chStart = ch._origStartMin ?? ch.startMin
+            const chPt = ch.phaseType || 'none'
+            const dotCss = scheduleUi.colorMode === 'workspace' ? wsColorCss : `var(--fm-sched-ph-${chPt})`
+            const rowCls = `fm-sched-ch-row${ch.id === effectiveSelectedId ? ' is-active' : ''}`
+            return h(
+              'div',
+              {
+                key: ch.id,
+                className: rowCls,
+                'data-fm-sched-block-id': ch.id,
+                onMouseEnter: (ev) => {
+                  showChapterTooltip(ch, ev)
+                  if (ch.partTotal > 1) setHoveredGroupKey(ch.groupKey)
+                },
+                onMouseMove: (ev) => showChapterTooltip(ch, ev),
+                onMouseLeave: () => {
+                  setHoveredChapterTip(null)
+                  if (hoveredGroupKey === ch.groupKey) setHoveredGroupKey('')
+                },
+                onClick: (ev) => openChapterFromCard(ch, ev),
+              },
+              h('span', { className: 'fm-sched-ch-dot', style: { background: dotCss } }),
+              h('span', { className: 'fm-sched-ch-time' }, formatMinuteHHMM(chStart)),
+              h('span', { className: 'fm-sched-ch-title' }, ch.title),
+              inlineMoreCount > 0
+                ? h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'fm-sched-ch-inline-more',
+                      'data-fm-sched-action': 'unlock-card-scroll',
+                      title: `点击切换到块内滚动查看其余 ${inlineMoreCount} 章`,
+                      onMouseEnter: (ev) => {
+                        if (ev && ev.stopPropagation) ev.stopPropagation()
+                        setHoveredChapterTip(null)
+                      },
+                      onMouseMove: (ev) => {
+                        if (ev && ev.stopPropagation) ev.stopPropagation()
+                      },
+                      onClick: (ev) => {
+                        if (ev && ev.stopPropagation) ev.stopPropagation()
+                        unlockCardScroll(entry.id)
+                      },
+                    },
+                    `+${inlineMoreCount}`,
+                  )
+                : null,
+            )
+          }
+
+          let bodyRows = []
+          if (isScrollOpen) {
+            bodyRows = chapters.map((ch) => renderChapterRow(ch, 0))
+          } else if (isShortMulti) {
+            bodyRows = [renderChapterRow(chapters[0], chapters.length - 1)]
+          } else {
+            const needMore = chapters.length > maxRows
+            const showCount = needMore ? Math.max(1, maxRows - 1) : chapters.length
+            bodyRows = chapters.slice(0, showCount).map((ch) => renderChapterRow(ch, 0))
+            if (needMore) {
+              const rest = chapters.length - showCount
+              bodyRows.push(
+                h(
+                  'button',
+                  {
+                    key: `${entry.id}-more`,
+                    type: 'button',
+                    className: 'fm-sched-ch-more',
+                    'data-fm-sched-action': 'unlock-card-scroll',
+                    title: `点击切换到块内滚动查看全部 ${chapters.length} 个章节`,
+                    onClick: (ev) => {
+                      if (ev && ev.stopPropagation) ev.stopPropagation()
+                      unlockCardScroll(entry.id)
+                    },
+                  },
+                  h('span', null, `+ 其余 ${rest} 个章节`),
+                ),
+              )
+            }
           }
 
           return h(
             'div',
             {
-              key: b.id,
+              key: entry.id,
               className: cardCls.join(' '),
-              'data-fm-sched-block-id': b.id,
+              'data-fm-sched-group-id': entry.id,
               style: {
                 top: `${topPx}px`,
                 height: `${heightPx}px`,
                 left: `calc(${leftPct}% + 0.5px)`,
                 width: `calc(${colW}% - 1px)`,
-                '--fm-sched-ev-bar': barCss,
+                '--fm-sched-ev-bar': barSolidCss,
                 '--fm-sched-ev-bg': bgCss,
               },
-              onClick: (ev) => {
-                if (ev && ev.stopPropagation) ev.stopPropagation()
-                openBlockDetail(Object.assign({}, b, { startMin: displayStart, endMin: displayEnd }), ev)
-              },
-              onMouseEnter: () => {
-                if (b.partTotal > 1) setHoveredGroupKey(b.groupKey)
-              },
-              onMouseLeave: () => {
-                if (hoveredGroupKey === b.groupKey) setHoveredGroupKey('')
-              },
+              onClick: (ev) => openChapterFromCard(chapters[0], ev),
             },
+            h('div', { className: 'fm-sched-ev-strip', style: { background: stripBg } }),
             h(
               'div',
               { className: 'fm-sched-ev-top' },
               h(
                 'div',
                 { className: 'fm-sched-ev-meta' },
-                b.isLive ? h('span', { className: 'fm-sched-live-dot' }) : null,
+                entry.isLive ? h('span', { className: 'fm-sched-live-dot' }) : null,
                 h(
                   'span',
                   { className: 'fm-sched-ev-time' },
-                  formatMinuteHHMM(displayStart),
-                  h('span', { className: 'fm-sched-ev-time-end' }, `–${formatMinuteHHMM(displayEnd)}`),
+                  formatMinuteHHMM(entry.displayStart),
+                  h('span', { className: 'fm-sched-ev-time-end' }, `–${formatMinuteHHMM(entry.displayEnd)}`),
                 ),
-                h('span', { className: 'fm-sched-ev-ws', style: { color: wsColorCss } }, b.workspaceName),
+                h('span', { className: 'fm-sched-ev-ws', style: { color: wsColorCss } }, entry.workspaceName),
               ),
-              badges.length > 0 ? h('div', { className: 'fm-sched-ev-badges' }, badges) : null,
+              h(
+                'div',
+                { className: 'fm-sched-ev-badges' },
+                scheduleUi.showTurnBadge === true
+                  ? h('span', { key: 'turns', className: 'fm-sched-ev-turn-pill' }, `${entry.totalTurns}轮`)
+                  : null,
+                h(
+                  'button',
+                  {
+                    key: 'cnt',
+                    type: 'button',
+                    className: `fm-sched-ev-count-pill${isScrollOpen ? ' is-scroll-on' : ''}`,
+                    'data-fm-sched-action': 'toggle-card-scroll',
+                    title: isScrollOpen ? '点击收起块内滚动' : '点击切换块内滚动查看全部章节',
+                    onClick: (ev) => {
+                      if (ev && ev.stopPropagation) ev.stopPropagation()
+                      toggleCardScroll(entry.id)
+                    },
+                  },
+                  isScrollOpen ? `${chapters.length}章 ↕` : `${chapters.length}章`,
+                ),
+              ),
             ),
-            h('div', { className: 'fm-sched-ev-title' }, b.title),
-            heightPx >= 64 && b.snippet ? h('div', { className: 'fm-sched-ev-snippet' }, b.snippet) : null,
+            h(
+              'div',
+              {
+                className: `fm-sched-ch-list${isScrollOpen ? ' is-scroll' : ''}`,
+                onScroll: () => {
+                  if (hoveredChapterTip) setHoveredChapterTip(null)
+                },
+              },
+              bodyRows,
+            ),
           )
         }),
       )
@@ -1590,6 +1840,34 @@ export function createWorkspaceScheduleView(deps = {}) {
         gridScrollEl,
       ),
       popoverEl,
+      hoveredChapterTip && hoveredChapterTip.block
+        ? (() => {
+            const tb = hoveredChapterTip.block
+            const tStart = tb._origStartMin ?? tb.startMin
+            const tEnd = tb._origEndMin ?? tb.endMin
+            const tDur = Math.max(1, tEnd - tStart)
+            const tPt = tb.phaseType || 'none'
+            const tLabel = PHASE_LABEL_MAP[tPt] || '未划章'
+            return h(
+              'div',
+              {
+                className: 'fm-sched-ch-tip',
+                role: 'tooltip',
+                style: {
+                  left: `${hoveredChapterTip.left}px`,
+                  top: `${hoveredChapterTip.top}px`,
+                },
+              },
+              h(
+                'div',
+                { className: 'fm-sched-ch-tip-meta' },
+                `${formatMinuteHHMM(tStart)}–${formatMinuteHHMM(tEnd)} (${formatDurationLabel(tDur)}) · ${tLabel} · ${tb.turnCount || 1}轮`,
+              ),
+              h('div', { className: 'fm-sched-ch-tip-title' }, tb.title),
+              tb.snippet ? h('div', { className: 'fm-sched-ch-tip-snip' }, tb.snippet) : null,
+            )
+          })()
+        : null,
     )
   }
 

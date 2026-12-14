@@ -343,6 +343,175 @@ export function packDayBlocks(items, minVisualMinutes = SCHEDULE_MIN_VISUAL_MINU
 }
 
 /**
+ * Group sequential blocks of the same session within `gapMinutes` on a single day
+ * into a continuous grid container so sequential short chapters never pack side-by-side
+ * into narrow staircases. Single-block stretches stay unwrapped (`isComposite: false`).
+ */
+export function groupDayBlocksForGrid(dayBlocks, gapMinutes = 30) {
+  const list = Array.isArray(dayBlocks) ? dayBlocks.filter((b) => b && typeof b === 'object') : []
+  if (list.length === 0) return []
+  const gap = Math.max(1, Math.floor(Number(gapMinutes) || 30))
+
+  const bySession = new Map()
+  const standalone = []
+  for (const b of list) {
+    const sid = String(b.sessionId || '')
+    if (!sid) {
+      standalone.push({
+        isComposite: false,
+        id: String(b.id || ''),
+        block: b,
+        startMin: Number(b.startMin) || 0,
+        endMin: Number(b.endMin) || 1,
+      })
+      continue
+    }
+    if (!bySession.has(sid)) bySession.set(sid, [])
+    bySession.get(sid).push(b)
+  }
+
+  const out = standalone.slice()
+
+  for (const [sid, sessBlocks] of bySession.entries()) {
+    const sorted = sessBlocks
+      .slice()
+      .sort(
+        (a, b) =>
+          (Number(a.startMin) || 0) - (Number(b.startMin) || 0) ||
+          (Number(a.startSeq) || 0) - (Number(b.startSeq) || 0) ||
+          String(a.id || '').localeCompare(String(b.id || '')),
+      )
+
+    const runs = []
+    for (const b of sorted) {
+      const prevRun = runs[runs.length - 1]
+      if (!prevRun) {
+        runs.push([b])
+        continue
+      }
+      const prevEnd = Math.max(...prevRun.map((x) => Number(x._origEndMin ?? x.endMin) || 0))
+      const curStart = Number(b._origStartMin ?? b.startMin) || 0
+      if (curStart - prevEnd <= gap) {
+        prevRun.push(b)
+      } else {
+        runs.push([b])
+      }
+    }
+
+    for (const run of runs) {
+      if (run.length === 1) {
+        const b = run[0]
+        out.push({
+          isComposite: false,
+          id: String(b.id || ''),
+          block: b,
+          startMin: Number(b.startMin) || 0,
+          endMin: Number(b.endMin) || 1,
+        })
+        continue
+      }
+
+      const first = run[0]
+      const last = run[run.length - 1]
+      const startMin = Math.min(...run.map((b) => Number(b.startMin) || 0))
+      const endMin = Math.max(...run.map((b) => Number(b.endMin) || startMin + 1))
+      const displayStart = Math.min(...run.map((b) => Number(b._origStartMin ?? b.startMin) || 0))
+      const displayEnd = Math.max(...run.map((b) => Number(b._origEndMin ?? b.endMin) || displayStart + 1))
+
+      // Dominant phase weighted by actual duration (prefer non-'none' if tied/present unless all 'none')
+      const phaseDurs = new Map()
+      let totalTurns = 0
+      let isLive = false
+      for (const b of run) {
+        const pt = String(b.phaseType || 'none')
+        const dur = Math.max(1, (Number(b.endMin) || 0) - (Number(b.startMin) || 0))
+        phaseDurs.set(pt, (phaseDurs.get(pt) || 0) + dur)
+        totalTurns += Math.max(0, Math.floor(Number(b.turnCount) || 0))
+        if (b.isLive) isLive = true
+      }
+      let dominantPhaseType = 'none'
+      let bestDur = -1
+      for (const [pt, dur] of phaseDurs.entries()) {
+        if (pt === 'none') continue
+        if (dur > bestDur) {
+          bestDur = dur
+          dominantPhaseType = pt
+        }
+      }
+
+      out.push({
+        isComposite: true,
+        id: `${sid}:grp:${first.date || ''}:${Number(first.startSeq) || 0}-${Number(last.endSeq) || 0}:${run.length}`,
+        sessionId: sid,
+        workspaceId: String(first.workspaceId || ''),
+        workspaceName: String(first.workspaceName || ''),
+        workspacePath: String(first.workspacePath || ''),
+        date: String(first.date || ''),
+        startMin,
+        endMin,
+        displayStart,
+        displayEnd,
+        dominantPhaseType,
+        isLive,
+        totalTurns,
+        blocks: run,
+      })
+    }
+  }
+
+  out.sort((a, b) => a.startMin - b.startMin || a.id.localeCompare(b.id))
+  return out
+}
+
+/**
+ * Build the 2.5px proportional left accent strip for a multi-chapter composite block.
+ * In `phase` mode, renders a vertical `linear-gradient` with exact time-weighted phase bands;
+ * in `workspace` mode, returns the solid workspace swatch color.
+ */
+export function buildCompositeLeftStripBackground(blocks, colorMode, wsColorCss) {
+  if (colorMode === 'workspace') return wsColorCss
+  const list = Array.isArray(blocks) ? blocks : []
+  if (list.length === 0) return 'var(--fm-sched-ph-none)'
+  const totalStart = Math.min(...list.map((b) => Number(b.startMin) || 0))
+  const totalEnd = Math.max(totalStart + 1, ...list.map((b) => Number(b.endMin) || totalStart + 1))
+  const span = totalEnd - totalStart
+  const stops = []
+  let prevPct = 0
+  for (let i = 0; i < list.length; i += 1) {
+    const b = list[i]
+    const pt = String(b.phaseType || 'none')
+    const col = `var(--fm-sched-ph-${pt})`
+    const rawStart = Math.max(0, Math.min(100, (((Number(b.startMin) || totalStart) - totalStart) / span) * 100))
+    const rawEnd = Math.max(rawStart, Math.min(100, (((Number(b.endMin) || totalEnd) - totalStart) / span) * 100))
+    const p1 = i === 0 ? 0 : Math.min(rawStart, prevPct)
+    const p2 = i === list.length - 1 ? 100 : Math.max(rawEnd, p1)
+    stops.push(`${col} ${p1.toFixed(2)}%`, `${col} ${p2.toFixed(2)}%`)
+    prevPct = p2
+  }
+  return `linear-gradient(to bottom, ${stops.join(', ')})`
+}
+
+/**
+ * Compute stage-relative coordinates for the chapter hover tooltip, keeping it inside stage bounds.
+ */
+export function computeHoverTooltipPosition(clientX, clientY, stageRect, opts = {}) {
+  const tipW = Number(opts.width) || 264
+  const tipH = Number(opts.height) || 92
+  const stL = Number(stageRect && stageRect.left) || 0
+  const stT = Number(stageRect && stageRect.top) || 0
+  const stW = Math.max(tipW + 16, Number(stageRect && stageRect.width) || 900)
+  const stH = Math.max(tipH + 16, Number(stageRect && stageRect.height) || 640)
+
+  const relX = (Number(clientX) || stL + 100) - stL
+  const relY = (Number(clientY) || stT + 100) - stT
+  let left = relX + 12
+  let top = relY + 12
+  if (left + tipW > stW - 8) left = Math.max(8, relX - tipW - 12)
+  if (top + tipH > stH - 8) top = Math.max(8, relY - tipH - 12)
+  return { left: Math.round(left), top: Math.round(top) }
+}
+
+/**
  * Sort workspaces by `updatedAt` / `createdAt` (null-last) or Chinese-locale `name`.
  */
 export function sortScheduleWorkspaces(list, sortKey = 'updatedAt', sortDir = 'desc') {

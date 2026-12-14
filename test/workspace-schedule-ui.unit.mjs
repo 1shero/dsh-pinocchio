@@ -1048,6 +1048,230 @@ await run(
   },
 )
 
+await run(
+  'Multi-chapter A1+ composite card (scroll unlock/reset, short-card inline +N, hover tooltip, narrow CSS) & left-agenda anchored popover',
+  async () => {
+    // 1. CSS invariants for narrow cascade & scrollbar-hidden scroll mode
+    assert.ok(
+      SUPERVISOR_CSS.includes('@container evcard (max-width:156px){.fm-sched-ch-time{display:none}}'),
+      'narrow cards <=156px must hide per-row chapter start time',
+    )
+    assert.ok(
+      SUPERVISOR_CSS.includes('@container evcard (max-width:122px)') &&
+        SUPERVISOR_CSS.includes('.fm-sched-ev-count-pill:not(.is-scroll-on)'),
+      'ultra-narrow cards <=122px must hide non-active count pill and end-time to protect header start time',
+    )
+    assert.ok(
+      SUPERVISOR_CSS.includes(
+        '.fm-sched-ch-list.is-scroll{overflow-y:auto;scrollbar-width:none;overscroll-behavior:contain}',
+      ),
+      'unlocked scroll list must hide scrollbar and contain overscroll',
+    )
+
+    // 2. Fixture: 10 dense chapters (19:54..22:24) + 3 short chapters (14:00..14:32)
+    const denseChapters = Array.from({ length: 10 }, (_, idx) => {
+      const sMin = 19 * 60 + 54 + idx * 15
+      const eMin = sMin + 15
+      return {
+        id: `d-${idx + 1}`,
+        groupKey: `s-dense:phase:p${idx + 1}`,
+        kind: 'phase',
+        workspaceId: 'w1',
+        workspaceName: 'df-study',
+        workspacePath: 'D:\\demo-repo',
+        sessionId: 's-dense',
+        sessionTitle: '密集长会话',
+        archived: false,
+        isLive: false,
+        isSidechat: false,
+        isSubagent: false,
+        forkInfo: null,
+        phaseId: `p${idx + 1}`,
+        phaseType: idx === 1 ? 'design' : 'implement',
+        title: `第${idx + 1}章标题`,
+        snippet: `第${idx + 1}章复盘摘要`,
+        date: '2026-12-13',
+        startTs: Date.parse('2026-12-13T00:00:00+08:00') + sMin * 60000,
+        endTs: Date.parse('2026-12-13T00:00:00+08:00') + eMin * 60000,
+        startMin: sMin,
+        endMin: eMin,
+        durationMin: 15,
+        turnCount: 2,
+        firstTurn: idx * 2 + 1,
+        firstSeq: idx * 10 + 1,
+        startSeq: idx * 10 + 1,
+        endSeq: idx * 10 + 10,
+        fileCount: 1,
+        partIdx: 1,
+        partTotal: 1,
+        isShort: false,
+      }
+    })
+    const shortChapters = [0, 1, 2].map((idx) => {
+      const sMin = 14 * 60 + idx * 10
+      const eMin = sMin + 10
+      return {
+        id: `sh-${idx + 1}`,
+        groupKey: `s-short:phase:sp${idx + 1}`,
+        kind: 'phase',
+        workspaceId: 'w2',
+        workspaceName: 'design-notes',
+        workspacePath: 'D:\\docs',
+        sessionId: 's-short',
+        sessionTitle: '短时三章会话',
+        archived: false,
+        isLive: false,
+        isSidechat: false,
+        isSubagent: false,
+        forkInfo: null,
+        phaseId: `sp${idx + 1}`,
+        phaseType: idx === 0 ? 'debug' : 'polish',
+        title: `短章${idx + 1}`,
+        snippet: `短章摘要${idx + 1}`,
+        date: '2026-12-13',
+        startTs: Date.parse('2026-12-13T00:00:00+08:00') + sMin * 60000,
+        endTs: Date.parse('2026-12-13T00:00:00+08:00') + eMin * 60000,
+        startMin: sMin,
+        endMin: eMin,
+        durationMin: 10,
+        turnCount: 2,
+        firstTurn: idx * 2 + 1,
+        firstSeq: idx * 10 + 1,
+        startSeq: idx * 10 + 1,
+        endSeq: idx * 10 + 10,
+        fileCount: 1,
+        partIdx: 1,
+        partTotal: 1,
+        isShort: false,
+      }
+    })
+
+    const fixture = Object.assign({}, sampleFixture, { blocks: [...shortChapters, ...denseChapters] })
+    const fakeReact = createFakeReact()
+    const view = createWorkspaceScheduleView({
+      h,
+      React: fakeReact.api,
+      rpc: async (action, payload) => {
+        if (action === 'workspaceScheduleDetail') {
+          return {
+            ok: true,
+            session: { id: payload.sessionId, archived: false, totalTurns: 20 },
+            phase: null,
+            turns: [],
+            files: [],
+          }
+        }
+        return { ok: true }
+      },
+      now: () => Date.parse('2026-12-13T16:30:00+08:00'),
+    })
+    let ui = Object.assign({}, DEFAULT_WORKSPACE_SCHEDULE_UI, {
+      surfaceMode: 'schedule',
+      span: '3day',
+      showNight: true,
+      anchorDate: '2026-12-13',
+      focusedDate: '2026-12-13',
+    })
+    const renderNow = () => {
+      fakeReact.reset()
+      return expandTree(
+        view.WorkspaceScheduleView({
+          snapshot: { todayIso: '2026-12-13', scheduleFixture: fixture },
+          theme: 'light',
+          scheduleUi: ui,
+          onUpdateScheduleUi: (next) => {
+            ui = next
+          },
+        }),
+        new Map(),
+      )
+    }
+
+    let tree = renderNow()
+    let nodes = walk(tree)
+
+    // Left Agenda remains flat: all 13 individual chapters appear in sidebar
+    const agendaItems = nodes.filter((n) => n.props['data-fm-sched-agenda-id'])
+    assert.equal(agendaItems.length, 13, 'left agenda must keep all 13 flat chapter rows')
+
+    // Right Grid merges them into ONLY 2 composite cards (1 dense 10-ch + 1 short 3-ch)!
+    const compositeCards = nodes.filter((n) => hasClass(n, 'is-multi'))
+    assert.equal(compositeCards.length, 2, 'grid must collapse sequential chapters into 2 composite containers')
+    const shortCard = compositeCards.find((n) => hasClass(n, 'is-short-multi'))
+    const denseCard = compositeCards.find((n) => !hasClass(n, 'is-short-multi'))
+    assert.ok(shortCard && denseCard)
+
+    // Short 3-ch card has inline right-end "+2" button on its single chapter row
+    const inlineMoreBtn = walk(shortCard).find((n) => hasClass(n, 'fm-sched-ch-inline-more'))
+    assert.ok(
+      inlineMoreBtn && textOf(inlineMoreBtn) === '+2',
+      'short multi-chapter card must place +2 at right end of first row',
+    )
+
+    // Dense 10-ch card shows overflow "+ 其余 N 个章节" button
+    const moreBtn = walk(denseCard).find((n) => hasClass(n, 'fm-sched-ch-more'))
+    assert.ok(moreBtn && textOf(moreBtn).includes('+ 其余'), 'dense card must render + 其余 N 个章节 overflow row')
+
+    // Hovering a chapter row displays A2-style floating tooltip, mouseLeave clears it
+    const firstDenseRow = walk(denseCard).find((n) => n.props['data-fm-sched-block-id'] === 'd-1')
+    firstDenseRow.props.onMouseEnter({ clientX: 420, clientY: 240 })
+    tree = renderNow()
+    const tipNode = walk(tree).find((n) => hasClass(n, 'fm-sched-ch-tip'))
+    assert.ok(tipNode && textOf(tipNode).includes('第1章标题') && textOf(tipNode).includes('第1章复盘摘要'))
+    walk(tree)
+      .find((n) => n.props['data-fm-sched-block-id'] === 'd-1')
+      .props.onMouseLeave()
+    tree = renderNow()
+    assert.equal(
+      walk(tree).find((n) => hasClass(n, 'fm-sched-ch-tip')),
+      undefined,
+      'tooltip must hide on mouseLeave',
+    )
+
+    // Clicking "+ 其余" unlocks hidden-scrollbar scroll mode showing all 10 chapters
+    walk(tree)
+      .find((n) => hasClass(n, 'fm-sched-ch-more'))
+      .props.onClick({ stopPropagation: () => {} })
+    tree = renderNow()
+    const unlockedDense = walk(tree).find((n) => hasClass(n, 'is-scroll-open'))
+    assert.ok(unlockedDense, 'clicking + 其余 must unlock internal scroll mode')
+    assert.equal(
+      walk(unlockedDense).filter((n) => hasClass(n, 'fm-sched-ch-row')).length,
+      10,
+      'unlocked scroll mode must render all 10 chapter rows',
+    )
+
+    // Switching 3day -> week bucket automatically resets unlocked scroll state!
+    const weekBtn = walk(tree).find((n) => n.props['data-fm-sched-span'] === 'week')
+    weekBtn.props.onClick()
+    tree = renderNow()
+    assert.equal(
+      walk(tree).filter((n) => hasClass(n, 'is-scroll-open')).length,
+      0,
+      'switching 1/3/7-day bucket must automatically reset unlocked scroll state',
+    )
+
+    // Clicking a left-sidebar Agenda item opens minimal Mode-2 popover anchored BESIDE the left sidebar item!
+    const targetAgenda = walk(tree).find((n) => n.props['data-fm-sched-agenda-id'] === 'd-2')
+    assert.ok(targetAgenda)
+    targetAgenda.props.onClick({
+      stopPropagation: () => {},
+      currentTarget: { getBoundingClientRect: () => ({ left: 8, right: 248, top: 310, bottom: 354 }) },
+    })
+    await Promise.resolve()
+    tree = renderNow()
+    const popEl = walk(tree).find((n) => hasClass(n, 'fm-sched-detail-pop'))
+    assert.ok(popEl, 'clicking left agenda item must open detail popover')
+    assert.ok(
+      hasClass(popEl, 'caret-left'),
+      'popover must open to the right of left sidebar item with left-pointing caret',
+    )
+    assert.equal(popEl.props.style.left, '258px', 'popover must anchor right beside left agenda item (248 + 10px gap)')
+
+    fakeReact.dispose()
+  },
+)
+
 if (failures.length > 0) {
   console.error(`workspace-schedule-ui.unit.mjs FAILED (${passed} passed, ${failures.length} failed):`)
   for (const f of failures) console.error(' -', f)
