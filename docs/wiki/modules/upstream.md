@@ -66,7 +66,7 @@
 
 ## 4. 14 个 Host RPC（[lib/action-catalog.js](../../../lib/action-catalog.js) & [index.js](../../../index.js)）
 
-全宿主 **183** 个注册动作中 Upstream 注册 **14** 个 RPC（`!upstreamActive()` 时统一返回 `{ ok: false, disabled: true }`）：
+全宿主 **190** 个注册动作中 Upstream 注册 **14** 个 RPC（`!upstreamActive()` 时统一返回 `{ ok: false, disabled: true }`）：
 
 1. `upstreamBoardList`：按 `originFilePath` 同文件优先列出历史证据墙；
 2. `upstreamBoardGet`：零毫秒纯 SQLite 读取完整证据墙（不启动 Agent）；

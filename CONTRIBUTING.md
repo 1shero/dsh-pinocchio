@@ -82,7 +82,7 @@ npm run release:coexist
 3. **零 BOM 清单守卫（`npm run check:manifests`）**
    - 校验仓库根目录 `package.json`、`cordis.patch.yml` 与 `release/*/` 下所有清单均无 UTF-8 BOM 且 JSON 解析无误。
 4. **Host 动作词表一致性守卫（`node scripts/check-action-catalog.mjs`）**
-   - 双向核对 `index.js` 中唯一的 `switch (action)` 与 `lib/action-catalog.js` 的 `ACTION_NAMES`（当前 183 个动作），确保无漏登记、无冗余与无重复 case；新增 RPC 动作时必须同时在 `lib/action-catalog.js` 补充日志脱敏摘要与缓存失效范围分类。
+   - 双向核对 `index.js` 中唯一的 `switch (action)` 与 `lib/action-catalog.js` 的 `ACTION_NAMES`（当前 190 个动作），确保无漏登记、无冗余与无重复 case；新增 RPC 动作时必须同时在 `lib/action-catalog.js` 补充日志脱敏摘要与缓存失效范围分类。
 
 ---
 
@@ -99,8 +99,8 @@ npm run release:coexist
 ## 6. 常用命令速查
 
 ```bash
-npm test                  # 快速测试（4 项结构守卫 + 132 项核心单元/契约套件，共 136 项）
-npm run test:full         # 全量测试（4 项结构守卫 + legacy + AI + 磁盘缓存集成，共 171 项）
+npm test                  # 快速测试（4 项结构守卫 + 136 项核心单元/契约套件，共 140 项）
+npm run test:full         # 全量测试（4 项结构守卫 + legacy + AI + 磁盘缓存集成，共 175 项）
 npm run test:ai           # 仅运行 AI 面板相关测试套件
 npm run test:legacy       # 仅运行桌面/文件/窗口/预览/棱镜/溯流套件
 npm run test:integration  # 仅运行缓存磁盘层级集成测试

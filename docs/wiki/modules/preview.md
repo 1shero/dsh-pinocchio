@@ -97,6 +97,6 @@
 
 ### 4.4 `lib/http-routes.js`（`/api/pinocchio/pdf` 流式路由）与 `lib/archive-ops.js`
 
-- **`GET`/`HEAD /api/pinocchio/pdf?path=...`**：执行宿主同源 `requestRejection` 鉴权，校验 `sec-fetch-dest` 属于 `iframe/embed/object/document/frame`，由 `resolvePdfPath` 强校验绝对路径 + `.pdf` 后缀 + 常规文件，支持单段 `Range`（206 / 416），响应头强制 `content-disposition: inline`、`x-content-type-options: nosniff`、`cache-control: no-store` 与 `default-src 'none'; object-src 'none'; frame-ancestors 'self'`，通过 `createReadStream` 直接向浏览器推送字节流；
+- **`GET`/`HEAD /api/pinocchio/pdf?path=...`**：显式声明 `auth: 'required'`，在 DSH `0.3.0+` 校验 owner-only `peer`（`0.2.2` 回退同源 `requestRejection`），校验 `sec-fetch-dest` 属于 `iframe/embed/object/document/frame`，由 `resolvePdfPath` 强校验绝对路径 + `.pdf` 后缀 + 常规文件，支持单段 `Range`（206 / 416），响应头强制 `content-disposition: inline`、`x-content-type-options: nosniff`、`cache-control: no-store` 与 `default-src 'none'; object-src 'none'; frame-ancestors 'self'`，通过 `createReadStream` 直接向浏览器推送字节流；
 - **`pdfBytes` 兼容动作**：`index.js` 仍保留 32 MB 上限的 base64 `pdfBytes` 动作供兼容回退，生产前端统一走 `/api/pinocchio/pdf` 流式路由；
 - **`lib/archive-ops.js`**：预览调用 `archive(target, { op: 'list', maxEntries: 200 })`（`archiveList` RPC 默认 500 项），调用平台原生 `tar` / `bsdtar`（Windows 上为 `%SystemRoot%\System32\tar.exe`，POSIX ZIP 优先 `unzip` 回退 `tar`），每次列举/解压均强制执行 `validateArchiveEntries` 拦截 `..`、绝对路径、盘符前缀与空字节（Zip Slip 防护）。

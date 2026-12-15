@@ -2,11 +2,11 @@
 
 ## 1. 设计目的
 
-浏览器前端不具备直接访问本地文件系统与原生运行时服务的能力，所有真实磁盘 I/O、图像处理、PDF/Office 转换、原生窗口对话框、WASM SQLite 持久化以及 DSH 会话/工作区协调全部收口在 **Host 半**（根目录 [index.js](../../../index.js) + [lib/](../../../lib) **82** 个文件，共 **83** 个文件：82 个 `.js` 与 [lib/shell-icon.ps1](../../../lib/shell-icon.ps1)）。
+浏览器前端不具备直接访问本地文件系统与原生运行时服务的能力，所有真实磁盘 I/O、图像处理、PDF/Office 转换、原生窗口对话框、WASM SQLite 持久化以及 DSH 会话/工作区协调全部收口在 **Host 半**（根目录 [index.js](../../../index.js) + [lib/](../../../lib) **84** 个文件，共 **85** 个文件：84 个 `.js` 与 [lib/shell-icon.ps1](../../../lib/shell-icon.ps1)）。
 
 核心设计目标：
 
-1. **安全边界收敛**：浏览器只发送白名单内的具名 RPC `action` 或命中精确 HTTP 路由，经 `ctx.connection.requestRejection` 同源鉴权与 `resolveUploadTarget` / `resolvePdfPath` 校验后才接触磁盘；
+1. **安全边界收敛**：浏览器只发送白名单内的具名 RPC `action` 或命中精确 HTTP 路由，经 `auth: 'required'` + DSH `0.3.0+` owner-only `peer`（`0.2.2` 回退 `ctx.connection.requestRejection`）鉴权与 `resolveUploadTarget` / `resolvePdfPath` 校验后才接触磁盘；
 2. **原生包体与 Electron 兼容**：通过 [lib/raw-fs.js](../../../lib/raw-fs.js) 在 Electron 进程内透明加载 `original-fs`（不篡改全局 `process.noAsar`），确保把包含 `.asar` 文件的目录当作普通不透明文件进行列举、复制、移动与回收，避免 `Invalid package app.asar` 错误；
 3. **可选能力插拔**：除主插件 `pinocchio`（`dsh-pinocchio`）外，其余 9 个子功能均作为独立 Cordis 组件声明于 [cordis.patch.yml](../../../cordis.patch.yml) 与 [package.json](../../../package.json) `exports`，按开关独立启用或 fail-closed 降级；
 4. **有界内存与进程回收**：所有长生命周期内存表使用 [lib/bounded-map.js](../../../lib/bounded-map.js) 施加 LRU/TTL 硬上限；PDFium（6 页后重建 / 60s 空闲销毁）、LibreOfficeKit（90s 空闲销毁）与 PowerShell Shell 图标工作进程（120s 空闲销毁）按需拉起并自动回收。
@@ -18,8 +18,9 @@
 | 角色 | 所在模块 | 说明 |
 | :--- | :--- | :--- |
 | Cordis 入口与 9 个组件 | [index.js](../../../index.js)、[cordis.patch.yml](../../../cordis.patch.yml)、[package.json](../../../package.json)、[lib/*-component.js](../../../lib/thumbs-component.js) | `index.js` 顶层仅硬声明 `export const inject = ['webServer']`，业务能力经 `ctx.get(...)` 动态获取；`cordis.patch.yml` 注册 `pinocchio` 及 8 个可选组件 |
-| HTTP 传输层（5 类 / 11 条精确路由） | [lib/http-routes.js](../../../lib/http-routes.js) | 以 `kind: 'exact'` 向 `ctx.webServer` 注册 `/api/pinocchio/{rpc,pdf,wallpaper,upload}` 与 7 条 `/api/pinocchio/bundle/<name>.js` 分块路由（参见 [host-and-transport](../host-and-transport.md)） |
-| 动作目录与分发校验 | [lib/action-catalog.js](../../../lib/action-catalog.js)、[index.js](../../../index.js) | `ACTION_NAMES` 冻结 **183** 个动作；`dispatch` 先校验 `hasAction(action)`，执行后记脱敏 `opLog` 并按 `mutationScope` 失效工作区缓存 |
+| HTTP 传输层（7 类 / 13 条精确路由） | [lib/http-routes.js](../../../lib/http-routes.js) | 以 `kind: 'exact', auth: 'required'` 向 `ctx.webServer` 注册 `/api/pinocchio/{rpc,pdf,wallpaper,upload,held-blob,session-upload}` 与 7 条 `/api/pinocchio/bundle/<name>.js` 分块路由，支持 0.3.0 owner-only `peer` 校验与 0.2.2 `requestRejection` 回退（参见 [host-and-transport](../host-and-transport.md)） |
+| 宿主双版本兼容层 | [lib/host-compat.js](../../../lib/host-compat.js) | 隔离 DSH `0.2.2-rc.5` 与 `0.3.0-rc.2` 宿主接口差异：`readHostModelCatalog` / `hasHostModelCatalog`、`openPathViaHost`、`resolveDebugWebUrl`、`normalizeSessionOrigin`、`buildSessionAddress` |
+| 动作目录与分发校验 | [lib/action-catalog.js](../../../lib/action-catalog.js)、[index.js](../../../index.js) | `ACTION_NAMES` 冻结 **190** 个动作；`dispatch` 先校验 `hasAction(action)`，执行后记脱敏 `opLog` 并按 `mutationScope` 失效工作区缓存 |
 | 持久化数据目录 | `%LOCALAPPDATA%\dsh-pinocchio\`（非 Windows 回退 `~/.local/share/dsh-pinocchio/`） | 存放 `log.jsonl`、`settings.json`、`trash/`、`wallpapers/`、`notifications/notifications.db`、`ai-usage-ledger.db`、`ai-panel/sidechat-sessions.json`、`balance-usage*.json`、`internal-workspace/`、`supervisor/`、`toaster/`（`toasters/<cardDir>/toaster.json`、`runtime-state.json`、`placements.json`、`dock.json`、`ledger.json`、`batches.json`）、`prism/prism.db`、`upstream/` |
 | 可清理缓存根目录 | [lib/cache.js](../../../lib/cache.js)（默认 `<packageRoot>/cache/`，可配 `settings.cache.dir` 或 `FM_CACHE_DIR`） | 存放 `pic/`、`pdf/`、`ico/`、`thumb/`、`summary/`（含 `turn-summaries.db`）、`briefing/`、`prism/`（`prism-cache.db`）；`cacheClear` 同步调用 `aiTurnSummaryStore.reset()`（删除 `turn-summaries.db`）与 `cardSummaryService` / `supervisorBriefingService` / `replySummaryService` / `aiTurnSearchService` 的 `clear()`，不影响用户配置与 `ai-usage-ledger.db` |
 
@@ -43,14 +44,22 @@
 
 ### 3.1 HTTP 路由、鉴权与动作目录
 
-- **[lib/http-routes.js](../../../lib/http-routes.js)**：所有路由统一校验 `connection.requestRejection({ headers })` 与 `sec-fetch-dest`：
+- **[lib/http-routes.js](../../../lib/http-routes.js)**：全部 7 类 / 13 条路由均显式声明 `auth: 'required'`，在 DSH `0.3.0+` 校验 WebServer 传入的 `peer?.principal?.kind === 'owner'`（非 owner 返回 `403`），`peer === undefined` 时回退 `0.2.2` `connection.requestRejection({ headers })`，并校验 `sec-fetch-dest`：
   - `/api/pinocchio/rpc`（`POST`）：接收 `{ action, payload }` 并返回 `{ ok: true, value }` 或 `{ ok: false, error }`；
   - `/api/pinocchio/pdf`（`GET`/`HEAD`）：`resolvePdfPath` 严格校验绝对 `.pdf` 常规文件，支持 `parseByteRange` 单段 `206 Range`，附加 `nosniff`、`cache-control: no-store` 与严格沙箱 CSP；
   - `/api/pinocchio/wallpaper`（`GET`/`HEAD`）：按 ID 提供 `%LOCALAPPDATA%\dsh-pinocchio\wallpapers\` 图片流与长效 `immutable` 缓存；
   - `/api/pinocchio/upload`（`POST`）：浏览器外部拖入文件流式上传，上限 `MAX_UPLOAD_BYTES = 2 GB`（超限 `413`），`resolveUploadTarget` 拦截路径穿越/盘符/非法字符与空字节（`400`），写入 `.part` 临时文件后原子 `rename` 落盘，并触发 `onUploaded` 失效工作区缓存；
+  - `/api/pinocchio/held-blob`（`POST`/`GET`/`HEAD`）：「待发消息」永久附件流式读写通道（`<DATA_DIR>/ai-panel/held-messages/blobs/`，隔离于 `cache/` 清理）；
+  - `/api/pinocchio/session-upload`（`POST`）：浏览器 `File`/`Blob` 直通宿主 `fileUploads.uploadImageStream`/`uploadStream` 的流式附件通道（绕过 64 MiB JSON RPC 限制）；
   - `/api/pinocchio/bundle/<name>.js`（`GET`/`HEAD`）：严格白名单分发 `CHUNK_NAMES`（`shiki`、`katex`、`prism`、`toaster`、`workspace-manager`、`theme-light`、`ui-overlays`）产出文件 `client-<name>.js`，附 Weak ETag 与 `304 Not Modified` 支持。
+- **[lib/host-compat.js](../../../lib/host-compat.js)**：DSH `0.2.2-rc.5 ↔ 0.3.0-rc.2` 统一宿主兼容适配层：
+  - `readHostModelCatalog` / `hasHostModelCatalog`：优先调用 `ctx.modelController.catalog()`（0.3.0+），回退 `sessionController.modelCatalog()`（0.2.2），集中供 `index.js` 与全部 9 个后台 AI 服务及 `prism-service` 诊断探针复用；
+  - `openPathViaHost`：优先调用 `ctx.desktopFiles.open({ path, action }, signal)`（0.3.0+，不传 `sessionId`），依次回退 `sessionController.openWorkspacePath`（0.2.2）与插件 shell；
+  - `resolveDebugWebUrl`：按 `connection.authenticatedUrl`（0.2.2）→ `remoteConnection.loginUrl()` → 主动 `emit('webserver/entry-url')` → 裸 origin 解析，并在 `loader.await()` 后复写一次；
+  - `normalizeSessionOrigin`：完整保留 `'subagent' | 'side' | 'rewind'`，防止原生 `'side'`/`'rewind'` 被抹为 `null` 后误判为子智能体或孤儿清理；
+  - `buildSessionAddress`：对子智能体构造 `{ kind: 'subagent', parentSessionId, childSessionId, mode: 'unknown' }`，满足 `0.3.0-rc.2` 读取子智能体 `events()` 的持久父地址约束。
 - **[lib/action-catalog.js](../../../lib/action-catalog.js)**：
-  - `ACTION_NAMES` 冻结 **183** 个 RPC 动作，由 `scripts/check-action-catalog.mjs` 与 `index.js` 唯一 `switch (action)` 双向比对；
+  - `ACTION_NAMES` 冻结 **190** 个 RPC 动作，由 `scripts/check-action-catalog.mjs` 与 `index.js` 唯一 `switch (action)` 双向比对；
   - `FILE_MUTATION_SCOPE` / `mutationScope(action)` 登记 **17** 个文件变更动作的缓存失效粒度：8 项局部路径失效 `'paths'`（`newFolder`、`newFile`、`rename`、`batchRename`、`paste`、`trash`、`copy`、`archive`）与 9 项全量失效 `'all'`（`trashRestore`、`trashDelete`、`trashEmpty`、`undo`、`redo`、`supervisorOrganizeFiles`、`supervisorChatWithdraw`、`toasterOutputs`、`workspaceRelocateStart`）；
   - `summarizeAction(action, body)` 对日志记录统一脱敏，不将上传 Base64、AI 正文、搜索词、API Key（`balanceKeySave` 仅记 `{ remove, hasValue }`）、Prism/Upstream Prompt 或选区原文写入 `log.jsonl`。
 

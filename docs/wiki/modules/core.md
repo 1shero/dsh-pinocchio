@@ -46,7 +46,7 @@
 | `core/appearance-state.js` | `APPEARANCE_KEY` (`'fm.appearance.v1'`)、`APPEARANCE_MODES` (`dark\|light\|system`)、`REDUCED_MOTION_KEY` (`'fm.reduced-motion.v1'`)、`PERSIST_WINDOWS_KEY` (`'fm.persist-windows.v1'`)、`GRID_ZOOM_DESKTOP_KEY` (`'fm.grid-zoom.desktop.v1'`)、`GRID_ZOOM_WINDOW_KEY` (`'fm.grid-zoom.window.v1'`)、`GRID_ZOOM_LEVELS`（4 档：`紧凑 44/78×88`、`标准 56/94×102`、`大图标 72/112×120`、`超大 96/136×146`）、`isBrightRgb`（Rec.709 亮壁纸阈值 `>= 168`，结合 `0–60%` 暗化系数计算） | 封装桌面/窗口外观模式、系统跟随解析、减弱动效开关、跨刷新窗口持久化开关及壁纸文字对比度自适应判定，所有 `localStorage` 读写均捕获隐私模式或配额异常。 |
 | `core/wm-theme.js` | `WORKSPACE_MANAGER_THEME_KEY` (`'fm.workspace-manager.theme.v1'`)、`WORKSPACE_MANAGER_THEMES` (`['glass', 'solid']`)、`DEFAULT_WORKSPACE_MANAGER_THEME` (`'solid'`)、`loadWorkspaceManagerTheme`、`saveWorkspaceManagerTheme`、`sanitizeWorkspaceManagerTheme` | 管理实体石墨（`solid`，默认）与磨玻璃（`glass`）双材质偏好。 |
 | `core/chunk-loader.js` | `CHUNK_NAMES`（7 块白名单）、`DEFAULT_BUNDLE_BASE` (`'/api/pinocchio/bundle/'`)、`createChunkLoader(options)` → `{ loadChunk, getLoaded, revalidateChunks, subscribeInvalidation, scheduleIdlePrefetch, cancelIdlePrefetch, dispose }` | 管理全部客户端懒加载 `<script>` 分块的请求去重、15s 超时防卡死、执行注册在 `globalThis.__fmChunks__[name]` 上的分块工厂，并结合 `HEAD` 请求探测弱 ETag 变更；一旦检测到热重建产物更新，`revalidateChunks()` 自动驱逐缓存、写入 `?v=<etag>` 并通知订阅组件（`lazy-chunk-shell`）无缝重渲染。另提供面向 `['shiki', 'katex']` 的空闲预热调度（`document.hidden` 时自动中止）。 |
-| `core/pending-inbox.js` | `pathKey`, `leafName`, `mergePendingInboxItems` | 被桌面通知系统与左栏 AI 总管共用的纯函数：将可读可直接在位应答的原生 `uiSession` pending 载体与 Host 跨工作区 `pendingInbox` 按 `sessionId` 去重合并，并按紧迫度（`approval > plan-review > question`）→ 可就地应答性 → 最长等待时间排序。 |
+| `core/pending-inbox.js` | `pathKey`, `leafName`, `mergePendingInboxItems`, `readNativePendingSource` | 被桌面通知系统、AI 面板与左栏 AI 总管共用的纯函数与兼容读取器：`readNativePendingSource(clientCtx)` 按 `ctx.get('uiSession.sessionStatus')`（DSH 0.3.0+ 独立子服务）→ `try/catch ui.sessionStatus`（0.2.2）→ `ui.pendingInteractions`（0.3.0 只读回退）安全读取待审批载体；`mergePendingInboxItems` 将可就地应答的原生载体与 Host 跨工作区 `pendingInbox` 按 `sessionId` 去重合并，并按紧迫度（`approval > plan-review > question`）→ 可就地应答性 → 最长等待时间排序。 |
 | `core/workspace-props.js` | `EMPTY_METRIC` (`'—'`), `formatMetricCount`, `formatMetricTokens`, `formatDurationMs`, `formatTimeSpanMs`, `formatMetricByKey`, `formatRelativeTime`, `formatFullTime`, `statusLabel`, `formatCountLabel`, `metricNumber`, `metricCellText`, `workspaceName`, `workspacePropertiesFields`, `sessionPropertiesFields` | 工作区与会话统计展示及右键「属性」弹窗字段构造器，在主视图与按需加载的 `workspace-manager` 分块间复用。 |
 
 ---
@@ -57,11 +57,11 @@
 
 - `src/chunks/shiki.js` → `client-shiki.js`（**2030.0 KB**）：JavaScript 正则引擎 + 常用语言包 + Shiki 高亮核心（空闲预热）；
 - `src/chunks/katex.js` → `client-katex.js`（**262.7 KB**）：KaTeX 公式渲染器（空闲预热）；
-- `src/chunks/workspace-manager.js` → `client-workspace-manager.js`（**564.8 KB**）：导出全画布工作区总管视图（`SupervisorView`）、AI 总管（`SupervisorPanel`）及 `SUPERVISOR_CSS`；
-- `src/chunks/ui-overlays.js` → `client-ui-overlays.js`（**427.3 KB**）：导出 `OVERLAYS_CSS` 以及 16 个按需交互浮窗与弹窗工厂（`createControlCenter`、`createWallpaperPanel`、`createNotificationCenterDrawer`、`createBalanceWidget`、`createTrashBody`、`createBatchRenameDialog`、`createPropertiesDialog`、`createTimelineView`、`createTurnSearchBar`、`createPhaseOverlayHost`、`createPhaseOrganizeModal`、`createSidechatFloatLayer`、`createSidechatBubble`、`createAiUsageLedgerModal`、`createUpstreamBoardFloatLayer`、`createUpstreamDiagModal`）；
-- `src/chunks/prism.js` → `client-prism.js`（**321.0 KB**）：导出文件夹棱镜视图、Preflight/Settings/Progress 弹窗、Gazette 透镜及 `PRISM_CSS`；
-- `src/chunks/toaster.js` → `client-toaster.js`（**277.4 KB**）：导出面包机右栏/顶栏胶囊/Morph A 流窗/管理台/向导/武器轮及 `TOASTER_CSS`；
-- `src/chunks/theme-light.js` → `client-theme-light.js`（**110.9 KB**）：仅在有效外观解析为 `light` 时注入 `LIGHT_THEME_CSS`。
+- `src/chunks/workspace-manager.js` → `client-workspace-manager.js`（**707.9 KB**）：导出全画布工作区总管视图（`SupervisorView`）、工作日程 V1、AI 总管（`SupervisorPanel`）及 `SUPERVISOR_CSS`；
+- `src/chunks/ui-overlays.js` → `client-ui-overlays.js`（**549.7 KB**）：导出 `OVERLAYS_CSS` 以及重型按需交互浮窗与弹窗工厂（`createControlCenter`、`createWallpaperPanel`、`createNotificationCenterDrawer`、`createBalanceWidget`、`createTrashBody`、`createBatchRenameDialog`、`createPropertiesDialog`、`createHeldPopover`、`createTimelineView`、`createTurnSearchBar`、`createPhaseOverlayHost`、`createPhaseOrganizeModal`、`createSidechatFloatLayer`、`createSidechatBubble`、`createAiUsageLedgerModal`、`createUpstreamBoardFloatLayer`、`createUpstreamDiagModal`）；
+- `src/chunks/prism.js` → `client-prism.js`（**339.0 KB**）：导出文件夹棱镜视图、Preflight/Settings/Progress 弹窗、Gazette 透镜及 `PRISM_CSS`；
+- `src/chunks/toaster.js` → `client-toaster.js`（**291.7 KB**）：导出面包机右栏/顶栏胶囊/Morph A 流窗/管理台/向导/武器轮及 `TOASTER_CSS`；
+- `src/chunks/theme-light.js` → `client-theme-light.js`（**172.9 KB**）：仅在有效外观解析为 `light` 时注入 `LIGHT_THEME_CSS`。
 
 ---
 

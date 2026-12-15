@@ -6,7 +6,7 @@
 
 ### 本地文件系统访问
 - **设计即具备本地文件读写权限**：一旦在用户的 DSH Profile 中安装并启用，Host 半（`index.js` 与 `lib/core.js`）运行在当前操作系统用户的权限上下文中，可通过本地同源鉴权路由对用户本机磁盘及挂载驱动器执行浏览、预览、复制、移动、重命名、归档压缩/解压、回收站迁移及写入操作。
-- **同源与传输防护**：全部 5 条本地 HTTP 路由（`/api/pinocchio/rpc`、`/api/pinocchio/pdf`、`/api/pinocchio/wallpaper`、`/api/pinocchio/upload`、`/api/pinocchio/bundle/`）均校验本地同源与宿主鉴权；文件上传路由限制单文件上限 `2 GB`、先写 `.part` 临时文件再原子重命名，并拒绝路径穿越；PDF、自定义壁纸（`/api/pinocchio/wallpaper`）与懒加载分块路由均限制 `Sec-Fetch-Dest` 目标类型以防止跨站滥用。
+- **同源、Owner-Only 鉴权与传输防护**：全部 7 组 / 13 条本地精确 HTTP 路由（`/api/pinocchio/rpc`、`/api/pinocchio/pdf`、`/api/pinocchio/wallpaper`、`/api/pinocchio/upload`、`/api/pinocchio/held-blob`、`/api/pinocchio/session-upload` 及 7 条 `/api/pinocchio/bundle/<name>.js`）均显式声明 `auth: 'required'`——在 DSH `0.3.0+` 校验 WebServer 准入的 `peer.principal.kind === 'owner'`（非 owner Peer 返回 `403`），在 DSH `0.2.2` 回退 `connection.requestRejection` 同源鉴权；文件上传路由限制单文件上限 `2 GB`、先写 `.part` 临时文件再原子重命名，并拒绝路径穿越；PDF、自定义壁纸（`/api/pinocchio/wallpaper`）、待发附件读取（`/api/pinocchio/held-blob`）与懒加载分块路由均限制 `Sec-Fetch-Dest` 目标类型以防止跨站滥用。
 
 ### 只读沙箱与 AI 交互安全
 - **溯流 · 证据墙（`pinocchio-upstream`）与 AI 阶段划分 / 棱镜采风**：
