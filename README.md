@@ -92,6 +92,7 @@
 - **消息精简与自动分章节（双层压缩）**：自动将历史长回复折叠为精简摘要（最新一轮默认保留原文，随时一键穿透回原文，分支会话通过血缘缓存零成本共享）；同时可以用LLM将数十轮扁平消息自动分块聚合成少数**阶段章节**（附精炼章题、章概、分块依据与整章累计净 Diff，支持在书签抽屉与时间线中按需微调边界）。
 - **AI 强化搜索与章节上下文注入**：结合「本地毫秒级关键词初筛 + 轻量模型语义精排与兜底」，只记得模糊意思也能找回对应对话（按预算注入轮次摘要与改动文件，并通过轮号白名单防幻觉）；**每条命中结果都会自动带上所属阶段章节标题**，一眼看清它发生在哪个任务阶段，告别断章取义。
 - **「顺便问（Sidechat）」隔离旁路**：想追问细节又怕污染主线时，可随时弹出继承当前上下文的独立分支浮窗；问完关窗即自动归档隐身，确认有价值的片段既能原文字块带回主对话，也能一键转正为独立会话标签页。
+- **「待发消息（Held Messages）」多条暂存与松耦合提醒**：不想打断工作中的 AI 时，可用输入框上方「待发」胶囊或 `Alt+Enter` 随手暂存多条文本、`@` 引用与图片/文件（输入框非空自动切为「存入待发」，附件上限对齐 DSH 原生 50 MiB 单图 / 20 张 / 200 MiB 总图且通用文件与 0 字节文件不设额外上限）；数据独立持久化于本地目录（清理缓存不会误删），按「当前会话 / 本工作区 / 独立 / 全部」四标签页管理——即便会话或工作区改名、移动或删除，原条目仍自动转入「独立」可双击编辑（`Esc`/点外侧自动保存）并随时一键直发或忙碌时入队，AI 本轮结束后以温和胶囊脉冲轻提醒而不抢焦点。
 
 > 体验与文档：[在线试玩 AI 面板](https://1shero.github.io/dsh-pinocchio/demo/ai-panel.html)（本地 [`ai-panel.html`](docs/demo/ai-panel.html)） · [AI 面板手册](docs/wiki/modules/ai.md)
 
@@ -222,7 +223,7 @@ dsh plugin --profile web add github:1shero/dsh-pinocchio
 | `pinocchio` | `dsh-pinocchio` | 主插件：桌面、多窗口、文件内核、本地回收站与通知中心 | 整个桌面入口与核心面板消失 |
 | `pinocchio-thumbs` | `dsh-pinocchio/thumbs` | 图片缩略图与系统/EXE 图标提取管线 | 文件与桌面图标回退为内置矢量字形 |
 | `pinocchio-preview` | `dsh-pinocchio/preview` | 右侧多格式文件预览栏（文本/代码/Markdown/图片/PDF/Office/归档） | 工具栏隐藏预览切换按钮，Host 拒绝预览请求 |
-| `pinocchio-ai` | `dsh-pinocchio/ai` | 窗口内嵌 AI 对话面板、长会话治理、时间线与顺便问浮窗 | 隐藏 AI 面板按钮与输入框，窗口退化为纯文件管理器 |
+| `pinocchio-ai` | `dsh-pinocchio/ai` | 窗口内嵌 AI 对话面板、长会话治理、时间线、顺便问浮窗与待发消息 | 隐藏 AI 面板按钮与输入框，窗口退化为纯文件管理器 |
 | `pinocchio-workspace-manager` | `dsh-pinocchio/workspace-manager` | 工作区总管三视图、全工作区工作日程 V1、态势监控预览栏与 AI 总管面板 | 隐藏工作区总管入口，文件/AI/预览功能不受影响 |
 | `pinocchio-toaster` | `dsh-pinocchio/toaster` | 面包机批量 AI 处理工作台与文件停放区（Dock） | 隐藏右侧停放区与文件右键面包机投递菜单 |
 | `pinocchio-prism` | `dsh-pinocchio/prism` | 文件夹棱镜（目录简报与专属报道）及 SQLite 账本 | 隐藏工具栏棱镜按钮，停用棱镜角标与相关 RPC |
@@ -236,7 +237,7 @@ dsh plugin --profile web add github:1shero/dsh-pinocchio
 
 ```text
 dsh-pinocchio/
-├── index.js                   # Host 入口：插件生命周期、183 个 RPC 分发与鉴权
+├── index.js                   # Host 入口：插件生命周期、190 个 RPC 分发与鉴权
 ├── build.mjs                  # esbuild 客户端构建脚本（主包 + 7 个按需懒加载分块）
 ├── cordis.patch.yml           # 9 个可开关 Cordis 组件注册清单
 ├── client.js                  # 预构建客户端主包（与 7 个 client-*.js 分块一并提交以支持免编译直装）
