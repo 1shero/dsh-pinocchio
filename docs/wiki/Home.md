@@ -2,7 +2,7 @@
 
 **匹诺曹桌面（DSH Pinocchio）** 把**桌面式文件管理**与 **DeepSeek Harness（DSH）的对话 / 多智能体能力**整合在同一个全屏界面里：**在文件所在处直接开展工作**——工作区从“前置条件”降级为按需触发的“事后归置动作”。
 
-> 本目录（`docs/wiki/`）全部文档与当前 `dsh-pinocchio` v`0.7.4` 源码严格对齐；开发约束、构建流程与联调方法见 [README](../../README.md) 与 [CONTRIBUTING](../../CONTRIBUTING.md)。
+> 本目录（`docs/wiki/`）全部文档与当前 `dsh-pinocchio` v`0.7.5` 源码严格对齐；开发约束、构建流程与联调方法见 [README](../../README.md) 与 [CONTRIBUTING](../../CONTRIBUTING.md)。
 
 ---
 
@@ -10,7 +10,7 @@
 
 | 项 | 现状 |
 | :--- | :--- |
-| 插件包与源码 | `dsh-pinocchio`（v`0.7.4`，`MIT`，`private: false`）；源码平铺于仓库根目录（`index.js`、`lib/`、`src/`、`test/`、`scripts/`、`locale/`） |
+| 插件包与源码 | `dsh-pinocchio`（v`0.7.5`，`MIT`，`private: false`）；源码平铺于仓库根目录（`index.js`、`lib/`、`src/`、`test/`、`scripts/`、`locale/`） |
 | 宿主入口与路由 | 侧栏图标 `id: 'files'`（`sidebar.panellist`，`order: 20`，文案「桌面 / Desktop」）或快捷键 `Ctrl+Alt+E`，注册至 `main` 面板页（`key: 'files'`）；本地化命名空间 `'pinocchio'`；HTTP 路由前缀 `/api/pinocchio/*` |
 | 运行时数据目录 | Windows：`%LOCALAPPDATA%\dsh-pinocchio\`（环境变量回退 `APPDATA`；当前仅在 Windows 10/11 完成开发与验证，尚未针对 macOS / Linux 做适配） |
 | 宿主版本基线 | 双版本兼容并已实机验证于 **DeepSeek Harness `0.2.2-rc.5` 与 `0.3.0-rc.2`**（未对更早版本做兼容性测试） |

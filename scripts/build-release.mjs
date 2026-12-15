@@ -81,7 +81,7 @@ ${modeSummary}
 ## 前置条件
 
 - 操作系统：**仅支持 Windows 10 / Windows 11**（尚未针对 macOS / Linux 进行适配与测试，特别是系统图标、缩略图、盘符导航与桌面壳交互）
-- 已安装 **DeepSeek Harness \`0.2.2\`**（基于桌面版 \`0.2.2-rc.5\` 开发测试，**未对更早版本做兼容性测试**）
+- 已安装 **DeepSeek Harness \`0.2.2-rc.5\` 或 \`0.3.0-rc.2\`**（已双版本兼容并实机验证，**未对更早版本做兼容性测试**）
 - 目标 profile 可写（默认 \`%USERPROFILE%\\.dsh\\profiles\\desktop\`）
 
 ## 升级 / 换装（重要）

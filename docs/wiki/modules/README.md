@@ -8,7 +8,7 @@
 2. **故障可隔离降级**：业务入口通过 `core/errors.js` 挂载作用域前缀（如 `[files.icons.attach]`），单点异常安全回退空列表/字形而不冲击 React 主树；
 3. **单一状态真源**：全应用共用唯一由 `ui/store.js` 创建的 `store`，以及唯一由 `windows/panel-runtime.js` 写入的 `state.panelState`。
 
-当前仓库（`dsh-pinocchio` v`0.7.4`）模块分布如下：
+当前仓库（`dsh-pinocchio` v`0.7.5`）模块分布如下：
 
 - **Client 源码（`src/`）**：共 **261** 个 `.js` 模块（横跨 16 个目录组，全部由 `npm run check:imports` 与 `npm run check:state` 检查），打包产出首屏 `client.js`（**2058.7 KB**）及 `src/chunks/` 下 **7** 个按需懒加载分块（`shiki`、`katex`、`prism`、`toaster`、`workspace-manager`、`theme-light`、`ui-overlays`）；
 - **Host 源码（`index.js` + `lib/`）**：`lib/` **84** 个文件（83 个 `.js` 与 [lib/shell-icon.ps1](../../../lib/shell-icon.ps1)），连同 `index.js` 共 **85** 个文件，支撑 [lib/action-catalog.js](../../../lib/action-catalog.js) 中的 **190** 个注册 RPC 动作；

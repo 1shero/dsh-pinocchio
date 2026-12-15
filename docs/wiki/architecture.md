@@ -71,7 +71,7 @@ useSyncExternalStore 重渲染              handle(action, payload) → lib/acti
 
 ```text
 dsh-pinocchio/
-  package.json       包名 dsh-pinocchio (v0.7.4)，exports 导出主入口、./client、./icon、./package.json、./locale/*.json 与 9 个可选组件；
+  package.json       包名 dsh-pinocchio (v0.7.5)，exports 导出主入口、./client、./icon、./package.json、./locale/*.json 与 9 个可选组件；
                      devDependencies（esbuild / shiki / katex / micromark / mdast / prettier）不打入运行期依赖；
                      dependencies 仅保留 @hyzyla/pdfium 与 sql.js（零原生 C++ 插件；离线 Release 包打入 vendor/）
   cordis.patch.yml   插入 9 个 Cordis 条目（pinocchio + 8 个可选开关子组件）
