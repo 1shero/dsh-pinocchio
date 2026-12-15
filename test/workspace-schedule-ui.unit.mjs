@@ -115,6 +115,15 @@ function hasClass(node, cls) {
   return cn.split(/\s+/).includes(cls)
 }
 
+function localTs(isoLocal) {
+  // Construct local wall-clock epoch ms in the runner's timezone so fixtures match
+  // WorkspaceScheduleView's local Date(now()) calculations on any TZ (e.g. UTC on CI).
+  const [datePart, timePart = '00:00:00'] = String(isoLocal).split('T')
+  const [y, mo, d] = datePart.split('-').map(Number)
+  const [hh = 0, mm = 0, ss = 0] = timePart.split(':').map(Number)
+  return new Date(y, mo - 1, d, hh, mm, ss, 0).getTime()
+}
+
 const sampleFixture = {
   ok: true,
   available: true,
@@ -147,8 +156,8 @@ const sampleFixture = {
       title: '完成 Fantastical 平铺卡片',
       snippet: '实现 0px 方角事件块与窄卡容器查询',
       date: '2026-12-13',
-      startTs: Date.parse('2026-12-13T10:00:00+08:00'),
-      endTs: Date.parse('2026-12-13T11:30:00+08:00'),
+      startTs: localTs('2026-12-13T10:00:00'),
+      endTs: localTs('2026-12-13T11:30:00'),
       startMin: 600,
       endMin: 690,
       durationMin: 90,
@@ -181,8 +190,8 @@ const sampleFixture = {
       title: '评审日程交互细节并定稿',
       snippet: '已确认 42px 双行最小高度与无空隙侧栏',
       date: '2026-12-13',
-      startTs: Date.parse('2026-12-13T11:00:00+08:00'),
-      endTs: Date.parse('2026-12-13T11:45:00+08:00'),
+      startTs: localTs('2026-12-13T11:00:00'),
+      endTs: localTs('2026-12-13T11:45:00'),
       startMin: 660,
       endMin: 705,
       durationMin: 45,
@@ -215,8 +224,8 @@ const sampleFixture = {
       title: '排查午夜构建超时问题',
       snippet: '调整打包预算参数',
       date: '2026-12-13',
-      startTs: Date.parse('2026-12-13T22:10:00+08:00'),
-      endTs: Date.parse('2026-12-13T22:40:00+08:00'),
+      startTs: localTs('2026-12-13T22:10:00'),
+      endTs: localTs('2026-12-13T22:40:00'),
       startMin: 1330,
       endMin: 1360,
       durationMin: 30,
@@ -247,7 +256,7 @@ await run(
       h,
       React: fakeReact.api,
       rpc: null,
-      now: () => Date.parse('2026-12-13T15:54:00+08:00'),
+      now: () => localTs('2026-12-13T15:54:00'),
     })
     const ui = Object.assign({}, DEFAULT_WORKSPACE_SCHEDULE_UI, { sideTab: 'agenda' })
     fakeReact.reset()
@@ -313,7 +322,7 @@ await run(
       h,
       React: fakeReact.api,
       rpc: null,
-      now: () => Date.parse('2026-12-13T15:54:00+08:00'),
+      now: () => localTs('2026-12-13T15:54:00'),
     })
     const ui = Object.assign({}, DEFAULT_WORKSPACE_SCHEDULE_UI, {
       sideTab: 'filter',
@@ -389,7 +398,7 @@ await run(
         if (action === 'aiPhaseOrganizeHistory') return { ok: true, job: { status: 'done', addedCount: 1 } }
         return { ok: true }
       },
-      now: () => Date.parse('2026-12-13T15:54:00+08:00'),
+      now: () => localTs('2026-12-13T15:54:00'),
     })
 
     const renderWithProps = () => {
@@ -498,7 +507,7 @@ await run('disabled RPC response renders clean degraded notice without throwing'
     h,
     React: fakeReact.api,
     rpc: null,
-    now: () => Date.parse('2026-12-13T15:54:00+08:00'),
+    now: () => localTs('2026-12-13T15:54:00'),
   })
   fakeReact.reset()
   const tree = expandTree(
@@ -696,7 +705,7 @@ await run(
         }
         return { ok: true }
       },
-      now: () => Date.parse('2026-12-13T15:54:00+08:00'),
+      now: () => localTs('2026-12-13T15:54:00'),
     })
 
     let curFixture = sampleFixture
@@ -793,7 +802,7 @@ await run(
   'Bugfix: agenda downward scroll crosses into next month without stalling, mini-next aligns to target month, and cross-month click scrolls after new month commits',
   async () => {
     const fakeReact = createFakeReact()
-    let nowTs = Date.parse('2026-10-11T10:00:00+08:00')
+    let nowTs = localTs('2026-10-11T10:00:00')
     const view = createWorkspaceScheduleView({
       h,
       React: fakeReact.api,
@@ -966,7 +975,7 @@ await run(
         }
         return { ok: true }
       },
-      now: () => Date.parse('2026-12-13T16:30:00+08:00'),
+      now: () => localTs('2026-12-13T16:30:00'),
     })
 
     let ui = Object.assign({}, DEFAULT_WORKSPACE_SCHEDULE_UI, {
@@ -1098,8 +1107,8 @@ await run(
         title: `第${idx + 1}章标题`,
         snippet: `第${idx + 1}章复盘摘要`,
         date: '2026-12-13',
-        startTs: Date.parse('2026-12-13T00:00:00+08:00') + sMin * 60000,
-        endTs: Date.parse('2026-12-13T00:00:00+08:00') + eMin * 60000,
+        startTs: localTs('2026-12-13T00:00:00') + sMin * 60000,
+        endTs: localTs('2026-12-13T00:00:00') + eMin * 60000,
         startMin: sMin,
         endMin: eMin,
         durationMin: 15,
@@ -1136,8 +1145,8 @@ await run(
         title: `短章${idx + 1}`,
         snippet: `短章摘要${idx + 1}`,
         date: '2026-12-13',
-        startTs: Date.parse('2026-12-13T00:00:00+08:00') + sMin * 60000,
-        endTs: Date.parse('2026-12-13T00:00:00+08:00') + eMin * 60000,
+        startTs: localTs('2026-12-13T00:00:00') + sMin * 60000,
+        endTs: localTs('2026-12-13T00:00:00') + eMin * 60000,
         startMin: sMin,
         endMin: eMin,
         durationMin: 10,
@@ -1170,7 +1179,7 @@ await run(
         }
         return { ok: true }
       },
-      now: () => Date.parse('2026-12-13T16:30:00+08:00'),
+      now: () => localTs('2026-12-13T16:30:00'),
     })
     let ui = Object.assign({}, DEFAULT_WORKSPACE_SCHEDULE_UI, {
       surfaceMode: 'schedule',
@@ -1310,7 +1319,7 @@ await run(
         }
         return { ok: true }
       },
-      now: () => Date.parse('2026-12-13T16:30:00+08:00'),
+      now: () => localTs('2026-12-13T16:30:00'),
     })
     const render1 = () => {
       fakeReact1.reset()
@@ -1386,8 +1395,8 @@ await run(
       title: `章节${idx + 1}`,
       snippet: `摘要${idx + 1}`,
       date: '2026-12-13',
-      startTs: Date.parse('2026-12-13T10:00:00+08:00') + idx * 1800000,
-      endTs: Date.parse('2026-12-13T10:30:00+08:00') + idx * 1800000,
+      startTs: localTs('2026-12-13T10:00:00') + idx * 1800000,
+      endTs: localTs('2026-12-13T10:30:00') + idx * 1800000,
       startMin: 600 + idx * 30,
       endMin: 630 + idx * 30,
       durationMin: 30,
@@ -1405,7 +1414,7 @@ await run(
       h,
       React: countedReactApi,
       rpc: null,
-      now: () => Date.parse('2026-12-13T16:30:00+08:00'),
+      now: () => localTs('2026-12-13T16:30:00'),
     })
     const renderMove = () => {
       rawReact.reset()
@@ -1441,7 +1450,7 @@ await run(
 
     // 3. Async blocks arriving after mini-prev re-pin 2026-11-01 to its shifted offsetTop
     const fakeReact2 = createFakeReact()
-    let nowTs = Date.parse('2026-12-13T10:00:00+08:00')
+    let nowTs = localTs('2026-12-13T10:00:00')
     let fixture = { ok: true, available: true, revision: 1, blocks: [], workspaces: [], monthPips: {} }
     const view2 = createWorkspaceScheduleView({
       h,
@@ -1510,7 +1519,7 @@ await run(
       h,
       React: fakeReact.api,
       rpc: null,
-      now: () => Date.parse('2026-12-13T15:54:00+08:00'),
+      now: () => localTs('2026-12-13T15:54:00'),
     })
     const renderNow = () => {
       fakeReact.reset()
@@ -1543,7 +1552,7 @@ await run(
       h,
       React: fakeReactRemount.api,
       rpc: null,
-      now: () => Date.parse('2026-12-13T15:54:00+08:00'),
+      now: () => localTs('2026-12-13T15:54:00'),
     })
     const renderRemount = () => {
       fakeReactRemount.reset()
@@ -1659,7 +1668,7 @@ await run(
       h,
       React: viewReact.api,
       rpc: null,
-      now: () => Date.parse('2026-12-13T15:54:00+08:00'),
+      now: () => localTs('2026-12-13T15:54:00'),
     })
     const renderView = () => {
       viewReact.reset()
