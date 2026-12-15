@@ -265,35 +265,45 @@ await test('hard-delete removes unreferenced blobs immediately and keeps shared 
 
 await test('permanent held-messages storage is 100% isolated from lib/cache.js clearAllCache()', async () => {
   await withTempStore(async ({ dataDir, store }) => {
-    configureCache(dataDir)
-    await writePic('pic-key', Buffer.from('thumb-bytes'), { width: 10, height: 10 })
-
-    const blob = await store.saveBlobStream({
-      stream: Readable.from([PNG_1X1]),
-      name: 'precious.png',
-      mediaType: 'image/png',
-      kind: 'image',
-    })
-    const created = await store.create({ text: '清理缓存绝不能误删我', blobRefs: [blob] })
-    const blobPath = (await store.resolveBlobFile(blob.blobId)).file
-
-    // Run full cache clear on the SAME dataDir
-    const statsBefore = await getCacheStats()
-    assert.ok(statsBefore.files >= 1)
-    await clearAllCache()
-    const statsAfter = await getCacheStats()
-    assert.equal(statsAfter.files, 0)
-
-    // Held index & blob remain completely untouched!
-    assert.ok((await stat(blobPath)).isFile())
-    const fresh = createAiHeldStore({ dataDir })
+    const prevCacheDir = process.env.FM_CACHE_DIR
+    const isolatedCacheDir = path.join(dataDir, 'disposable-cache')
+    process.env.FM_CACHE_DIR = isolatedCacheDir
     try {
-      const listed = await fresh.list()
-      assert.equal(listed.items.length, 1)
-      assert.equal(listed.items[0].id, created.item.id)
-      assert.equal(listed.items[0].text, '清理缓存绝不能误删我')
+      configureCache(dataDir)
+      await writePic('pic-key', Buffer.from('thumb-bytes'), { width: 10, height: 10 })
+
+      const blob = await store.saveBlobStream({
+        stream: Readable.from([PNG_1X1]),
+        name: 'precious.png',
+        mediaType: 'image/png',
+        kind: 'image',
+      })
+      const created = await store.create({ text: '清理缓存绝不能误删我', blobRefs: [blob] })
+      const blobPath = (await store.resolveBlobFile(blob.blobId)).file
+
+      // Run full cache clear on the isolated disposable cache directory (never PACKAGE_ROOT/cache)
+      const statsBefore = await getCacheStats()
+      assert.ok(statsBefore.files >= 1)
+      assert.ok((await stat(path.join(isolatedCacheDir, 'pic'))).isDirectory())
+      await clearAllCache()
+      const statsAfter = await getCacheStats()
+      assert.equal(statsAfter.files, 0)
+
+      // Held index & blob remain completely untouched!
+      assert.ok((await stat(blobPath)).isFile())
+      const fresh = createAiHeldStore({ dataDir })
+      try {
+        const listed = await fresh.list()
+        assert.equal(listed.items.length, 1)
+        assert.equal(listed.items[0].id, created.item.id)
+        assert.equal(listed.items[0].text, '清理缓存绝不能误删我')
+      } finally {
+        fresh.dispose()
+      }
     } finally {
-      fresh.dispose()
+      if (prevCacheDir === undefined) delete process.env.FM_CACHE_DIR
+      else process.env.FM_CACHE_DIR = prevCacheDir
+      configureCache('')
     }
   })
 })

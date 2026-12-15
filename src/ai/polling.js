@@ -139,6 +139,7 @@ export function createPolling(deps) {
   const describeError = deps.describeError
   const hasSavedUnpinnedScroll =
     typeof deps.hasSavedUnpinnedScroll === 'function' ? deps.hasSavedUnpinnedScroll : () => false
+  const getClientCtx = typeof deps.getClientCtx === 'function' ? deps.getClientCtx : null
   // Workspace FIFO: a settled turn releases the send slot for its session.
   const onTurnEnd = typeof deps.onTurnEnd === 'function' ? deps.onTurnEnd : () => undefined
 
@@ -479,6 +480,7 @@ export function createPolling(deps) {
     directStreams.set(sessionId, entry)
     entry.handle = openDirectFollow({
       sessionId,
+      getClientCtx,
       onFrames: (frames) => {
         if (directStreams.get(sessionId) !== entry) return
         queueDirectFrames(sessionId, frames)
@@ -687,7 +689,9 @@ export function createPolling(deps) {
       const ai = aiOfWindow(view)
       if (!ai) continue
       const hasRetainedQueue = Array.isArray(ai.queue) && ai.queue.length > 0
-      if (ai.busy || hasRetainedQueue) return true
+      const hasPendingInput =
+        (Array.isArray(ai.pendingInput) && ai.pendingInput.length > 0) || Boolean(ai.nativePending)
+      if (ai.busy || hasRetainedQueue || hasPendingInput) return true
     }
     const floats = currentState && Array.isArray(currentState.sidechatFloats) ? currentState.sidechatFloats : []
     for (const fl of floats) {
@@ -733,18 +737,35 @@ export function createPolling(deps) {
       if (isSyncPaused()) return
       // Queue items are not pushed on the event stream. Re-read them while a
       // turn is running so messages queued outside this composer also appear
-      // in the dock and can be withdrawn.
+      // in the dock and can be withdrawn. Also self-heal any following polling
+      // unit whose Host session is running (e.g. resumed after approval in
+      // Native DSH or Supervisor inbox while the poll timer was idle).
+      const stateNow = getState() || {}
+      const runningSessions = new Set()
+      for (const s of Array.isArray(stateNow.sessions) ? stateNow.sessions : []) {
+        if (s && s.running === true && s.sessionId) runningSessions.add(String(s.sessionId))
+      }
       const syncedSessions = new Set()
+      const awakenedSessions = new Set()
       for (const view of currentUnitViews()) {
         const ai = aiOfWindow(view)
-        const hasRetainedQueue = Boolean(ai && Array.isArray(ai.queue) && ai.queue.length > 0)
-        if (ai && ai.following && ai.sessionId && (ai.busy || hasRetainedQueue)) {
-          if (syncedSessions.has(ai.sessionId)) continue
-          syncedSessions.add(ai.sessionId)
-          refreshQueue(view.id, ai.sessionId).catch(() => {})
+        if (!ai || !ai.following || !ai.sessionId) continue
+        const sid = String(ai.sessionId)
+        const hasPendingInput =
+          (Array.isArray(ai.pendingInput) && ai.pendingInput.length > 0) || Boolean(ai.nativePending)
+        if (!ai.direct && !ai.busy && !hasPendingInput && runningSessions.has(sid) && !awakenedSessions.has(sid)) {
+          awakenedSessions.add(sid)
+          patchWindowAi(view.id, { busy: true, idleRounds: 0 })
+          start()
+          drainWindow(view.id).catch(() => {})
+        }
+        const hasRetainedQueue = Array.isArray(ai.queue) && ai.queue.length > 0
+        if (ai.busy || hasRetainedQueue || hasPendingInput) {
+          if (syncedSessions.has(sid)) continue
+          syncedSessions.add(sid)
+          refreshQueue(view.id, sid).catch(() => {})
         }
       }
-      const stateNow = getState() || {}
       for (const fl of Array.isArray(stateNow.sidechatFloats) ? stateNow.sidechatFloats : []) {
         if (!fl || !fl.sessionId) continue
         const ai = fl.ai || {}
@@ -800,7 +821,9 @@ export function createPolling(deps) {
     for (const view of currentUnitViews()) {
       const ai = aiOfWindow(view)
       if (!ai || !ai.following) continue
-      if (ai.busy) {
+      const hasPendingInput =
+        (Array.isArray(ai.pendingInput) && ai.pendingInput.length > 0) || Boolean(ai.nativePending)
+      if (ai.busy || (!ai.direct && hasPendingInput)) {
         active = true
         break
       }
@@ -863,7 +886,11 @@ export function createPolling(deps) {
         current = windowById(target.id)
         if (!current || !aiOfWindow(current) || aiOfWindow(current).sessionId !== sessionId) continue
         if (!batch || batch.missing) {
-          if (batch && batch.missing && aiOfWindow(current).busy) {
+          const curMissingAi = aiOfWindow(current)
+          const waitingApproval =
+            (Array.isArray(curMissingAi.pendingInput) && curMissingAi.pendingInput.length > 0) ||
+            Boolean(curMissingAi.nativePending)
+          if (batch && batch.missing && (curMissingAi.busy || waitingApproval)) {
             const count = (missingCounts.get(sessionId) || 0) + 1
             missingCounts.set(sessionId, count)
             if (count <= 4) {

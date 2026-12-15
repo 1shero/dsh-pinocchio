@@ -1,17 +1,21 @@
-// Direct browser transport for one session follow stream.
+// Direct transport for one session follow stream.
 //
-// The Host still exposes the same RPC surface; this only replaces the polling
-// of `sessionDrain` with a same-origin `/api/remote.mux` WebSocket. The wire
-// shape is the same `snapshot / event / assistant-stream` item stream the Host
-// pump compacts, so `applyFrame` can consume it unchanged.
+// Preferred path (DSH 0.3.0+ Desktop Electron IPC & Web): `remote.session.follow`
+// via `clientCtx`, which automatically speaks over the active Connection carrier
+// (Electron in-process IPC on `file://` or the shared authenticated mux socket on
+// Web). Fallback path (DSH 0.2.2 or standalone HTTP pages): same-origin
+// `/api/remote.mux` WebSocket.
+//
+// The wire shape is the same `snapshot / event / assistant-stream` item stream
+// the Host pump compacts, so `applyFrame` can consume it unchanged.
 //
 // This is deliberately a best-effort transport: any handshake/follow failure
 // reports `fallback` and the caller resumes polling. Sending/cancel still go
 // through the existing RPC actions.
 //
 // Approvals/questions are NOT transported here: the AI panel mirrors the
-// native `uiSession.sessionStatus.pendingInteraction` carrier (see app.js), so
-// this stream no longer opens the old `$events` waterfall channel.
+// native `uiSession.sessionStatus` / `uiSession.pendingInteractions` carrier
+// (see app.js), so this stream no longer opens the old `$events` waterfall channel.
 
 const FOLLOW_LIMIT = 200
 const READY_TIMEOUT = 8000
@@ -30,6 +34,39 @@ function makeId(prefix) {
   }
 }
 
+function resolveNativeRemoteFollow(getClientCtx) {
+  let ctx = null
+  try {
+    ctx = typeof getClientCtx === 'function' ? getClientCtx() : getClientCtx
+  } catch {
+    ctx = null
+  }
+  if (!ctx || typeof ctx.get !== 'function') return null
+  try {
+    const remoteSession = ctx.get('remote.session')
+    if (remoteSession && typeof remoteSession.follow === 'function') {
+      return (req, signal) => remoteSession.follow(req, signal)
+    }
+  } catch {
+    /* Optional service on DSH 0.2.2 or uninjected scope. */
+  }
+  try {
+    const remote = ctx.get('remote')
+    if (remote && remote.session && typeof remote.session.follow === 'function') {
+      return (req, signal) => remote.session.follow(req, signal)
+    }
+  } catch {
+    /* Optional service on DSH 0.2.2 or uninjected scope. */
+  }
+  return null
+}
+
+function canUseMuxWebSocket() {
+  if (typeof globalThis !== 'undefined' && globalThis.__FM_TEST_MUX_WS__) return true
+  if (typeof location === 'undefined' || !location) return false
+  return (location.protocol === 'http:' || location.protocol === 'https:') && Boolean(location.host)
+}
+
 /**
  * Open one direct follow stream.
  *
@@ -37,12 +74,16 @@ function makeId(prefix) {
  *   sessionId: string,
  *   onFrames: (frames: unknown[]) => void,
  *   onStatus: (status: {state: string, error: string}) => void,
+ *   activate?: boolean,
+ *   getClientCtx?: () => unknown,
  * }} options
  * @returns handle with `close()`
  */
-export function openDirectFollow({ sessionId, onFrames, onStatus, activate = true }) {
+export function openDirectFollow({ sessionId, onFrames, onStatus, activate = true, getClientCtx = null }) {
   const shouldActivate = activate !== false
   let socket = null
+  let nativeAbort = null
+  let nativeStream = null
   let stopped = false
   let generation = 0
   let followId = ''
@@ -71,6 +112,27 @@ export function openDirectFollow({ sessionId, onFrames, onStatus, activate = tru
     }
   }
 
+  const closeNative = () => {
+    const ac = nativeAbort
+    const stream = nativeStream
+    nativeAbort = null
+    nativeStream = null
+    if (ac) {
+      try {
+        ac.abort()
+      } catch {
+        /* already aborted */
+      }
+    }
+    if (stream && typeof stream.dispose === 'function') {
+      try {
+        stream.dispose()
+      } catch {
+        /* already disposed */
+      }
+    }
+  }
+
   const closeSocket = () => {
     const current = socket
     socket = null
@@ -87,17 +149,22 @@ export function openDirectFollow({ sessionId, onFrames, onStatus, activate = tru
     }
   }
 
+  const closeTransport = () => {
+    closeNative()
+    closeSocket()
+  }
+
   const fallback = (error) => {
     if (stopped) return
     clearTimers()
-    closeSocket()
+    closeTransport()
     notify('fallback', error)
   }
 
   const scheduleRetry = (error) => {
     if (stopped) return
     clearTimers()
-    closeSocket()
+    closeTransport()
     retryCount += 1
     if (retryCount > 3) {
       fallback(error)
@@ -161,11 +228,11 @@ export function openDirectFollow({ sessionId, onFrames, onStatus, activate = tru
     }
   }
 
-  function connect() {
-    if (stopped) return
-    clearTimers()
-    closeSocket()
-    const gen = ++generation
+  function connectWebSocket(gen) {
+    if (!canUseMuxWebSocket()) {
+      fallback(new Error('mux websocket requires http(s) origin'))
+      return
+    }
     const protocol = location.protocol === 'https:' ? 'wss://' : 'ws://'
     let ws
     try {
@@ -206,6 +273,89 @@ export function openDirectFollow({ sessionId, onFrames, onStatus, activate = tru
     }
   }
 
+  function connectNative(nativeFollow, gen) {
+    const ac = new AbortController()
+    let stream
+    try {
+      stream = nativeFollow(FOLLOW_REQUEST(sessionId, shouldActivate), ac.signal)
+    } catch (error) {
+      if (canUseMuxWebSocket()) {
+        connectWebSocket(gen)
+      } else {
+        fallback(error)
+      }
+      return
+    }
+    if (!stream || typeof stream[Symbol.asyncIterator] !== 'function') {
+      if (canUseMuxWebSocket()) {
+        connectWebSocket(gen)
+      } else {
+        fallback(new Error('native follow did not return an async iterable'))
+      }
+      return
+    }
+    nativeAbort = ac
+    nativeStream = stream
+    ready = true
+    notify('connecting')
+    notify('ready')
+    let sawFirstFrame = false
+    readyTimer = setTimeout(() => {
+      readyTimer = 0
+      if (stopped || gen !== generation || nativeStream !== stream) return
+      fallback(new Error('follow timeout'))
+    }, READY_TIMEOUT)
+
+    ;(async () => {
+      try {
+        for await (const item of stream) {
+          if (stopped || gen !== generation || nativeStream !== stream) return
+          if (!sawFirstFrame) {
+            sawFirstFrame = true
+            if (readyTimer) {
+              clearTimeout(readyTimer)
+              readyTimer = 0
+            }
+            retryCount = 0
+          }
+          if (item && typeof item === 'object') onFrames([item])
+        }
+        if (stopped || gen !== generation || nativeStream !== stream) return
+        if (!sawFirstFrame && canUseMuxWebSocket()) {
+          clearTimers()
+          closeNative()
+          connectWebSocket(gen)
+          return
+        }
+        if (sawFirstFrame) scheduleRetry(new Error('native follow ended'))
+        else fallback(new Error('native follow ended'))
+      } catch (error) {
+        if (stopped || gen !== generation || nativeStream !== stream) return
+        if (!sawFirstFrame && canUseMuxWebSocket()) {
+          clearTimers()
+          closeNative()
+          connectWebSocket(gen)
+          return
+        }
+        if (sawFirstFrame) scheduleRetry(error)
+        else fallback(error)
+      }
+    })()
+  }
+
+  function connect() {
+    if (stopped) return
+    clearTimers()
+    closeTransport()
+    const gen = ++generation
+    const nativeFollow = resolveNativeRemoteFollow(getClientCtx)
+    if (nativeFollow) {
+      connectNative(nativeFollow, gen)
+      return
+    }
+    connectWebSocket(gen)
+  }
+
   connect()
 
   return {
@@ -213,7 +363,7 @@ export function openDirectFollow({ sessionId, onFrames, onStatus, activate = tru
     close() {
       stopped = true
       clearTimers()
-      closeSocket()
+      closeTransport()
     },
   }
 }

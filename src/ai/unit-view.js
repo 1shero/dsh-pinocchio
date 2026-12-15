@@ -1563,16 +1563,18 @@ export function createAiUnitView(deps) {
       // A send made before the session existed attaches the id a moment later.
       return !sessionId && Boolean(ai.busy)
     })
-    // Only `conv.rows`, `ai.pending` and `ai.busy` can change the derived model.
-    // Live stream text is not observed here, so a streaming chunk reuses every
-    // committed row (see row-cache.js).
+    // Only `conv.rows`, `ai.pending` and `ai.busy` (or paused waiting for
+    // permission/question input) can change the derived model. Live stream text
+    // is not observed here, so a streaming chunk reuses every committed row.
+    const waitingForInput = Boolean(ai.nativePending) || (Array.isArray(ai.pendingInput) && ai.pendingInput.length > 0)
+    const turnProcessBusy = Boolean(ai.busy || waitingForInput)
     if (!rowCacheRef.current) rowCacheRef.current = createRowCache()
     const rowCache = rowCacheRef.current
     const rowRevision = rowCache.observe({
       sessionId,
       rows,
       pending: pendingList,
-      busy: ai.busy,
+      busy: turnProcessBusy,
       activeTurn,
     })
     // `deriveRows` copies every row on every call. Recycle unchanged rows so
@@ -1590,7 +1592,7 @@ export function createAiUnitView(deps) {
       // Align with native DSH standard mode: live process steps group into one
       // shimmering ProcessRow (no nested ToolGroupRow chrome).
       const nextDerivedRows = deriveRows(orderedRows.concat(pendingInput), {
-        busy: ai.busy,
+        busy: turnProcessBusy,
         activeTurn,
         foldLiveProcess: true,
         toolGroupThreshold: 0,
@@ -1598,7 +1600,11 @@ export function createAiUnitView(deps) {
       // Whole-turn control rows are derived after the plain row model. Every
       // original row stays in the list; folding hides members in the column so
       // `.fm-ai-vitem` counts and the virtual-window math keep their meaning.
-      const turnModel = groupTurnProcesses(nextDerivedRows, { busy: ai.busy, activeTurn })
+      const turnModel = groupTurnProcesses(nextDerivedRows, {
+        busy: ai.busy,
+        waitingForInput,
+        activeTurn,
+      })
       if (rowMemoRef.current.sessionId !== sessionId) rowMemoRef.current = { sessionId, rows: [] }
       const reconciled = reconcileRows(rowMemoRef.current.rows, turnModel.rows)
       rowMemoRef.current.rows = reconciled

@@ -1470,13 +1470,6 @@ export function createComposer(deps) {
             else runtime.setActiveSession(wsKey || key, sessionId)
           }
           updatePending(unit.id, requestId, { sessionId })
-          await rpc('sessionFollow', { sessionId, activate: true })
-          if (unitMatchesSession(unit.id, sessionId)) {
-            polling.startDirect(unit.id, sessionId)
-            polling.start()
-          }
-          loadSessions().catch(() => {})
-          loadWorkspaces().catch(() => {})
           if (
             aiOptions &&
             typeof aiOptions.applyPendingAiOptions === 'function' &&
@@ -1484,6 +1477,13 @@ export function createComposer(deps) {
           ) {
             await aiOptions.applyPendingAiOptions(unit.id, sessionId)
           }
+          await rpc('sessionFollow', { sessionId, activate: true })
+          if (unitMatchesSession(unit.id, sessionId)) {
+            polling.startDirect(unit.id, sessionId)
+            polling.start()
+          }
+          loadSessions().catch(() => {})
+          loadWorkspaces().catch(() => {})
           debugLog('ai-session-created', { path: sessionFolder, workspaceId })
         }
       } else {

@@ -28,6 +28,8 @@ function eq(actual, expected, label) {
 }
 
 const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'fm-prism-store-'))
+const prevEnvCacheDir = process.env.FM_CACHE_DIR
+process.env.FM_CACHE_DIR = path.join(tmpRoot, 'cache')
 
 try {
   // 1. Optional component lifecycle & internal workspace registration
@@ -951,5 +953,7 @@ try {
 
   console.log(`prism-store unit: ${checks} checks passed`)
 } finally {
+  if (prevEnvCacheDir === undefined) delete process.env.FM_CACHE_DIR
+  else process.env.FM_CACHE_DIR = prevEnvCacheDir
   fs.rmSync(tmpRoot, { recursive: true, force: true })
 }

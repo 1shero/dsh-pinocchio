@@ -244,7 +244,7 @@ function createBar(info, foldable) {
 export function groupTurnProcesses(rows, options) {
   const source = Array.isArray(rows) ? rows : []
   const config = options && typeof options === 'object' ? options : {}
-  const busy = config.busy === true
+  const busy = config.busy === true || config.waitingForInput === true
   const activeTurn = Number(config.activeTurn) > 0 ? Number(config.activeTurn) : 0
   const infos = collectProcessRows(source)
   const bars = new Map()

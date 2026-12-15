@@ -420,7 +420,7 @@ function createFakeReact() {
       }
     },
     async events(req) {
-      const sid = req.address && req.address.sessionId
+      const sid = req.address && (req.address.kind === 'subagent' ? req.address.childSessionId : req.address.sessionId)
       return { records: eventsBySession[sid] || [] }
     },
     async projections() {
@@ -2276,7 +2276,7 @@ function createFakeReact() {
       return { items }
     },
     async events(req) {
-      const sid = req.address && req.address.sessionId
+      const sid = req.address && (req.address.kind === 'subagent' ? req.address.childSessionId : req.address.sessionId)
       if (req.throughSeq !== undefined) {
         calls.firstEvents.push(sid)
       } else {

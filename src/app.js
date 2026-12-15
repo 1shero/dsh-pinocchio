@@ -5789,6 +5789,7 @@ export default function factory(require) {
 
   const polling = createPolling({
     getState: () => state,
+    getClientCtx: () => clientCtx,
     rpc,
     windowById,
     patchWindow,
@@ -6139,15 +6140,34 @@ export default function factory(require) {
         const unitId = unit.id
         const expectedSessionId = sessionId
         Promise.resolve(rpc('sessionState', { sessionId: expectedSessionId }))
-          .then((snap) => {
-            const liveUnit = typeof panelRuntime.unitOf === 'function' ? panelRuntime.unitOf(unitId) : null
+          .then(async (snap) => {
+            const found = typeof panelRuntime.unitOf === 'function' ? panelRuntime.unitOf(unitId) : null
+            const liveUnit = found && found.unit ? found.unit : found
             if (!liveUnit || String(liveUnit.sessionId || '') !== expectedSessionId) return
             if (liveUnit.ai && liveUnit.ai.nativePending) return
             if (snap && snap.running === true) {
+              if (liveUnit.ai && liveUnit.ai.direct === true) {
+                panelRuntime.patchAiUnit(unitId, { busy: true, pendingInput: [], idleRounds: 0 })
+                return
+              }
               return sessionActions.followUnit(unitId, { resume: true })
             }
             panelRuntime.patchAiUnit(unitId, { busy: false, pendingInput: [], idleRounds: 0 })
-            return polling.drain(unitId)
+            if (!liveUnit.ai || liveUnit.ai.direct !== true) {
+              await polling.drain(unitId)
+              const afterFound = typeof panelRuntime.unitOf === 'function' ? panelRuntime.unitOf(unitId) : null
+              const afterUnit = afterFound && afterFound.unit ? afterFound.unit : afterFound
+              if (
+                afterUnit &&
+                String(afterUnit.sessionId || '') === expectedSessionId &&
+                afterUnit.ai &&
+                afterUnit.ai.conv &&
+                Number(afterUnit.ai.conv.openTurn) > 0
+              ) {
+                await rpc('sessionFollow', { sessionId: expectedSessionId, activate: false }).catch(() => {})
+                await polling.drain(unitId)
+              }
+            }
           })
           .catch((error) => {
             trace('native-pending-resume-failed', {
@@ -9231,6 +9251,7 @@ export default function factory(require) {
         try {
           entry.direct = openDirectFollow({
             sessionId: sid,
+            getClientCtx: () => clientCtx,
             onFrames: (frames) => {
               if (entry.disposed) return
               entry.directLive = true

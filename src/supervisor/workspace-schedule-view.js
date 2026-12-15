@@ -49,7 +49,10 @@ const DAY_START_NORMAL = 8 * 60
 const DAY_END_NORMAL = 20 * 60
 const POLL_INTERVAL_MS = 15000
 const PARTIAL_CONTINUE_MS = 300
-const MAX_PARTIAL_CONTINUATIONS = 12
+const PARTIAL_STALLED_MAX_MS = 2000
+const MAX_PARTIAL_CONTINUATIONS = 30
+const FIRST_PAINT_BUDGET_MS = 600
+const STEADY_BUDGET_MS = 1500
 const DOUBLE_CLICK_MS = 380
 const AUTO_COLLAPSE_STAGE_PX = 760
 
@@ -284,6 +287,7 @@ export function createWorkspaceScheduleView(deps = {}) {
       let prevSynced = -1
       const win = computeRequestWindowMs(visibleDates, miniYear, miniMonth)
 
+      let firstFetch = true
       const fetchOnce = () => {
         if (disposed) return
         if (partialTimerRef.current) {
@@ -293,6 +297,8 @@ export function createWorkspaceScheduleView(deps = {}) {
         const seq = reqSeqRef.current + 1
         reqSeqRef.current = seq
         inFlightFetchRef.current = true
+        const requestBudgetMs = firstFetch ? FIRST_PAINT_BUDGET_MS : STEADY_BUDGET_MS
+        firstFetch = false
         setLoading(true)
         Promise.resolve(
           rpc('workspaceSchedule', {
@@ -307,7 +313,7 @@ export function createWorkspaceScheduleView(deps = {}) {
             includeSidechat: scheduleUi.includeSidechat,
             includeSubagent: scheduleUi.includeSubagent,
             includeInternal: scheduleUi.includeInternal,
-            budgetMs: 1500,
+            budgetMs: requestBudgetMs,
           }),
         )
           .then((res) => {
@@ -324,17 +330,21 @@ export function createWorkspaceScheduleView(deps = {}) {
               setScheduleData(res)
               const curSynced = Number(res.syncedCount) || 0
               if (res.partial === true && partialAttempts < MAX_PARTIAL_CONTINUATIONS) {
+                let nextDelayMs = PARTIAL_CONTINUE_MS
                 if (curSynced > prevSynced) {
                   prevSynced = curSynced
                   partialAttempts = 0
                 } else {
                   partialAttempts += 1
+                  // Back off gently while a large session finishes background migration so
+                  // we keep polling until completion without hammering the Host.
+                  nextDelayMs = Math.min(PARTIAL_STALLED_MAX_MS, PARTIAL_CONTINUE_MS * (partialAttempts + 1))
                 }
                 if (partialTimerRef.current) clearTimeout(partialTimerRef.current)
                 partialTimerRef.current = setTimeout(() => {
                   partialTimerRef.current = null
                   fetchOnce()
-                }, PARTIAL_CONTINUE_MS)
+                }, nextDelayMs)
               }
             }
           })
@@ -1336,6 +1346,22 @@ export function createWorkspaceScheduleView(deps = {}) {
       ),
     )
 
+    // Syncing banner when cold/partial load has not populated any blocks yet
+    const syncBannerEl =
+      !loadError && allBlocks.length === 0 && (loading || effectiveData.partial === true)
+        ? h(
+            'div',
+            { className: 'fm-sched-night-banner', 'data-fm-sched-sync-banner': '1' },
+            h(
+              'span',
+              null,
+              effectiveData.partial === true && Number(effectiveData.totalCandidates) > 0
+                ? `正在建立日程索引（${effectiveData.syncedCount || 0}/${effectiveData.totalCandidates}）… 首次读取历史会话可能需数秒，完成后自动刷新`
+                : '正在加载日程…',
+            ),
+          )
+        : null
+
     // Night activity banner
     const nightBannerEl = showNightBanner
       ? h(
@@ -1980,6 +2006,7 @@ export function createWorkspaceScheduleView(deps = {}) {
               ),
             )
           : null,
+        syncBannerEl,
         nightBannerEl,
         gridScrollEl,
       ),

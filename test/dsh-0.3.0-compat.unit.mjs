@@ -29,6 +29,7 @@ import os from 'node:os'
 import path from 'node:path'
 
 import {
+  buildSessionAddress,
   hasHostModelCatalog,
   normalizeSessionOrigin,
   openPathViaHost,
@@ -57,13 +58,23 @@ import { createOrphanSessionPatrol } from '../lib/orphan-session-patrol.js'
 import { createCardSummaryService } from '../lib/card-summary.js'
 import { createReplySummaryService } from '../lib/reply-summary.js'
 import { createSupervisorBriefingService } from '../lib/supervisor-briefing.js'
-import { createAiTurnSummaryService } from '../lib/ai-turn-summary-service.js'
+import { createAiTurnSummaryService, computeTurnAnswerHash } from '../lib/ai-turn-summary-service.js'
+import { createAiTurnSummaryStore } from '../lib/ai-turn-summary-store.js'
+import { createWorkspaceScheduleService } from '../lib/workspace-schedule-service.js'
 import { createAiTurnSearchService } from '../lib/ai-turn-search.js'
 import { createPrismService } from '../lib/prism-service.js'
 import { mergePendingInboxItems, readNativePendingSource } from '../src/core/pending-inbox.js'
 import { isSubagentSession as isWmSubagentSession } from '../src/supervisor/workspace-manager-model.js'
 import { toolGlyph } from '../src/ai/dsh-primitives.js'
 import { toolRowModel } from '../src/ai/native-rows.js'
+import { openDirectFollow } from '../src/ai/direct.js'
+import { createPolling } from '../src/ai/polling.js'
+import { createConversationReducer } from '../src/ai/conversation.js'
+import { groupTurnProcesses, TURN_PROCESS_KIND } from '../src/ai/turn-fold.js'
+import { createTurnSummaryClient } from '../src/ai/turn-summary-client.js'
+import { emptyAiState } from '../src/windows/panel-state.js'
+import { createPanelRuntime } from '../src/windows/panel-runtime.js'
+import { readFile } from 'node:fs/promises'
 
 let passed = 0
 async function test(name, fn) {
@@ -889,6 +900,479 @@ await test('native-rows and dsh-primitives map DSH 0.3.0 renamed tools cleanly',
   assert.equal(toolGlyph('edit', 'document_recalculate'), 'edit-outline')
   assert.equal(toolGlyph('others', 'enter_worktree'), 'branch-outline')
   assert.equal(toolGlyph('read', 'cordis_inspect'), 'search-outline')
+})
+
+// ---------------------------------------------------------------------------
+// 8. Live-testing 0.3.0-rc.2 bug regressions (Schedule latency, Summary cache, Post-approval stream)
+// ---------------------------------------------------------------------------
+
+await test('Bug 1 (Schedule): strict budgetMs returns fast sessions immediately while heavy legacy migration persists in background', async () => {
+  const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'fm-030-sched-'))
+  const store = createAiTurnSummaryStore({ getSummaryDir: async () => tmpDir })
+  let releaseHeavy = null
+  const heavyGate = new Promise((resolve) => {
+    releaseHeavy = resolve
+  })
+  const scanCounts = new Map()
+  const baseTs = Date.parse('2026-12-13T10:00:00+08:00')
+  let heavyAsOfSeq = 87790
+  const fakeCtrl = {
+    async list(_req, signal) {
+      signal.throwIfAborted()
+      return [
+        {
+          sessionId: 'heavy-legacy',
+          cwd: 'D:\\proj-a',
+          createdAt: baseTs,
+          updatedAt: baseTs + 600000,
+          running: false,
+          projections: { asOfSeq: heavyAsOfSeq, values: { title: '巨型历史会话' } },
+        },
+        {
+          sessionId: 'fast-1',
+          cwd: 'D:\\proj-a',
+          createdAt: baseTs + 1200000,
+          updatedAt: baseTs + 1500000,
+          running: false,
+          projections: { asOfSeq: 12, values: { title: '快速会话一' } },
+        },
+        {
+          sessionId: 'fast-2',
+          cwd: 'D:\\proj-a',
+          createdAt: baseTs + 1800000,
+          updatedAt: baseTs + 2100000,
+          running: false,
+          projections: { asOfSeq: 14, values: { title: '快速会话二' } },
+        },
+      ]
+    },
+    async events(req, signal) {
+      signal.throwIfAborted()
+      const sid = req.address.sessionId
+      scanCounts.set(sid, (scanCounts.get(sid) || 0) + 1)
+      if (sid === 'heavy-legacy') {
+        await heavyGate
+        return {
+          records: [
+            {
+              seq: 87789,
+              type: 'user/message',
+              time: baseTs,
+              data: { source: { kind: 'user' }, content: [{ type: 'text', text: '巨型历史迁移任务' }] },
+            },
+            {
+              seq: 87790,
+              type: 'assistant/message',
+              time: baseTs + 600000,
+              data: { turn: 1, message: { role: 'assistant', content: [{ type: 'text', text: '迁移完成' }] } },
+            },
+          ],
+          hasMore: false,
+        }
+      }
+      const offset = sid === 'fast-1' ? 1200000 : 1800000
+      return {
+        records: [
+          {
+            seq: 1,
+            type: 'user/message',
+            time: baseTs + offset,
+            data: { source: { kind: 'user' }, content: [{ type: 'text', text: `任务 ${sid}` }] },
+          },
+          {
+            seq: sid === 'fast-1' ? 12 : 14,
+            type: 'assistant/message',
+            time: baseTs + offset + 300000,
+            data: { turn: 1, message: { role: 'assistant', content: [{ type: 'text', text: '完成' }] } },
+          },
+        ],
+        hasMore: false,
+      }
+    },
+  }
+  const svc = createWorkspaceScheduleService({
+    sessionController: () => fakeCtrl,
+    workspaceViews: () => [
+      { id: 'ws-a', path: 'D:\\proj-a', title: 'proj-a', sessionIds: ['heavy-legacy', 'fast-1', 'fast-2'] },
+    ],
+    turnSummaryStore: store,
+  })
+  const req = {
+    rangeStartMs: Date.parse('2026-12-13T00:00:00+08:00'),
+    rangeEndMs: Date.parse('2026-12-13T23:59:59+08:00'),
+    monthStartMs: Date.parse('2026-12-01T00:00:00+08:00'),
+    monthEndMs: Date.parse('2026-12-31T23:59:59+08:00'),
+    tzOffsetMin: -480,
+    budgetMs: 80,
+  }
+  try {
+    const t0 = Date.now()
+    const r1 = await svc.getSchedule(req)
+    const elapsed1 = Date.now() - t0
+    assert.ok(elapsed1 < 400, `first getSchedule must respect budgetMs (~80ms), took ${elapsed1}ms`)
+    assert.equal(r1.partial, true, 'must report partial=true while heavy session scans in background')
+    assert.equal(r1.scanningCount, 1, 'must report scanningCount=1 for heavy session')
+    assert.deepEqual(
+      r1.blocks.map((b) => b.sessionId).sort(),
+      ['fast-1', 'fast-2'],
+      'fast sessions must already render while heavy session is migrating',
+    )
+
+    // Second call while heavy session is still running must NOT double-scan it
+    const r2 = await svc.getSchedule(req)
+    assert.equal(r2.partial, true)
+    assert.equal(scanCounts.get('heavy-legacy'), 1, 'heavy session must stay deduplicated in flight')
+    assert.equal(r2.blocks.length, 2)
+
+    // Finish heavy migration -> auto-persists in background -> next poll sees all 3 with 0 extra scans
+    releaseHeavy()
+    await new Promise((r) => setTimeout(r, 40))
+    const r3 = await svc.getSchedule({ ...req, budgetMs: 500 })
+    assert.equal(r3.partial, false)
+    assert.equal(r3.scanningCount, 0)
+    assert.equal(r3.blocks.length, 3)
+    assert.equal(scanCounts.get('heavy-legacy'), 1)
+
+    // DSH 0.3.0 cached projection lagging behind scanned maxSeq (87788 < 87790) must stay fresh (0 rescans)
+    heavyAsOfSeq = 87788
+    const r4 = await svc.getSchedule({ ...req, budgetMs: 500 })
+    assert.equal(r4.partial, false)
+    assert.equal(scanCounts.get('heavy-legacy'), 1, 'lagging cached projection asOfSeq must not trigger rescan loop')
+  } finally {
+    releaseHeavy()
+    await store.close()
+    await rm(tmpDir, { recursive: true, force: true })
+  }
+})
+
+await test('Bug 2 (Summary cache): tolerates cold catalog startup race and auto-model upgrade while keeping custom prompt isolation', async () => {
+  const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'fm-030-sum-'))
+  const store = createAiTurnSummaryStore({ getSummaryDir: async () => tmpDir })
+  const longText = '这是一段测试长回复用于验证摘要缓存读取兼容性。'.repeat(25)
+  const answerHash = computeTurnAnswerHash(longText)
+  let activeCatalog = {
+    default: { provider: 'deepseek', model: 'deepseek-flash-old' },
+    groups: [{ id: 'deepseek', models: [{ id: 'deepseek-flash-old', name: 'Flash Old' }] }],
+  }
+  let catalogMounted = true
+  let currentSettings = { ai: { summaryModel: '', summaryPrompt: '', summaryMaxTokens: 280 } }
+  let llmCalls = 0
+  const svc = createAiTurnSummaryService({
+    store,
+    llm: () => ({
+      stream() {
+        llmCalls += 1
+        return (async function* () {
+          yield { type: 'text-delta', text: '旧缓存标题\n\n· 已命中旧模型缓存' }
+          yield { type: 'finish', reason: { kind: 'stop' } }
+        })()
+      },
+    }),
+    modelController: () => (catalogMounted ? { catalog: async () => activeCatalog } : null),
+    readSettings: async () => currentSettings,
+  })
+  try {
+    const created = await svc.requestSummary({ sessionId: 's-sum', seq: 10, turn: 1, text: longText, force: false })
+    assert.equal(created.status, 'ready')
+    assert.equal(llmCalls, 1)
+
+    // 1) Simulate cold startup BEFORE modelController mounts -> must still read cached summary AND flag catalogReady=false
+    catalogMounted = false
+    const coldSvc = createAiTurnSummaryService({
+      store,
+      llm: () => ({
+        stream: () => {
+          throw new Error('must not call llm')
+        },
+      }),
+      modelController: () => null,
+      readSettings: async () => currentSettings,
+    })
+    const coldHit = await coldSvc.getSummaries({ sessionId: 's-sum', items: [{ seq: 10, answerHash }] })
+    assert.equal(coldHit.catalogReady, false)
+    assert.equal(coldHit.summaries['10'].title22, '旧缓存标题')
+    coldSvc.dispose()
+
+    // 2) Simulate DSH 0.3.0 upgrading auto Flash model ID (deepseek-flash-old -> deepseek-v4-flash)
+    activeCatalog = SAMPLE_CATALOG
+    catalogMounted = true
+    const upgradedSvc = createAiTurnSummaryService({
+      store,
+      llm: () => ({
+        stream() {
+          llmCalls += 1
+          throw new Error('must reuse existing cached summary on auto-model upgrade')
+        },
+      }),
+      modelController: () => ({ catalog: async () => activeCatalog }),
+      readSettings: async () => currentSettings,
+    })
+    const upgradedHit = await upgradedSvc.getSummaries({ sessionId: 's-sum', items: [{ seq: 10, answerHash }] })
+    assert.equal(upgradedHit.catalogReady, true)
+    assert.equal(upgradedHit.summaries['10'].title22, '旧缓存标题')
+    const upgradedReq = await upgradedSvc.requestSummary({ sessionId: 's-sum', seq: 10, turn: 1, text: longText })
+    assert.equal(upgradedReq.cached, true)
+    assert.equal(llmCalls, 1)
+
+    // 3) Explicit custom summaryPrompt still strictly isolates cache
+    currentSettings = { ai: { summaryModel: '', summaryPrompt: '请只输出三个关键词', summaryMaxTokens: 280 } }
+    const customMiss = await upgradedSvc.getSummaries({ sessionId: 's-sum', items: [{ seq: 10, answerHash }] })
+    assert.equal(customMiss.hitCount, 0)
+    upgradedSvc.dispose()
+
+    // 4) Client hydrate does NOT permanently lock hydratedKeys when Host reports catalogReady=false
+    let rpcCount = 0
+    const client = createTurnSummaryClient({
+      rpc: async () => {
+        rpcCount += 1
+        if (rpcCount === 1) return { ok: true, catalogReady: false, summaries: {} }
+        return {
+          ok: true,
+          catalogReady: true,
+          summaries: { 10: { title22: '延迟加载命中', summary200: '延迟加载命中\n\n· 正常恢复' } },
+        }
+      },
+    })
+    await client.hydrate('s-sum', [{ seq: 10, answerHash }])
+    assert.equal(client.getEntry('s-sum', 10, answerHash), null)
+    assert.equal(client.isSettledHydrated('s-sum', 10, answerHash), false)
+    await client.hydrate('s-sum', [{ seq: 10, answerHash }])
+    assert.equal(rpcCount, 2, 'hydrate must retry once model catalog becomes ready')
+    assert.equal(client.getEntry('s-sum', 10, answerHash).title22, '延迟加载命中')
+  } finally {
+    svc.dispose()
+    await store.close()
+    await rm(tmpDir, { recursive: true, force: true })
+  }
+})
+
+await test('Bug 3a (Direct transport): openDirectFollow prefers native remote.session.follow on Electron file:// origin', async () => {
+  const prevLocation = globalThis.location
+  globalThis.location = { protocol: 'file:', host: '' }
+  const receivedFrames = []
+  const statuses = []
+  let disposed = false
+  let aborted = false
+  let pushNext = null
+  const fakeClientCtx = {
+    get(key) {
+      if (key !== 'remote.session') return null
+      return {
+        follow(req, signal) {
+          assert.equal(req.address.sessionId, 'sess-electron')
+          assert.equal(req.assistantStream, true)
+          signal.addEventListener('abort', () => {
+            aborted = true
+          })
+          return {
+            dispose() {
+              disposed = true
+            },
+            async *[Symbol.asyncIterator]() {
+              yield { type: 'snapshot', records: [], hasMore: false, cursor: 5 }
+              await new Promise((resolve) => {
+                pushNext = resolve
+                signal.addEventListener('abort', () => resolve(), { once: true })
+              })
+              if (!signal.aborted) {
+                yield {
+                  type: 'assistant-stream',
+                  frame: { type: 'chunk', turn: 1, chunk: { type: 'text-delta', text: '批准后续写' } },
+                }
+              }
+            },
+          }
+        },
+      }
+    },
+  }
+  try {
+    const handle = openDirectFollow({
+      sessionId: 'sess-electron',
+      getClientCtx: () => fakeClientCtx,
+      onFrames: (batch) => receivedFrames.push(...batch),
+      onStatus: (st) => statuses.push(st.state),
+    })
+    await new Promise((r) => setTimeout(r, 20))
+    assert.equal(receivedFrames.length, 1)
+    assert.equal(receivedFrames[0].type, 'snapshot')
+    assert.ok(statuses.includes('ready'))
+    assert.ok(!statuses.includes('fallback'))
+
+    pushNext()
+    await new Promise((r) => setTimeout(r, 20))
+    assert.equal(receivedFrames.length, 2)
+    assert.equal(receivedFrames[1].type, 'assistant-stream')
+
+    handle.close()
+    assert.equal(aborted, true, 'close() must abort native follow signal')
+    assert.equal(disposed, true, 'close() must dispose native ClientStreamHandle')
+  } finally {
+    if (prevLocation === undefined) delete globalThis.location
+    else globalThis.location = prevLocation
+  }
+})
+
+await test('Bug 3b (Polling survival & turn-fold): pendingInput keeps turn open (not 已完成) and survives without external resume', async () => {
+  // 1) groupTurnProcesses must keep an open turn unfolded while waitingForInput=true even when busy=false
+  const waitingModel = groupTurnProcesses(
+    [
+      { kind: 'user', key: 'u1', turn: 1, time: 1000 },
+      { kind: 'tool', key: 'call:c1', turn: 1, time: 2000, status: 'running' },
+    ],
+    { busy: false, waitingForInput: true, activeTurn: 1 },
+  )
+  assert.equal(
+    waitingModel.rows.some((r) => r.kind === TURN_PROCESS_KIND),
+    false,
+    'open turn waiting for approval must NOT render 已完成 turn-process bar',
+  )
+  assert.equal(waitingModel.turns[0].closed, false)
+
+  // 2) polling.stopIfIdle must NOT kill pollTimer while pendingInput is active
+  const reducer = createConversationReducer({ trace: () => {}, build: 'test' })
+  let state = {
+    windows: [{ id: 'w1', kind: 'folder', path: 'D:\\Repo', title: 'Repo', x: 0, y: 0, w: 900, h: 500 }],
+    sessions: [{ sessionId: 's-ap', running: true }],
+    workspaces: [{ id: 'ws1', path: 'D:\\Repo', sessionIds: ['s-ap'] }],
+    panelState: null,
+  }
+  const runtime = createPanelRuntime({
+    getState: () => state,
+    patch: (next) => {
+      state = Object.assign({}, state, next)
+    },
+    availablePanels: () => ({ ai: true, files: true, preview: false }),
+  })
+  runtime.registerWindow(state.windows[0])
+  runtime.showPanel('w1', 'ai', { sessionId: 's-ap' })
+  const unit = runtime.ensureUnitForSession('w1', 's-ap').unit
+  const conv = reducer.createConversation('s-ap')
+  reducer.applyEvent(conv, { type: 'turn/start', seq: 1, time: 1000, data: { turn: 1 } })
+  reducer.applyEvent(conv, {
+    type: 'tool/call',
+    seq: 2,
+    time: 2000,
+    data: { callId: 'c1', name: 'bash', arguments: '{"command":"write"}' },
+  })
+  runtime.setUnitSessionView(
+    unit.id,
+    's-ap',
+    Object.assign(emptyAiState(), {
+      sessionId: 's-ap',
+      folderPath: 'D:\\Repo',
+      following: true,
+      busy: true,
+      direct: false,
+      conv,
+      cursor: 2,
+    }),
+  )
+
+  let drainCount = 0
+  let approved = false
+  const polling = createPolling({
+    getState: () => state,
+    rpc: async (action, body) => {
+      if (action === 'sessionState') {
+        return { running: true, pendingInput: approved ? [] : ['approval'], queue: [] }
+      }
+      if (action === 'sessionDrain') {
+        drainCount += 1
+        if (approved) {
+          return {
+            cursor: 4,
+            frames: [
+              { type: 'event', event: { type: 'approval/decided', seq: 3, time: 5000, data: { decision: 'allow' } } },
+              {
+                type: 'assistant-stream',
+                frame: { type: 'start', turn: 1, step: 2 },
+              },
+              {
+                type: 'assistant-stream',
+                frame: { type: 'chunk', turn: 1, step: 2, chunk: { type: 'text-delta', text: '审批后继续流式输出' } },
+              },
+            ],
+          }
+        }
+        return { frames: [], cursor: body.cursor || 2, finished: false }
+      }
+      return {}
+    },
+    windowById: (id) => {
+      const found = runtime.unitOf(id)
+      return found ? found.unit : state.windows.find((w) => w.id === id) || null
+    },
+    patchWindow: () => {},
+    patchWindowAi: (id, p) => {
+      const found = runtime.unitOf(id)
+      if (found) runtime.patchAiUnit(found.unit.id, p)
+    },
+    applyEvent: reducer.applyEvent,
+    applyFrame: reducer.applyFrame,
+    createConversation: reducer.createConversation,
+    convCache: new Map(),
+    syncSessionOptions: async () => {},
+    scrollFlowToEnd: () => {},
+    loadSessions: async () => [],
+    describeError: String,
+  })
+
+  const prevLocation = globalThis.location
+  globalThis.location = { protocol: 'file:', host: '' }
+  try {
+    // Enter pendingInput:['approval'] state (busy flips to false)
+    for (let i = 0; i < 6; i += 1) await polling.poll()
+    assert.equal(runtime.unitOf(unit.id).unit.ai.busy, false)
+    assert.deepEqual(runtime.unitOf(unit.id).unit.ai.pendingInput, ['approval'])
+
+    // Start polling timer and call stopIfIdle() — timer MUST remain alive while awaiting approval!
+    polling.start()
+    polling.stopIfIdle()
+    const beforeDrain = drainCount
+    approved = true
+    await new Promise((r) => setTimeout(r, 320))
+    assert.ok(
+      drainCount > beforeDrain,
+      'pollTimer must stay alive during pendingInput and pick up post-approval frames',
+    )
+    const afterAi = runtime.unitOf(unit.id).unit.ai
+    assert.equal(afterAi.busy, true)
+    assert.deepEqual(afterAi.pendingInput, [])
+    assert.equal(afterAi.conv.live && afterAi.conv.live.text, '审批后继续流式输出')
+  } finally {
+    polling.dispose()
+    if (prevLocation === undefined) delete globalThis.location
+    else globalThis.location = prevLocation
+  }
+
+  // 3) Static regression check: syncNativePending in src/app.js must unwrap panelRuntime.unitOf(unitId).unit
+  const appSource = await readFile(new URL('../src/app.js', import.meta.url), 'utf8')
+  const resumeIdx = appSource.indexOf('pendingResumeInflight.add(resumeKey)')
+  assert.ok(resumeIdx > 0, 'expected syncNativePending resume block in src/app.js')
+  const resumeSlice = appSource.slice(resumeIdx, resumeIdx + 800)
+  assert.ok(
+    resumeSlice.includes('found && found.unit ? found.unit : found'),
+    'syncNativePending must unwrap { windowId, unit } returned by panelRuntime.unitOf(unitId)',
+  )
+})
+
+await test('Bonus (Subagent SessionAddress): buildSessionAddress uses durable parent address for subagents', async () => {
+  assert.deepEqual(buildSessionAddress('s-plain'), { kind: 'session', sessionId: 's-plain' })
+  assert.deepEqual(buildSessionAddress({ sessionId: 's-side', origin: 'side', parentSessionId: 's-parent' }), {
+    kind: 'session',
+    sessionId: 's-side',
+  })
+  assert.deepEqual(buildSessionAddress({ sessionId: 's-sub', origin: 'subagent', parentSessionId: 's-parent' }), {
+    kind: 'subagent',
+    parentSessionId: 's-parent',
+    childSessionId: 's-sub',
+    mode: 'unknown',
+  })
+  assert.deepEqual(buildSessionAddress({ sessionId: 's-sub-orphan', origin: 'subagent', parentSessionId: null }), {
+    kind: 'session',
+    sessionId: 's-sub-orphan',
+  })
 })
 
 console.log(`PASS (${passed} checks)`)

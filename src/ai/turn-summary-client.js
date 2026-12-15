@@ -1201,12 +1201,21 @@ export function createTurnSummaryClient(deps = {}) {
     try {
       const res = await rpc('aiTurnSummaryGet', { sessionId: sid, items: toQuery })
       const summaries = res && res.summaries && typeof res.summaries === 'object' ? res.summaries : null
+      const catalogReady = !res || res.catalogReady !== false
       const map = sessionMap(sid)
       for (const item of toQuery) {
         const fullKey = `${sid}|${entryKey(item.seq, item.answerHash)}`
-        settledHydratedKeys.add(fullKey)
         const hit = summaries ? summaries[String(item.seq)] : null
-        if (!hit || !hit.summary200) continue
+        if (!hit || !hit.summary200) {
+          if (catalogReady) {
+            settledHydratedKeys.add(fullKey)
+          } else {
+            // Host model catalog wasn't mounted yet on early startup: allow re-hydration once ready.
+            hydratedKeys.delete(fullKey)
+          }
+          continue
+        }
+        settledHydratedKeys.add(fullKey)
         map.set(entryKey(item.seq, item.answerHash), {
           status: 'ready',
           seq: item.seq,

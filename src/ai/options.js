@@ -626,7 +626,21 @@ export function createAiOptions(deps) {
       debugLog('pending-model-error', { message: String((error && error.message) || error) })
     }
     try {
-      if (permVal) await rpc('permissionSet', { sessionId, name: permVal })
+      if (permVal) {
+        const res = await rpc('permissionSet', { sessionId, name: permVal })
+        const confirmedPerm = (res && res.current) || permVal
+        rememberSessionOptions(sessionId, { permission: confirmedPerm, permissionSynced: true })
+        const live = windowById(id)
+        const liveAi = live && aiOfWindow(live)
+        if (liveAi && liveAi.sessionId === sessionId) {
+          patchWindowAi(id, { permission: confirmedPerm, permissionSynced: true })
+          updateConvProjectionPermission(liveAi.conv, confirmedPerm)
+        }
+        const liveCache = getConvCache()
+        if (liveCache && typeof liveCache.get === 'function') {
+          updateConvProjectionPermission(liveCache.get(sessionId), confirmedPerm)
+        }
+      }
     } catch (error) {
       debugLog('pending-permission-error', { message: String((error && error.message) || error) })
     }
