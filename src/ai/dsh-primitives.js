@@ -178,13 +178,31 @@ export function activityGlyph(activity) {
 /** Resolve native glyph name for a tool call (name takes precedence over generic variant). */
 export function toolGlyph(variant, toolName) {
   const name = String(toolName || '')
-  if (name === 'present') return 'deliver-doc-outline'
-  if (name === 'read' || name === 'read_image' || name === 'readImage' || name === 'web_fetch' || name === 'webFetch') {
+  if (name === 'present' || name === 'document_convert' || name === 'office_convert') return 'deliver-doc-outline'
+  if (
+    name === 'read' ||
+    name === 'read_image' ||
+    name === 'readImage' ||
+    name === 'web_fetch' ||
+    name === 'webFetch' ||
+    name === 'document_render' ||
+    name === 'office_render'
+  ) {
     return 'browse-outline'
   }
   if (name === 'web_search' || name === 'webSearch') return 'globe-outline'
-  if (name === 'grep' || name === 'glob' || name.endsWith('_inspect')) return 'search-outline'
-  if (name === 'write' || name === 'edit' || name === 'apply_patch') return 'edit-outline'
+  if (name === 'grep' || name === 'glob' || name.endsWith('_inspect') || name.startsWith('cordis_inspect_')) {
+    return 'search-outline'
+  }
+  if (
+    name === 'write' ||
+    name === 'edit' ||
+    name === 'apply_patch' ||
+    name === 'document_recalculate' ||
+    name === 'office_recalculate'
+  ) {
+    return 'edit-outline'
+  }
   if (
     name === 'bash' ||
     name === 'pwsh' ||
@@ -214,7 +232,9 @@ export function toolGlyph(variant, toolName) {
   if (name.endsWith('_goal')) return 'goal-outline'
   if (name.startsWith('cordis_')) return 'cordis-plugin-outline'
   if (name.startsWith('job_') || name.startsWith('team_task_')) return 'checklist-outline'
-  if (name === 'workflow' || name === 'ralph') return 'branch-outline'
+  if (name === 'workflow' || name === 'ralph' || name === 'enter_worktree' || name === 'create_worktree') {
+    return 'branch-outline'
+  }
   if (name === 'todo_write') {
     return 'plan-outline'
   }

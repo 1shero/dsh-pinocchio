@@ -666,10 +666,11 @@ export function splitSelectionKeys(keys) {
 /** A Session is read-only when it is a subagent child of another Session. */
 export function isSubagentSession(session) {
   if (!session || typeof session !== 'object') return false
-  // An explicit native subagent marker always wins. A workspace registry
-  // member may carry parentSessionId because it is a fork, but it remains a
-  // first-class workspace Session and must not be shown as archived/read-only.
+  // An explicit native subagent marker always wins. Native `side` / `rewind`
+  // sessions (DSH 0.3.0+) and forked workspace members may carry
+  // parentSessionId without being subagents.
   if (session.origin === 'subagent') return true
+  if (session.origin === 'side' || session.origin === 'rewind') return false
   if (session.workspaceMember === true) return false
   return Boolean(session.parentSessionId)
 }

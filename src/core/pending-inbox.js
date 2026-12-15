@@ -97,7 +97,12 @@ export function mergePendingInboxItems({ nativeEntries, hostItems, workspaces, s
 
     const isSubagent = Boolean(
       (hostHint && hostHint.isSubagent) ||
-      (session && (session.origin === 'subagent' || (session.parentSessionId && !session.workspaceMember))),
+      (session &&
+        (session.origin === 'subagent' ||
+          (session.origin !== 'side' &&
+            session.origin !== 'rewind' &&
+            session.parentSessionId &&
+            !session.workspaceMember))),
     )
     const parentSessionId = (hostHint && hostHint.parentSessionId) || (session && session.parentSessionId) || null
     const sessionTitle =
@@ -176,4 +181,70 @@ export function mergePendingInboxItems({ nativeEntries, hostItems, workspaces, s
   })
 
   return items
+}
+
+/**
+ * Safely read the per-session pending interaction snapshot across DSH 0.3.0+
+ * (where `uiSession.sessionStatus` is a separate Cordis sub-service and reading
+ * `ui.sessionStatus` without `inject` throws, while `ui.pendingInteractions`
+ * provides a read-only pending-only source) and DSH 0.2.2 (where
+ * `ui.sessionStatus` lives directly on `uiSession`).
+ *
+ * Returns `{ map, extractPending(entry), source }` or `null` when unavailable.
+ */
+export function readNativePendingSource(clientCtx) {
+  if (!clientCtx || typeof clientCtx.get !== 'function') return null
+
+  const extractWrapped = (entry) => (entry && typeof entry === 'object' ? entry.pendingInteraction || null : null)
+  const extractDirectOrWrapped = (entry) => {
+    if (!entry || typeof entry !== 'object') return null
+    if (entry.pendingInteraction !== undefined) return entry.pendingInteraction || null
+    return entry
+  }
+
+  try {
+    const statusSvc = clientCtx.get('uiSession.sessionStatus')
+    if (statusSvc && typeof statusSvc.getSnapshot === 'function') {
+      const snap = statusSvc.getSnapshot()
+      if (snap && typeof snap.get === 'function') {
+        return { map: snap, extractPending: extractWrapped, source: 'uiSession.sessionStatus' }
+      }
+    }
+  } catch {
+    /* Optional sub-service on DSH 0.3.0+. */
+  }
+
+  let ui = null
+  try {
+    ui = clientCtx.get('uiSession')
+  } catch {
+    ui = null
+  }
+  if (!ui) return null
+
+  try {
+    const statusSvc = ui.sessionStatus
+    if (statusSvc && typeof statusSvc.getSnapshot === 'function') {
+      const snap = statusSvc.getSnapshot()
+      if (snap && typeof snap.get === 'function') {
+        return { map: snap, extractPending: extractWrapped, source: 'ui.sessionStatus' }
+      }
+    }
+  } catch {
+    /* Cordis throws when reading uninjected nested `uiSession.sessionStatus` on 0.3.0+. */
+  }
+
+  try {
+    const pendingSvc = ui.pendingInteractions
+    if (pendingSvc && typeof pendingSvc.getSnapshot === 'function') {
+      const snap = pendingSvc.getSnapshot()
+      if (snap && typeof snap.get === 'function') {
+        return { map: snap, extractPending: extractDirectOrWrapped, source: 'ui.pendingInteractions' }
+      }
+    }
+  } catch {
+    /* Optional read-only pending source on DSH 0.3.0+. */
+  }
+
+  return null
 }

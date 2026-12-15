@@ -79,6 +79,13 @@ import { pickDirectory } from './lib/folder-picker.js'
 import { createProtocolAdapter } from './src/ai/protocol-adapter.js'
 import { SLASH_COMMAND_LINE, hasAction, mutationScope, summarizeAction } from './lib/action-catalog.js'
 import { createHttpRoutes } from './lib/http-routes.js'
+import {
+  hasHostModelCatalog,
+  normalizeSessionOrigin,
+  openPathViaHost,
+  readHostModelCatalog,
+  resolveDebugWebUrl,
+} from './lib/host-compat.js'
 import { createHostLogger } from './lib/host-log.js'
 import {
   createSharedSessionList,
@@ -125,6 +132,10 @@ function sessionService() {
   } catch {
     return null
   }
+}
+
+function modelControllerService() {
+  return hostGet('modelController')
 }
 
 function requireSession() {
@@ -2728,7 +2739,7 @@ async function dispatch(action, payload) {
           blank: Boolean(item.blank),
           updatedAt: item.updatedAt || 0,
           title,
-          origin: item.origin === 'subagent' ? 'subagent' : null,
+          origin: normalizeSessionOrigin(item.origin),
           parentSessionId:
             typeof item.parentSessionId === 'string' && item.parentSessionId ? item.parentSessionId : null,
           workspaceMember: memberIds.has(item.sessionId),
@@ -3477,28 +3488,19 @@ async function dispatch(action, payload) {
     case 'openFile': {
       // Prefer the host's own opener so associations match the OS; fall back to
       // the platform shell when the remote is unavailable.
-      const api = sessionService()
       const rawTarget = String(body.path || '')
       if (!rawTarget) throw new Error('路径为空')
       const action = body.action === 'reveal' ? 'reveal' : 'open'
       const target = body.cwd && !path.isAbsolute(rawTarget) ? path.resolve(String(body.cwd), rawTarget) : rawTarget
-      if (api && typeof api.openWorkspacePath === 'function') {
-        try {
-          // The remote reads `signal.aborted`; omitting it throws.
-          const controller = new AbortController()
-          const params = { sessionId: body.sessionId || undefined, path: target }
-          if (action === 'reveal') params.action = 'reveal'
-          const value = await api.openWorkspacePath(params, controller.signal)
-          appendLog({ event: action === 'reveal' ? 'reveal-file' : 'open-file', path: target, via: 'host' })
-          return value
-        } catch (error) {
-          appendLog({
-            event: action === 'reveal' ? 'reveal-file-fallback' : 'open-file-fallback',
-            path: target,
-            message: String((error && error.message) || error),
-          })
-        }
-      }
+      const hostOpened = await openPathViaHost({
+        desktopFiles: () => hostGet('desktopFiles'),
+        sessionController: sessionService,
+        target,
+        action,
+        sessionId: body.sessionId || '',
+        appendLog,
+      })
+      if (hostOpened.handled) return hostOpened.value
       if (action === 'reveal') {
         const { revealPath } = await import('./lib/core.js')
         await revealPath(target)
@@ -3586,8 +3588,10 @@ async function dispatch(action, payload) {
       return icon || { available: false, error: shellIconError() }
     }
     case 'modelCatalog': {
-      const api = requireSession()
-      return api.modelCatalog()
+      if (!hasHostModelCatalog({ modelController: modelControllerService, sessionController: sessionService })) {
+        throw new Error('宿主模型目录服务不可用')
+      }
+      return readHostModelCatalog({ modelController: modelControllerService, sessionController: sessionService })
     }
     case 'sessionSelectModel': {
       const api = requireSession()
@@ -4545,6 +4549,7 @@ export function apply(ctx) {
   }
   replySummaryService = createReplySummaryService({
     llm: () => hostGet('llm'),
+    modelController: modelControllerService,
     sessionController: sessionService,
     readSettings: () => readSettings(DATA_DIR),
     notificationStore,
@@ -4553,6 +4558,7 @@ export function apply(ctx) {
   })
   cardSummaryService = createCardSummaryService({
     llm: () => hostGet('llm'),
+    modelController: modelControllerService,
     sessionController: sessionService,
     readSettings: () => readSettings(DATA_DIR),
     resolveWorkspace: (workspaceId) =>
@@ -4615,6 +4621,7 @@ export function apply(ctx) {
   })
   supervisorBriefingService = createSupervisorBriefingService({
     llm: () => hostGet('llm'),
+    modelController: modelControllerService,
     sessionController: sessionService,
     readSettings: () => readSettings(DATA_DIR),
     resolveBriefingContext: (workspaceId, options) =>
@@ -4631,6 +4638,7 @@ export function apply(ctx) {
     internalWorkspaces,
     llm: () => hostGet('llm'),
     readSettings: () => readSettings(DATA_DIR),
+    modelController: modelControllerService,
     sessionController: sessionService,
     timeoutSignal,
     archiveSession: ({ sessionId }) => archiveSessionById(sessionId),
@@ -4673,6 +4681,7 @@ export function apply(ctx) {
   toasterService = createToasterService({
     dataDir: DATA_DIR,
     internalWorkspaces,
+    modelController: modelControllerService,
     sessionController: sessionService,
     sessionPersistence: () => hostGet('sessionPersistence'),
     sessionProjectionCache: () => hostGet('sessionProjectionCache'),
@@ -4715,6 +4724,7 @@ export function apply(ctx) {
     internalWorkspaces,
     llm: () => hostGet('llm'),
     readSettings: () => readSettings(DATA_DIR),
+    modelController: modelControllerService,
     sessionController: sessionService,
     sessionPersistence: () => hostGet('sessionPersistence'),
     sessionProjectionCache: () => hostGet('sessionProjectionCache'),
@@ -4745,6 +4755,7 @@ export function apply(ctx) {
   aiTurnSummaryService = createAiTurnSummaryService({
     store: aiTurnSummaryStore,
     llm: () => hostGet('llm'),
+    modelController: modelControllerService,
     sessionController: sessionService,
     readSettings: () => readSettings(DATA_DIR),
     requireReadonlySandbox: true,
@@ -4757,6 +4768,7 @@ export function apply(ctx) {
     internalWorkspaces,
     turnSummaryService: () => aiTurnSummaryService,
     llm: () => hostGet('llm'),
+    modelController: modelControllerService,
     sessionController: sessionService,
     sessionPersistence: () => hostGet('sessionPersistence'),
     sessionProjectionCache: () => hostGet('sessionProjectionCache'),
@@ -4774,6 +4786,7 @@ export function apply(ctx) {
   aiTurnSearchService = createAiTurnSearchService({
     store: aiTurnSummaryStore,
     llm: () => hostGet('llm'),
+    modelController: modelControllerService,
     sessionController: sessionService,
     readSettings: () => readSettings(DATA_DIR),
     onUsage: recordAiUsage,
@@ -4931,20 +4944,48 @@ function activate(
     const marker = path.join(DATA_DIR, 'debug-web-url')
     if (fs.existsSync(marker)) {
       ctx.inject(['connection', 'webServer'], (serviceCtx) => {
-        try {
-          const connection = serviceCtx.get('connection')
-          const origin = serviceCtx.webServer.getOrigin()
-          const hasMethod = Boolean(connection && typeof connection.authenticatedUrl === 'function')
-          const url = hasMethod ? connection.authenticatedUrl(origin) : origin
-          fs.writeFileSync(path.join(DATA_DIR, 'web-url.txt'), String(url), 'utf8')
-          appendLog({
-            event: 'web-url-written',
-            hasMethod,
-            hasToken: String(url).includes('token='),
-            length: String(url).length,
-          })
-        } catch (error) {
-          appendLog({ event: 'web-url-error', message: String((error && error.message) || error).slice(0, 160) })
+        let disposed = false
+        serviceCtx.effect(() => () => {
+          disposed = true
+        })
+        const writeEntryUrl = (phase) => {
+          try {
+            const resolved = resolveDebugWebUrl(serviceCtx)
+            if (!resolved.url) return resolved
+            fs.writeFileSync(path.join(DATA_DIR, 'web-url.txt'), String(resolved.url), 'utf8')
+            appendLog({
+              event: 'web-url-written',
+              phase,
+              source: resolved.source,
+              hasMethod: resolved.source !== 'origin',
+              hasToken: resolved.hasToken,
+              length: String(resolved.url).length,
+            })
+            return resolved
+          } catch (error) {
+            appendLog({ event: 'web-url-error', message: String((error && error.message) || error).slice(0, 160) })
+            return null
+          }
+        }
+        const initial = writeEntryUrl('inject')
+        // On DSH 0.3.0+, Token / remoteConnection may finish mounting after
+        // connection + webServer; refresh once Loader settles if still tokenless.
+        if (!initial || !initial.hasToken) {
+          const loader = (() => {
+            try {
+              return serviceCtx.get('loader')
+            } catch {
+              return null
+            }
+          })()
+          const settled = loader && typeof loader.await === 'function' ? loader.await() : null
+          if (settled && typeof settled.then === 'function') {
+            settled
+              .then(() => {
+                if (!disposed) writeEntryUrl('settled')
+              })
+              .catch(() => {})
+          }
         }
       })
     }

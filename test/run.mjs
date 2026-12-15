@@ -32,6 +32,7 @@ const LEGACY = [
   // integration seam around lib/core.
   'test/core-modules.unit.mjs',
   'test/http-routes.smoke.mjs',
+  'test/dsh-0.3.0-compat.unit.mjs',
   'test/bundle-route.unit.mjs',
   'test/chunk-loader.unit.mjs',
   'test/pinocchio-identity.unit.mjs',
@@ -289,6 +290,7 @@ const FAST = [
   'test/core.smoke.mjs',
   'test/core-modules.unit.mjs',
   'test/http-routes.smoke.mjs',
+  'test/dsh-0.3.0-compat.unit.mjs',
   'test/bundle-route.unit.mjs',
   'test/chunk-loader.unit.mjs',
   'test/pinocchio-identity.unit.mjs',

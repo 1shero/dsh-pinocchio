@@ -22,7 +22,7 @@ import { createStore } from './ui/store.js'
 import { createFileOpOverlay } from './ui/file-op-toast.js'
 import { createNotificationCenter } from './ui/notification-center.js'
 import { createNotificationCenterChrome } from './desktop/notification-center-chrome.js'
-import { mergePendingInboxItems } from './core/pending-inbox.js'
+import { mergePendingInboxItems, readNativePendingSource } from './core/pending-inbox.js'
 import { createAiInteractionHistory } from './ai/interaction-history.js'
 import { collectViewedSessionIds, createAiReplyNotifier } from './ai/reply-notifier.js'
 import { createTurnSummaryClient } from './ai/turn-summary-client.js'
@@ -5546,6 +5546,12 @@ export default function factory(require) {
     const id = String((item && item.sessionId) || '')
     if (!id) return true
     if (item.origin === 'subagent') return true
+    // Native DSH 0.3.0+ side conversations (`origin: 'side'`) are not sidebar/tab
+    // rows; rewind forks (`origin: 'rewind'`) ARE ordinary sidebar sessions.
+    if (item.origin === 'side') return true
+    if (item.origin === 'rewind') {
+      return item.blank === true && !item.title
+    }
     if (item.workspaceMember === true || isWorkspaceMemberSession(id)) {
       if (item.blank === true && !item.title) return true
       return false
@@ -6041,15 +6047,9 @@ export default function factory(require) {
   const pendingResumeInflight = new Set()
 
   function syncNativePending() {
-    const ui = nativeUiSession()
-    if (!ui || !ui.sessionStatus || typeof ui.sessionStatus.getSnapshot !== 'function') return
-    let statuses
-    try {
-      statuses = ui.sessionStatus.getSnapshot()
-    } catch (error) {
-      return
-    }
-    if (!statuses || typeof statuses.get !== 'function') return
+    const pendingSource = readNativePendingSource(clientCtx)
+    if (!pendingSource) return
+    const { map: statuses, extractPending } = pendingSource
     const nowMs = Date.now()
     const nextGlobal = []
     const activeGlobalKeys = new Set()
@@ -6072,8 +6072,7 @@ export default function factory(require) {
       if (!Array.isArray(pair) || pair.length < 2) continue
       const sid = String(pair[0] || '')
       if (hiddenSessionSet.has(sid)) continue
-      const status = pair[1]
-      const pending = status && status.pendingInteraction
+      const pending = extractPending(pair[1])
       const kind = nativePendingKind(pending)
       const snapshot = pending && typeof pending.getSnapshot === 'function' ? pending.getSnapshot() : null
       const usable = Boolean(kind) && pending.answerable !== false && !(snapshot && snapshot.closed === true)
@@ -6122,7 +6121,7 @@ export default function factory(require) {
     for (const unit of panelRuntime.allAiUnits()) {
       const sessionId = String(unit.sessionId || '')
       const status = sessionId ? statuses.get(sessionId) : null
-      const pending = status && status.pendingInteraction
+      const pending = extractPending(status)
       const kind = nativePendingKind(pending)
       const snapshot = pending && typeof pending.getSnapshot === 'function' ? pending.getSnapshot() : null
       const usable = Boolean(kind) && pending.answerable !== false && !(snapshot && snapshot.closed === true)
@@ -6167,7 +6166,7 @@ export default function factory(require) {
       const nextFloats = openFloats.map((f) => {
         if (!f || !f.sessionId) return f
         const status = statuses.get(f.sessionId) || null
-        const pending = status && status.pendingInteraction
+        const pending = extractPending(status)
         const kind = nativePendingKind(pending)
         const snapshot = pending && typeof pending.getSnapshot === 'function' ? pending.getSnapshot() : null
         const usable = Boolean(kind) && pending.answerable !== false && !(snapshot && snapshot.closed === true)
