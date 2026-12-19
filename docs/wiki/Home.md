@@ -2,7 +2,7 @@
 
 **匹诺曹桌面（DSH Pinocchio）** 把**桌面式文件管理**与 **DeepSeek Harness（DSH）的对话 / 多智能体能力**整合在同一个全屏界面里：**在文件所在处直接开展工作**——工作区从“前置条件”降级为按需触发的“事后归置动作”。
 
-> 本目录（`docs/wiki/`）全部文档与当前 `dsh-pinocchio` v`0.7.6` 源码严格对齐；开发约束、构建流程与联调方法见 [README](../../README.md) 与 [CONTRIBUTING](../../CONTRIBUTING.md)。
+> 本目录（`docs/wiki/`）全部文档与当前 `dsh-pinocchio` v`0.7.7` 源码严格对齐；开发约束、构建流程与联调方法见 [README](../../README.md) 与 [CONTRIBUTING](../../CONTRIBUTING.md)。
 
 ---
 
@@ -10,13 +10,13 @@
 
 | 项 | 现状 |
 | :--- | :--- |
-| 插件包与源码 | `dsh-pinocchio`（v`0.7.6`，`MIT`，`private: false`）；源码平铺于仓库根目录（`index.js`、`lib/`、`src/`、`test/`、`scripts/`、`locale/`） |
+| 插件包与源码 | `dsh-pinocchio`（v`0.7.7`，`MIT`，`private: false`）；源码平铺于仓库根目录（`index.js`、`lib/`、`src/`、`test/`、`scripts/`、`locale/`） |
 | 宿主入口与路由 | 侧栏图标 `id: 'files'`（`sidebar.panellist`，`order: 20`，文案「桌面 / Desktop」）或快捷键 `Ctrl+Alt+E`，注册至 `main` 面板页（`key: 'files'`）；本地化命名空间 `'pinocchio'`；HTTP 路由前缀 `/api/pinocchio/*` |
 | 运行时数据目录 | Windows：`%LOCALAPPDATA%\dsh-pinocchio\`（环境变量回退 `APPDATA`；当前仅在 Windows 10/11 完成开发与验证，尚未针对 macOS / Linux 做适配） |
-| 宿主版本基线 | 双版本兼容并已实机验证于 **DeepSeek Harness `0.2.2-rc.5` 与 `0.3.0-rc.2`**（未对更早版本做兼容性测试） |
-| 代码与构建规模 | 源码：`index.js` + `lib/`（`lib/` **84** 个文件：83 个 `.js` + `lib/shell-icon.ps1`，含 `index.js` 共 **85** 个文件）+ `src/` **264** 个 `.js` 文件（16 个目录分组）；构建产物：首屏 `client.js` **2059.8 KB** + **7** 个按需懒加载分块（`shiki` / `katex` / `prism` / `toaster` / `workspace-manager` / `theme-light` / `ui-overlays`） |
+| 宿主版本基线 | 双版本兼容并已实机验证于 **DeepSeek Harness `0.2.2-rc.5` 与 `0.3.0-rc.2`～`0.3.0-rc.4`**（未对更早版本做兼容性测试） |
+| 代码与构建规模 | 源码：`index.js` + `lib/`（`lib/` **84** 个文件：83 个 `.js` + `lib/shell-icon.ps1`，含 `index.js` 共 **85** 个文件）+ `src/` **264** 个 `.js` 文件（16 个目录分组）；构建产物：首屏 `client.js` **2068.3 KB** + **7** 个按需懒加载分块（`shiki` / `katex` / `prism` / `toaster` / `workspace-manager` / `theme-light` / `ui-overlays`） |
 | 核心已交付能力 | **桌面与多窗口壳**：32px 精简顶部菜单栏（控制中心入口、停靠工作区入口、最小化窗口胶囊与飞行动画、面包机胶囊、余额胶囊、工作区总管按钮、实时日期时钟/通知中心开关）、盘符栏、真实 Desktop 目录网格与桌面叠放（Stacks）、壁纸预设/自定义与 Rec.709 亮度自适应文字阴影、4 档桌面/窗口独立网格缩放、`dark/light/system` × `solid/glass` 主题材质、边缘/四角窗口贴靠与统一面板布局求解器、窄窗（`< 380px`）浮层侧栏抽屉、跨刷新布局持久化；<br>**Finder Pro 文件工作台**：AI/文件/预览三面板按 `panelState` 排列与比例伸缩、窗口内文件多标签及全向跨窗拖拽合并/拆窗、Icon / List（含行内 `▸` 树形展开与双向缩进） / Miller 分栏视图、`...` 压缩智能面包屑、全视图 750ms 弹簧加载文件夹、原生 `bsdtar` ZIP 压缩与多格式解压/免解压列表、三模式批量重命名（撤销单步还原）、异步可取消目录统计「显示简介 Pro」、OS 外部文件流式上传（`/api/pinocchio/upload`，2 GB 上限）与 AI 智能拖入分流；<br>**窗口内 AI workbench 与多智能体扩展**：基于 `panelState` 的同窗多并发 AI 单元、原生 `remote.session.follow` → `/api/remote.mux` → Host pump 三级流式跟随、原生 `uiSession.sessionStatus` / `pendingInteractions` 镜像、待发消息（Held Messages）、Wave 1 单轮摘要/跨轮次 Diff/混合搜索/Token 用量账本、Wave 1.5 v2 `seq` 锚定阶段章节分块与树状时间线（含跨原生 Fork 章节双向同步与零成本自动回填）、Wave 2「顺便问一句」Sidechat 浮窗、工作区总管与 AI 总管（M9.3/M9.4/M9.5 + **工作日程全工作区时间网格与横向转置瀑布流** + Launchpad 转场 + 孤儿会话巡查）、文件夹迁移联动（方案 A）、以及桌面顶栏余额与峰值倒计时、面包机（Toaster v5）& 文件停放区（Dock）、文件夹棱镜（Prism + Gazette）、溯流 · 证据墙（Upstream） |
-| Host RPC 与守卫基线 | `lib/action-catalog.js` 收录 **193** 个注册 RPC 动作；`test/run.mjs` 包含 **4** 项静态架构守卫（`npm run check:imports`、`npm run check:state`、`npm run check:manifests`、`node scripts/check-action-catalog.mjs`）、**136** 项快速套件（`npm test` 共 **140** 项，含 16 项 DSH `0.3.0-rc.2` 双版本兼容回归）与全量 **175** 项矩阵（`npm run test:full`：4 守卫 + 101 legacy + 68 AI + 2 磁盘集成） |
+| Host RPC 与守卫基线 | `lib/action-catalog.js` 收录 **193** 个注册 RPC 动作；`test/run.mjs` 包含 **4** 项静态架构守卫（`npm run check:imports`、`npm run check:state`、`npm run check:manifests`、`node scripts/check-action-catalog.mjs`）、**136** 项快速套件（`npm test` 共 **140** 项，含 21 项 DSH `0.3.0-rc.2`～`rc.4` 双版本兼容回归）与全量 **175** 项矩阵（`npm run test:full`：4 守卫 + 101 legacy + 68 AI + 2 磁盘集成） |
 | 已知部署限制 | Host 半（`index.js`、`lib/*`、`cordis.patch.yml`、`locale/*.json`）改动需**完整退出并重启 DSH** 生效；Client 半（`src/**/*.js`）需执行 `npm run build:promote` 后刷新页面生效；浏览器交互与视觉排版需真机联调确认 |
 
 ---

@@ -19,7 +19,7 @@
 | :--- | :--- | :--- |
 | Cordis 入口与 9 个组件 | [index.js](../../../index.js)、[cordis.patch.yml](../../../cordis.patch.yml)、[package.json](../../../package.json)、[lib/*-component.js](../../../lib/thumbs-component.js) | `index.js` 顶层仅硬声明 `export const inject = ['webServer']`，业务能力经 `ctx.get(...)` 动态获取；`cordis.patch.yml` 注册 `pinocchio` 及 8 个可选组件 |
 | HTTP 传输层（7 类 / 13 条精确路由） | [lib/http-routes.js](../../../lib/http-routes.js) | 以 `kind: 'exact', auth: 'required'` 向 `ctx.webServer` 注册 `/api/pinocchio/{rpc,pdf,wallpaper,upload,held-blob,session-upload}` 与 7 条 `/api/pinocchio/bundle/<name>.js` 分块路由，支持 0.3.0 owner-only `peer` 校验与 0.2.2 `requestRejection` 回退（参见 [host-and-transport](../host-and-transport.md)） |
-| 宿主双版本兼容层 | [lib/host-compat.js](../../../lib/host-compat.js) | 隔离 DSH `0.2.2-rc.5` 与 `0.3.0-rc.2` 宿主接口差异：`readHostModelCatalog` / `hasHostModelCatalog`、`openPathViaHost`、`resolveDebugWebUrl`、`normalizeSessionOrigin`、`buildSessionAddress` |
+| 宿主双版本兼容层 | [lib/host-compat.js](../../../lib/host-compat.js) | 隔离 DSH `0.2.2-rc.5` 与 `0.3.0-rc.2`～`rc.4` 宿主接口差异：`readHostModelCatalog` / `hasHostModelCatalog`、`openPathViaHost`、`resolveDebugWebUrl`、`normalizeSessionOrigin`、`buildSessionAddress` |
 | 动作目录与分发校验 | [lib/action-catalog.js](../../../lib/action-catalog.js)、[index.js](../../../index.js) | `ACTION_NAMES` 冻结 **193** 个动作；`dispatch` 先校验 `hasAction(action)`，执行后记脱敏 `opLog` 并按 `mutationScope` 失效工作区缓存 |
 | 持久化数据目录 | `%LOCALAPPDATA%\dsh-pinocchio\`（非 Windows 回退 `~/.local/share/dsh-pinocchio/`） | 存放 `log.jsonl`、`settings.json`、`trash/`、`wallpapers/`、`notifications/notifications.db`、`ai-usage-ledger.db`、`ai-panel/sidechat-sessions.json`、`balance-usage*.json`、`internal-workspace/`、`supervisor/`、`toaster/`（`toasters/<cardDir>/toaster.json`、`runtime-state.json`、`placements.json`、`dock.json`、`ledger.json`、`batches.json`）、`prism/prism.db`、`upstream/` |
 | 可清理缓存根目录 | [lib/cache.js](../../../lib/cache.js)（默认 `<packageRoot>/cache/`，可配 `settings.cache.dir` 或 `FM_CACHE_DIR`） | 存放 `pic/`、`pdf/`、`ico/`、`thumb/`、`summary/`（含 `turn-summaries.db`）、`briefing/`、`prism/`（`prism-cache.db`）；`cacheClear` 同步调用 `aiTurnSummaryStore.reset()`（删除 `turn-summaries.db`）与 `cardSummaryService` / `supervisorBriefingService` / `replySummaryService` / `aiTurnSearchService` 的 `clear()`，不影响用户配置与 `ai-usage-ledger.db` |
@@ -52,7 +52,7 @@
   - `/api/pinocchio/held-blob`（`POST`/`GET`/`HEAD`）：「待发消息」永久附件流式读写通道（`<DATA_DIR>/ai-panel/held-messages/blobs/`，隔离于 `cache/` 清理）；
   - `/api/pinocchio/session-upload`（`POST`）：浏览器 `File`/`Blob` 直通宿主 `fileUploads.uploadImageStream`/`uploadStream` 的流式附件通道（绕过 64 MiB JSON RPC 限制）；
   - `/api/pinocchio/bundle/<name>.js`（`GET`/`HEAD`）：严格白名单分发 `CHUNK_NAMES`（`shiki`、`katex`、`prism`、`toaster`、`workspace-manager`、`theme-light`、`ui-overlays`）产出文件 `client-<name>.js`，附 Weak ETag 与 `304 Not Modified` 支持。
-- **[lib/host-compat.js](../../../lib/host-compat.js)**：DSH `0.2.2-rc.5 ↔ 0.3.0-rc.2` 统一宿主兼容适配层：
+- **[lib/host-compat.js](../../../lib/host-compat.js)**：DSH `0.2.2-rc.5 ↔ 0.3.0-rc.2～rc.4` 统一宿主兼容适配层：
   - `readHostModelCatalog` / `hasHostModelCatalog`：优先调用 `ctx.modelController.catalog()`（0.3.0+），回退 `sessionController.modelCatalog()`（0.2.2），集中供 `index.js` 与全部 9 个后台 AI 服务及 `prism-service` 诊断探针复用；
   - `openPathViaHost`：优先调用 `ctx.desktopFiles.open({ path, action }, signal)`（0.3.0+，不传 `sessionId`），依次回退 `sessionController.openWorkspacePath`（0.2.2）与插件 shell；
   - `resolveDebugWebUrl`：按 `connection.authenticatedUrl`（0.2.2）→ `remoteConnection.loginUrl()` → 主动 `emit('webserver/entry-url')` → 裸 origin 解析，并在 `loader.await()` 后复写一次；

@@ -9,9 +9,9 @@
 <br />
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Version: 0.7.6](https://img.shields.io/badge/version-0.7.6-10b981.svg)](CHANGELOG.md)
+[![Version: 0.7.7](https://img.shields.io/badge/version-0.7.7-10b981.svg)](CHANGELOG.md)
 [![Windows 10/11](https://img.shields.io/badge/Platform-Windows%2010%2F11%20Only-0078d4.svg)](#1-分钟安装与使用)
-[![DeepSeek Harness 0.2.2 / 0.3.0](https://img.shields.io/badge/DeepSeek%20Harness-0.2.2--rc.5%20%7C%200.3.0--rc.2-0969da.svg)](https://github.com/deepseek-ai/deepseek-harness)
+[![DeepSeek Harness 0.2.2 / 0.3.0](https://img.shields.io/badge/DeepSeek%20Harness-0.2.2--rc.5%20%7C%200.3.0--rc.4-0969da.svg)](https://github.com/deepseek-ai/deepseek-harness)
 [![CI](https://github.com/1shero/dsh-pinocchio/actions/workflows/ci.yml/badge.svg)](https://github.com/1shero/dsh-pinocchio/actions/workflows/ci.yml)
 [![Bilibili 宣传视频](https://img.shields.io/badge/Bilibili-%E5%AE%A3%E4%BC%A0%E8%A7%86%E9%A2%91-fb7299?logo=bilibili&logoColor=white)](https://www.bilibili.com/video/BV1jQUvzNEJ5)
 
@@ -28,7 +28,7 @@
 
 </div>
 
-> **DSH Pinocchio (`dsh-pinocchio`)** is a native desktop shell and cognitive AI workbench built inside [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness), designed around **bidirectional human–LLM impedance alignment**: compressing high-volume AI state, long sessions, and directories into human reading bandwidth with traceable source links, while turning repeatable prompts into visual desktop primitives right where your files live. Currently developed and tested exclusively on **Windows 10/11** against **DeepSeek Harness `0.2.2-rc.5` & `0.3.0-rc.2`**; macOS, Linux, and earlier DSH versions have not been adapted or tested. Licensed under the MIT License.
+> **DSH Pinocchio (`dsh-pinocchio`)** is a native desktop shell and cognitive AI workbench built inside [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness), designed around **bidirectional human–LLM impedance alignment**: compressing high-volume AI state, long sessions, and directories into human reading bandwidth with traceable source links, while turning repeatable prompts into visual desktop primitives right where your files live. Currently developed and tested exclusively on **Windows 10/11** against **DeepSeek Harness `0.2.2-rc.5` & `0.3.0-rc.2`–`rc.4`**; macOS, Linux, and earlier DSH versions have not been adapted or tested. Licensed under the MIT License.
 
 ---
 
@@ -175,7 +175,7 @@
 
 > **平台与版本兼容性声明（重要）**
 > - **仅支持 Windows（尚未适配 macOS / Linux）**：本插件目前**仅在 Windows 10 / Windows 11 上完成开发与测试，尚未针对 macOS 或 Linux 进行适配与验证**（系统与 `.exe` 图标提取、缩略图管线、盘符导航、路径处理与桌面壳交互均基于 Windows 实现）。欢迎熟悉 macOS / Linux 的开发者通过 Issue 或 PR 一起完善跨平台适配。
-> - **DeepSeek Harness 版本要求**：本插件双版本兼容并已实机验证于 **DeepSeek Harness `0.2.2-rc.5` 与 `0.3.0-rc.2`** 的插件与宿主契约，**未对更早版本的 DSH 进行兼容性测试**；若在旧版 DSH 上遇到加载失败或接口不兼容，请先将 DSH 升级至 `0.2.2-rc.5` 及以上版本。
+> - **DeepSeek Harness 版本要求**：本插件双版本兼容并已实机验证于 **DeepSeek Harness `0.2.2-rc.5` 与 `0.3.0-rc.2`～`0.3.0-rc.4`** 的插件与宿主契约，**未对更早版本的 DSH 进行兼容性测试**；若在旧版 DSH 上遇到加载失败或接口不兼容，请先将 DSH 升级至 `0.2.2-rc.5` 及以上版本。
 
 仓库根目录即完整的 DSH 插件包，**已预构建好 `client.js` 与全部 7 个按需懒加载分块**，普通安装无需手动执行打包。
 
@@ -202,7 +202,7 @@ dsh plugin --profile web add github:1shero/dsh-pinocchio
 
 ### 方式二：GitHub Releases 离线压缩包安装（无网络 / 兜底方式）
 
-1. 前往 [GitHub Releases](https://github.com/1shero/dsh-pinocchio/releases) 下载最新压缩包（例如 `dsh-pinocchio-v0.7.6.zip`），将其解压到一个本地父目录（例如 `D:\Plugins\`）——压缩包内已自带顶层目录 `dsh-pinocchio-0.7.6\`，解压后即得到直接包含 `package.json` 的目录 `D:\Plugins\dsh-pinocchio-0.7.6\`（请勿先建同名文件夹再解压，以免出现双层嵌套）。
+1. 前往 [GitHub Releases](https://github.com/1shero/dsh-pinocchio/releases) 下载最新压缩包（例如 `dsh-pinocchio-v0.7.7.zip`），将其解压到一个本地父目录（例如 `D:\Plugins\`）——压缩包内已自带顶层目录 `dsh-pinocchio-0.7.7\`，解压后即得到直接包含 `package.json` 的目录 `D:\Plugins\dsh-pinocchio-0.7.7\`（请勿先建同名文件夹再解压，以免出现双层嵌套）。
 2. 将**直接包含 `package.json` 的目录路径**交给 DSH 中的 AI 助手，请它调用 `plugin_manager` 的 `install_bundle` 安装该目录；或参照解压目录内附带的 `INSTALL.md` 手动安装。
 3. **完整退出并重新启动 DSH**。
 
@@ -267,7 +267,7 @@ dsh-pinocchio/
 <summary><b>已知限制与诊断日志排查</b></summary>
 
 - **仅适配 Windows 10/11**：系统与 `.exe` 图标提取（`lib/shell-icon.ps1` 常驻 PowerShell 子进程）、缩略图、盘符导航、Office 路径探测与桌面壳交互均基于 Windows 实现，尚未适配 macOS / Linux。
-- **未测试更早的 DSH 版本**：仅在 DeepSeek Harness `0.2.2-rc.5` 与 `0.3.0-rc.2` 上开发与实机验证，不保证兼容更早版本的宿主 API。
+- **未测试更早的 DSH 版本**：仅在 DeepSeek Harness `0.2.2-rc.5` 与 `0.3.0-rc.2`～`0.3.0-rc.4` 上开发与实机验证，不保证兼容更早版本的宿主 API。
 - **Host 改动需完整重启**：受 Node.js ESM 模块缓存机制限制，修改 `index.js` 或 `lib/*.js` 后仅刷新前端页面不会生效。
 - **本地缓存明文存放**：图标、图片缩略图、Office 首页快照、转换后的 PDF 与卡片 AI 摘要存放在本地 `cache/` 目录，可在「控制中心」查看体积并一键清理。
 - **审批边界**：AI 与总管涉及文件修改或会话执行的待审批请求均要求用户手动确认，绝不自动批准。

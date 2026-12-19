@@ -71,7 +71,7 @@ useSyncExternalStore 重渲染              handle(action, payload) → lib/acti
 
 ```text
 dsh-pinocchio/
-  package.json       包名 dsh-pinocchio (v0.7.6)，exports 导出主入口、./client、./icon、./package.json、./locale/*.json 与 9 个可选组件；
+  package.json       包名 dsh-pinocchio (v0.7.7)，exports 导出主入口、./client、./icon、./package.json、./locale/*.json 与 9 个可选组件；
                      devDependencies（esbuild / shiki / katex / micromark / mdast / prettier）不打入运行期依赖；
                      dependencies 仅保留 @hyzyla/pdfium 与 sql.js（零原生 C++ 插件；离线 Release 包打入 vendor/）
   cordis.patch.yml   插入 9 个 Cordis 条目（pinocchio + 8 个可选开关子组件）
@@ -103,7 +103,7 @@ dsh-pinocchio/
     upstream/ (10)   溯流 · 证据墙客户端、DAG 布局与聚焦、划词捕捉浮条、可拖放双视图证据画板与全量诊断台
     diagnostics/ (1) workspace-snapshot 读模型（`__FM_TEST__.workspaceSnapshot` 数据来源）
     plugin/ (1)      diagnostics 启动/会话探针（默认仅在显式调试开关开启时发送上报）
-  client.js          esbuild 首屏核心包产物（2059.8 KB）
+  client.js          esbuild 首屏核心包产物（2068.3 KB）
   client-*.js        7 个按需懒加载分块产物（经 `/api/pinocchio/bundle/<name>.js` 分发）
   locale/            宿主读取的插件描述本地化字典（en.json / zh.json）
   scripts/           架构守卫脚本、构建发布脚本、产物大小基线检查与包内修复脚本
