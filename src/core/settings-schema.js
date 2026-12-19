@@ -84,6 +84,13 @@ export const DEFAULT_SETTINGS = {
     // Darkening overlay percentage (0..60) over the desktop background for legibility.
     dim: WALLPAPER_DIM.default,
   },
+  schedule: {
+    // Host-level permanent exclusion rules applied before schedule scanning & indexing.
+    hiddenWorkspaceIds: Object.freeze([]),
+    hiddenPathPrefixes: Object.freeze([]),
+    hiddenTitleKeywords: Object.freeze([]),
+    hideInternalByDefault: true,
+  },
 }
 
 /** Known sections/fields. Unknown keys are dropped instead of persisted. */
@@ -111,6 +118,7 @@ const SECTION_FIELDS = Object.freeze({
     'panelDoubleClickCompact',
   ]),
   wallpaper: Object.freeze(['kind', 'preset', 'customId', 'dim']),
+  schedule: Object.freeze(['hiddenWorkspaceIds', 'hiddenPathPrefixes', 'hiddenTitleKeywords', 'hideInternalByDefault']),
 })
 
 export const SETTINGS_SECTIONS = Object.freeze(Object.keys(SECTION_FIELDS))
@@ -209,6 +217,125 @@ export function sanitizeWallpaperSetting(input) {
   return { kind, preset, customId, dim }
 }
 
+const MAX_SCHEDULE_HIDDEN_IDS = 500
+const MAX_SCHEDULE_HIDDEN_PREFIXES = 200
+const MAX_SCHEDULE_HIDDEN_KEYWORDS = 200
+const MAX_SCHEDULE_KEYWORD_LEN = 120
+
+function normalizePathPrefixKey(raw) {
+  const clean = String(raw || '')
+    .trim()
+    .replace(/\\/g, '/')
+    .replace(/\/+$/, '')
+  if (!clean) return ''
+  return /^[a-z]:/i.test(clean) ? clean.toLowerCase() : clean
+}
+
+function isPathUnderPrefixPure(targetPath, prefixPath) {
+  const target = normalizePathPrefixKey(targetPath)
+  const prefix = normalizePathPrefixKey(prefixPath)
+  if (!target || !prefix) return false
+  return target === prefix || target.startsWith(`${prefix}/`)
+}
+
+/** Normalize the persisted Host-level schedule exclusion settings. */
+export function sanitizeScheduleSettings(input) {
+  const source = isRecord(input) ? input : {}
+
+  const hiddenWorkspaceIds = []
+  const seenIds = new Set()
+  if (Array.isArray(source.hiddenWorkspaceIds)) {
+    for (const item of source.hiddenWorkspaceIds) {
+      if (hiddenWorkspaceIds.length >= MAX_SCHEDULE_HIDDEN_IDS) break
+      const clean = String(item || '').trim()
+      if (!clean || seenIds.has(clean)) continue
+      seenIds.add(clean)
+      hiddenWorkspaceIds.push(clean)
+    }
+  }
+
+  const hiddenPathPrefixes = []
+  const seenPrefixes = new Set()
+  if (Array.isArray(source.hiddenPathPrefixes)) {
+    for (const item of source.hiddenPathPrefixes) {
+      if (hiddenPathPrefixes.length >= MAX_SCHEDULE_HIDDEN_PREFIXES) break
+      const clean = String(item || '').trim()
+      const norm = normalizePathPrefixKey(clean)
+      if (!clean || !norm || seenPrefixes.has(norm)) continue
+      seenPrefixes.add(norm)
+      hiddenPathPrefixes.push(clean)
+    }
+  }
+
+  const hiddenTitleKeywords = []
+  const seenKeywords = new Set()
+  if (Array.isArray(source.hiddenTitleKeywords)) {
+    for (const item of source.hiddenTitleKeywords) {
+      if (hiddenTitleKeywords.length >= MAX_SCHEDULE_HIDDEN_KEYWORDS) break
+      const clean = String(item || '')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, MAX_SCHEDULE_KEYWORD_LEN)
+      const norm = clean.toLowerCase()
+      if (!clean || seenKeywords.has(norm)) continue
+      seenKeywords.add(norm)
+      hiddenTitleKeywords.push(clean)
+    }
+  }
+
+  return {
+    hiddenWorkspaceIds,
+    hiddenPathPrefixes,
+    hiddenTitleKeywords,
+    hideInternalByDefault: source.hideInternalByDefault !== false,
+  }
+}
+
+/** Evaluate whether a workspace (or standalone path) is permanently excluded by Host schedule settings. */
+export function isWorkspacePermanentlyExcluded(ws, scheduleSettings) {
+  if (!ws || !scheduleSettings) return { excluded: false, byId: false, byPrefix: false }
+  const hiddenIds = Array.isArray(scheduleSettings.hiddenWorkspaceIds) ? scheduleSettings.hiddenWorkspaceIds : []
+  const hiddenPrefixes = Array.isArray(scheduleSettings.hiddenPathPrefixes) ? scheduleSettings.hiddenPathPrefixes : []
+  const id = String(ws.id || '').trim()
+  const altId = String(ws.altId || ws.workspaceId || '').trim()
+  const byId = Boolean((id && hiddenIds.includes(id)) || (altId && hiddenIds.includes(altId)))
+  let byPrefix = false
+  if (ws.path && hiddenPrefixes.length > 0) {
+    for (const prefix of hiddenPrefixes) {
+      if (isPathUnderPrefixPure(ws.path, prefix)) {
+        byPrefix = true
+        break
+      }
+    }
+  }
+  return { excluded: byId || byPrefix, byId, byPrefix }
+}
+
+/** Case-insensitive substring match against configured `hiddenTitleKeywords`. */
+export function matchesHiddenTitleKeyword(candidates, scheduleSettings) {
+  const keywords =
+    scheduleSettings && Array.isArray(scheduleSettings.hiddenTitleKeywords)
+      ? scheduleSettings.hiddenTitleKeywords
+      : null
+  if (!keywords || keywords.length === 0) return false
+  const lowers = []
+  for (const raw of Array.isArray(candidates) ? candidates : []) {
+    const s = String(raw || '')
+      .trim()
+      .toLowerCase()
+    if (s) lowers.push(s)
+  }
+  if (lowers.length === 0) return false
+  for (const kw of keywords) {
+    const needle = String(kw || '').toLowerCase()
+    if (!needle) continue
+    for (const hay of lowers) {
+      if (hay.includes(needle)) return true
+    }
+  }
+  return false
+}
+
 /** Coerce arbitrary JSON into the supported settings shape. */
 export function sanitizeSettings(input) {
   const source = isRecord(input) ? input : {}
@@ -217,6 +344,7 @@ export function sanitizeSettings(input) {
   const cache = isRecord(source.cache) ? source.cache : {}
   const ai = isRecord(source.ai) ? source.ai : {}
   const wallpaper = isRecord(source.wallpaper) ? source.wallpaper : {}
+  const schedule = isRecord(source.schedule) ? source.schedule : {}
   return {
     theme: {
       textSize: size(theme.textSize, DEFAULT_SETTINGS.theme.textSize),
@@ -251,6 +379,7 @@ export function sanitizeSettings(input) {
       panelDoubleClickCompact: ai.panelDoubleClickCompact !== false,
     },
     wallpaper: sanitizeWallpaperSetting(wallpaper),
+    schedule: sanitizeScheduleSettings(schedule),
   }
 }
 

@@ -21,8 +21,11 @@ import {
   DEFAULT_SETTINGS,
   SETTINGS_SECTIONS,
   clampAiMaxConcurrentUnits,
+  isWorkspacePermanentlyExcluded,
+  matchesHiddenTitleKeyword,
   mergeSettingsPatch,
   sanitizeManagerBackground,
+  sanitizeScheduleSettings,
   sanitizeSettings,
 } from '../src/core/settings-schema.js'
 import { canStep, pushHistory, stepIndex } from '../src/nav-history.js'
@@ -544,7 +547,7 @@ ok('isPathUnder rejects null operands', !isPathUnder(null, undefined))
 /* --------------------------------------------------------------------- */
 
 group('core/settings-schema')
-eq('settings sections stay in order', SETTINGS_SECTIONS, ['theme', 'preview', 'cache', 'ai', 'wallpaper'])
+eq('settings sections stay in order', SETTINGS_SECTIONS, ['theme', 'preview', 'cache', 'ai', 'wallpaper', 'schedule'])
 ok('the AI ceiling constant is frozen', Object.isFrozen(AI_MAX_CONCURRENT_UNITS))
 ok(
   'the AI ceiling range is 1..8 default 4',
@@ -618,6 +621,7 @@ eq(
     cache: {},
     ai: {},
     wallpaper: {},
+    schedule: {},
   },
 )
 eq(
@@ -630,8 +634,45 @@ eq(
     },
     {},
   ),
-  { theme: { textSize: '14px' }, preview: { rawPdf: true }, cache: {}, ai: { maxConcurrentUnits: 6 }, wallpaper: {} },
+  {
+    theme: { textSize: '14px' },
+    preview: { rawPdf: true },
+    cache: {},
+    ai: { maxConcurrentUnits: 6 },
+    wallpaper: {},
+    schedule: {},
+  },
 )
+
+{
+  const sched = sanitizeScheduleSettings({
+    hiddenWorkspaceIds: [' ws-1 ', '', 'ws-1', 'ws-2'],
+    hiddenPathPrefixes: [' D:\\Temp\\ ', 'd:/temp', '/var/tmp/'],
+    hiddenTitleKeywords: [' Heartbeat ', 'heartbeat', 'cron-bot'],
+    hideInternalByDefault: false,
+  })
+  eq('schedule settings dedupe workspace ids', sched.hiddenWorkspaceIds, ['ws-1', 'ws-2'])
+  eq('schedule settings dedupe path prefixes', sched.hiddenPathPrefixes, ['D:\\Temp\\', '/var/tmp/'])
+  eq('schedule settings dedupe title keywords', sched.hiddenTitleKeywords, ['Heartbeat', 'cron-bot'])
+  eq('schedule settings preserve hideInternalByDefault=false', sched.hideInternalByDefault, false)
+  ok(
+    'isWorkspacePermanentlyExcluded matches workspace id',
+    isWorkspacePermanentlyExcluded({ id: 'ws-2', path: 'D:\\Safe' }, sched).excluded,
+  )
+  ok(
+    'isWorkspacePermanentlyExcluded matches path prefix',
+    isWorkspacePermanentlyExcluded({ id: 'ws-9', path: 'D:\\Temp\\sub\\repo' }, sched).excluded,
+  )
+  ok(
+    'isWorkspacePermanentlyExcluded ignores sibling prefix',
+    !isWorkspacePermanentlyExcluded({ id: 'ws-9', path: 'D:\\Temp2\\repo' }, sched).excluded,
+  )
+  ok('matchesHiddenTitleKeyword matches case-insensitively', matchesHiddenTitleKeyword(['Daily HEARTBEAT Ping'], sched))
+  ok(
+    'matchesHiddenTitleKeyword returns false when unmatched',
+    !matchesHiddenTitleKeyword(['Feature Implementation'], sched),
+  )
+}
 eq(
   'mergeSettingsPatch ignores an array section',
   mergeSettingsPatch({ preview: { rawPdf: true } }, { preview: [] }).preview,

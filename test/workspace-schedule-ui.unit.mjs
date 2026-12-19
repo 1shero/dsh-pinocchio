@@ -3,7 +3,8 @@ import assert from 'node:assert/strict'
 import { DEFAULT_WORKSPACE_SCHEDULE_UI } from '../src/supervisor/workspace-schedule-state.js'
 import { createWorkspaceScheduleView } from '../src/supervisor/workspace-schedule-view.js'
 import { createWorkspaceManager } from '../src/supervisor/workspace-manager.js'
-import { useSlidingThumb } from '../src/supervisor/workspace-schedule-kit.js'
+import { detectScheduleColorTheme, useSlidingThumb } from '../src/supervisor/workspace-schedule-kit.js'
+import { createScheduleSettingsModal } from '../src/supervisor/workspace-schedule-settings-modal.js'
 import { SUPERVISOR_CSS } from '../src/ui/styles-supervisor.js'
 import { LIGHT_THEME_CSS } from '../src/ui/styles-light.js'
 
@@ -196,6 +197,45 @@ const sampleFixture = {
       endMin: 705,
       durationMin: 45,
       turnCount: 2,
+      messageCount: 2,
+      messages: [
+        {
+          index: 1,
+          turn: 1,
+          endTurn: 1,
+          turnSpan: 1,
+          seq: 5,
+          startSeq: 4,
+          endSeq: 5,
+          startTs: localTs('2026-12-13T11:00:00'),
+          endTs: localTs('2026-12-13T11:20:00'),
+          startMin: 660,
+          endMin: 680,
+          triggerKind: 'human',
+          userPreview: '评审日程交互细节并定稿',
+          replyPreview: '已确认 42px 双行最小高度',
+          files: ['docs/spec.md'],
+        },
+        {
+          index: 2,
+          turn: 2,
+          endTurn: 2,
+          turnSpan: 1,
+          seq: 12,
+          startSeq: 9,
+          endSeq: 12,
+          startTs: localTs('2026-12-13T11:25:00'),
+          endTs: localTs('2026-12-13T11:45:00'),
+          startMin: 685,
+          endMin: 705,
+          triggerKind: 'cron',
+          isScheduled: true,
+          userPreview: '检查归档脚本状态',
+          replyPreview: '脚本正常',
+          files: [],
+        },
+      ],
+      files: ['docs/spec.md'],
       firstTurn: 1,
       firstSeq: 5,
       startSeq: 4,
@@ -315,7 +355,7 @@ await run(
 )
 
 await run(
-  'filter tab shows sort icon, active-only workspaces by default (w1 & w2, hiding idle w3), and showTurnBadge=true shows badge',
+  'filter tab shows sort icon, active-only workspaces by default (w1 & w2, hiding idle w3), and showMessageBadge controls N条 pill',
   async () => {
     const fakeReact = createFakeReact()
     const view = createWorkspaceScheduleView({
@@ -327,7 +367,7 @@ await run(
     const ui = Object.assign({}, DEFAULT_WORKSPACE_SCHEDULE_UI, {
       sideTab: 'filter',
       wsShowAll: false,
-      showTurnBadge: true,
+      showMessageBadge: true,
     })
     fakeReact.reset()
     const tree = expandTree(
@@ -354,8 +394,25 @@ await run(
       'idle w3 must be hidden when wsShowAll=false',
     )
     assert.ok(
-      nodes.some((n) => hasClass(n, 'fm-sched-ev-turn-pill') && textOf(n).includes('轮')),
-      'showTurnBadge=true must render turn badge',
+      nodes.some((n) => hasClass(n, 'fm-sched-ev-count-pill') && textOf(n).includes('2条')),
+      'showMessageBadge=true must render message count pill on multi-message blocks',
+    )
+
+    // Turning off showMessageBadge hides the pill
+    fakeReact.reset()
+    const treeNoBadge = expandTree(
+      view.WorkspaceScheduleView({
+        snapshot: { scheduleFixture: sampleFixture },
+        theme: 'solid',
+        scheduleUi: Object.assign({}, ui, { showMessageBadge: false }),
+        onUpdateScheduleUi: () => {},
+      }),
+      new Map(),
+    )
+    assert.equal(
+      walk(treeNoBadge).some((n) => hasClass(n, 'fm-sched-ev-count-pill')),
+      false,
+      'showMessageBadge=false must hide message count pill',
     )
 
     fakeReact.dispose()
@@ -1960,6 +2017,358 @@ await run(
       if (prevRO === undefined) delete globalThis.ResizeObserver
       else globalThis.ResizeObserver = prevRO
     }
+  },
+)
+
+await run(
+  'v0.2.1 UI: transposed split-table waterfall, week weekday filter, dual-granularity agenda, 16-swatch+hex picker, file chips & settings modal',
+  async () => {
+    const fakeReact = createFakeReact()
+    const uiPatches = []
+    const openedFiles = []
+    const contextFiles = []
+    const rpcCalls = []
+    const view = createWorkspaceScheduleView({
+      h,
+      React: fakeReact.api,
+      rpc: async (action, payload) => {
+        rpcCalls.push({ action, payload })
+        if (action === 'workspaceScheduleSettings') {
+          return {
+            ok: true,
+            settings: {
+              hiddenWorkspaceIds: [],
+              hiddenPathPrefixes: ['D:\\temp'],
+              hiddenTitleKeywords: ['heartbeat'],
+              hideInternalByDefault: true,
+            },
+            knownWorkspaces: [
+              { id: 'w1', name: 'dsh-pinocchio', path: 'D:\\demo-repo', isInternal: false, excluded: false },
+            ],
+            cacheStats: { sessionCount: 5, turnCount: 42 },
+          }
+        }
+        if (action === 'workspaceScheduleDetail') {
+          return {
+            ok: true,
+            session: { id: payload.sessionId, title: '已归档文档评审', archived: true, totalTurns: 2 },
+            phase: null,
+            turns: sampleFixture.blocks[1].messages.map((m) => ({
+              ...m,
+              userText: m.userPreview,
+              hasTurnSummary: false,
+            })),
+            files: ['docs/spec.md'],
+          }
+        }
+        return { ok: true }
+      },
+      now: () => localTs('2026-12-13T15:54:00'),
+    })
+
+    const renderWith = (overrideUi = {}) => {
+      fakeReact.reset()
+      const ui = Object.assign({}, DEFAULT_WORKSPACE_SCHEDULE_UI, overrideUi)
+      const tree = expandTree(
+        view.WorkspaceScheduleView({
+          snapshot: { scheduleFixture: sampleFixture },
+          theme: 'solid',
+          scheduleUi: ui,
+          onUpdateScheduleUi: (patch) => uiPatches.push(patch),
+          onOpenFile: (fp) => openedFiles.push(fp),
+          onFileContextMenu: (ev, fp) => contextFiles.push(fp),
+        }),
+        new Map(),
+      )
+      return walk(tree)
+    }
+
+    // 1. Transposed Split-Table + Horizontal Waterfall view renders day rows, block rows & resize handle
+    const tpNodes = renderWith({ layoutMode: 'transposed', span: '3day' })
+    assert.ok(
+      tpNodes.some((n) => hasClass(n, 'fm-sched-tp-shell')),
+      'transposed mode must render split-table shell',
+    )
+    assert.ok(
+      tpNodes.some((n) => hasClass(n, 'fm-sched-tp-resize-handle')),
+      'transposed mode must render resize handle',
+    )
+    assert.ok(
+      tpNodes.some((n) => hasClass(n, 'fm-sched-tp-day-group')),
+      'transposed mode must render day groups',
+    )
+    assert.ok(
+      tpNodes.some((n) => hasClass(n, 'fm-sched-tp-row')),
+      'transposed mode must render session block rows',
+    )
+
+    // 2. Week view with hiddenWeekdays=[0, 6] renders 5 columns + topbar N天 pill
+    const weekNodes = renderWith({ span: 'week', hiddenWeekdays: [0, 6] })
+    const dayHeadCols = weekNodes.filter((n) => hasClass(n, 'fm-sched-day-col'))
+    assert.equal(dayHeadCols.length, 5, 'hiding Sat & Sun in week view must render 5 day columns')
+    assert.ok(
+      weekNodes.some((n) => hasClass(n, 'fm-sched-wk-pill') && textOf(n).includes('5天')),
+      'week view must render weekday filter pill showing 5天',
+    )
+
+    // 3. Dual-granularity Agenda toggle + message-level agenda rows
+    const agendaMsgNodes = renderWith({ sideTab: 'agenda', agendaGranularity: 'message' })
+    assert.ok(
+      agendaMsgNodes.some((n) => hasClass(n, 'fm-sched-gran-btn')),
+      'agenda tab must render 32x32 circular granularity toggle beside dock',
+    )
+    assert.ok(
+      agendaMsgNodes.some((n) => hasClass(n, 'fm-sched-agenda-item') && textOf(n).includes('检查归档脚本状态')),
+      'message granularity agenda must expand multi-message blocks into per-message rows',
+    )
+
+    // 4. Filter tab swatch button opens 16-swatch + custom hex popover
+    const filterNodes = renderWith({ sideTab: 'filter' })
+    const swatchDot = filterNodes.find((n) => hasClass(n, 'fm-sched-swatch-dot'))
+    assert.ok(swatchDot && typeof swatchDot.props.onClick === 'function')
+    swatchDot.props.onClick({
+      stopPropagation() {},
+      currentTarget: { getBoundingClientRect: () => ({ left: 100, right: 120, top: 200, bottom: 220 }) },
+    })
+    const afterSwatchNodes = renderWith({ sideTab: 'filter' })
+    assert.equal(
+      afterSwatchNodes.filter((n) => hasClass(n, 'fm-sched-swatch-opt')).length,
+      16,
+      'swatch popover must render 16 mineral preset buttons',
+    )
+    assert.ok(
+      afterSwatchNodes.some((n) => hasClass(n, 'fm-sched-swatch-hex-input')),
+      'swatch popover must render custom #RRGGBB hex input',
+    )
+    assert.ok(
+      afterSwatchNodes.some((n) => hasClass(n, 'fm-sched-swatch-native-input')),
+      'swatch popover must render native color input',
+    )
+    // Close swatch popover cleanly via escape
+    assert.equal(view.consumeEscape(), true)
+
+    // 5. Clicking a multi-message card opens detail popover with interactive file chips (openFile + context menu)
+    const gridNodes = renderWith({ span: '3day' })
+    const msgRowBtn = gridNodes.find((n) => hasClass(n, 'fm-sched-msg-row') && textOf(n).includes('评审日程交互'))
+    assert.ok(msgRowBtn && typeof msgRowBtn.props.onClick === 'function')
+    msgRowBtn.props.onClick({
+      stopPropagation() {},
+      currentTarget: { getBoundingClientRect: () => ({ left: 100, right: 260, top: 120, bottom: 180 }) },
+      clientX: 150,
+    })
+    const popNodes = renderWith({ span: '3day' })
+    assert.ok(
+      popNodes.some((n) => hasClass(n, 'fm-sched-detail-pop')),
+      'clicking message row must open detail popover',
+    )
+    assert.ok(
+      popNodes.some((n) => hasClass(n, 'fm-sched-turn-card') && hasClass(n, 'is-highlighted')),
+      'opening popover from message #1 must highlight focused turn row',
+    )
+    const fileChipMain = popNodes.find((n) => hasClass(n, 'fm-sched-file-chip-main'))
+    assert.ok(
+      fileChipMain,
+      'detail popover must render interactive file chip button from immediate block.messages fallback',
+    )
+    fileChipMain.props.onClick({ stopPropagation() {} })
+    assert.equal(openedFiles.length, 1)
+    assert.ok(openedFiles[0].includes('spec.md'))
+    const fileChipWrap = popNodes.find((n) => hasClass(n, 'fm-sched-file-chip'))
+    if (fileChipWrap && typeof fileChipWrap.props.onContextMenu === 'function') {
+      fileChipWrap.props.onContextMenu({ preventDefault() {}, stopPropagation() {} })
+      assert.equal(contextFiles.length, 1)
+    }
+
+    // 6. Options popover -> open Schedule Settings modal & close via consumeEscape
+    const optBtn = popNodes.find((n) => n.props['data-fm-sched-action'] === 'options')
+    assert.ok(optBtn && typeof optBtn.props.onClick === 'function')
+    optBtn.props.onClick({ stopPropagation() {} })
+    const withOptNodes = renderWith({ span: '3day' })
+    const settingsBtn = withOptNodes.find((n) => n.props['data-fm-sched-action'] === 'open-settings-modal')
+    assert.ok(settingsBtn, 'options menu must expose Schedule Settings entry')
+    settingsBtn.props.onClick({ stopPropagation() {} })
+    const withModalNodes = renderWith({ span: '3day' })
+    assert.ok(
+      withModalNodes.some((n) => n.props['data-fm-sched-settings-modal'] === '1'),
+      'clicking settings entry must open Schedule Settings modal',
+    )
+    assert.equal(view.consumeEscape(), true, 'consumeEscape must close Schedule Settings modal first')
+
+    fakeReact.dispose()
+  },
+)
+
+await run(
+  'Review regressions: data-fm-appearance light detection, single-card & message dblclick, no false #1 highlight on phase card, +N唤醒 tooltip, settings rollback & modal flex CSS',
+  async () => {
+    // 1. detectScheduleColorTheme honors DSH-OS data-fm-appearance="light" / "dark"
+    const fakeLightHost = {
+      closest(sel) {
+        if (sel === '[data-fm-appearance]')
+          return { getAttribute: (a) => (a === 'data-fm-appearance' ? 'light' : null) }
+        return null
+      },
+    }
+    const fakeDarkHost = {
+      closest(sel) {
+        if (sel === '[data-fm-appearance]') return { getAttribute: (a) => (a === 'data-fm-appearance' ? 'dark' : null) }
+        return null
+      },
+    }
+    assert.equal(detectScheduleColorTheme(fakeLightHost), 'light')
+    assert.equal(detectScheduleColorTheme(fakeDarkHost), 'dark')
+
+    // 2. Flex pitfall #28: modal vertical scroll containers protect direct children with flex:0 0 auto
+    assert.ok(SUPERVISOR_CSS.includes('.fm-sched-modal-body>*{flex:0 0 auto}'))
+    assert.ok(SUPERVISOR_CSS.includes('.fm-sched-settings-ws-list>*{flex:0 0 auto}'))
+
+    // 3. Single-chapter card click does not falsely highlight #1; double-click opens original session;
+    //    clicking msg #1 then #2 switches highlight without dblclick; double-clicking msg #2 jumps to turn #2
+    const fakeReact = createFakeReact()
+    let nowMs = localTs('2026-12-13T15:54:00')
+    const jumps = []
+    const fixtureWithWakeup = {
+      ...sampleFixture,
+      blocks: sampleFixture.blocks.map((b) =>
+        b.id === 'b-overlap-arch'
+          ? {
+              ...b,
+              endMin: 780,
+              durationMin: 120,
+              messages: b.messages.map((m, i) => (i === 0 ? { ...m, foldedCount: 3 } : m)),
+            }
+          : b,
+      ),
+    }
+    const view = createWorkspaceScheduleView({
+      h,
+      React: fakeReact.api,
+      rpc: null,
+      now: () => nowMs,
+    })
+    const renderView = () => {
+      fakeReact.reset()
+      return walk(
+        expandTree(
+          view.WorkspaceScheduleView({
+            snapshot: { scheduleFixture: fixtureWithWakeup },
+            theme: 'solid',
+            scheduleUi: DEFAULT_WORKSPACE_SCHEDULE_UI,
+            onUpdateScheduleUi: () => {},
+            onJumpToSessionTurn: (p) => jumps.push(p),
+          }),
+          new Map(),
+        ),
+      )
+    }
+
+    const rectEv = {
+      stopPropagation() {},
+      clientX: 150,
+      clientY: 160,
+      currentTarget: { getBoundingClientRect: () => ({ left: 100, right: 260, top: 120, bottom: 180 }) },
+    }
+    let nodes = renderView()
+    const phaseCard = nodes.find((n) => n.props['data-fm-sched-block-id'] === 'b-main')
+    assert.ok(phaseCard)
+    phaseCard.props.onClick(rectEv)
+    nodes = renderView()
+    assert.equal(
+      nodes.some((n) => hasClass(n, 'fm-sched-turn-card') && hasClass(n, 'is-highlighted')),
+      false,
+      'clicking single-chapter card must NOT falsely highlight #1',
+    )
+    // Second click within 200ms on same single-chapter card triggers double-click -> open session
+    nowMs += 150
+    phaseCard.props.onClick(rectEv)
+    assert.equal(jumps.length, 1, 'double-clicking single-chapter card must jump to original session')
+    assert.equal(jumps[0].sessionId, 's1')
+
+    // Click msg #1 then msg #2 within 100ms -> switches highlight, NO double-click!
+    nowMs += 500
+    nodes = renderView()
+    const msgRow1 = nodes.find((n) => hasClass(n, 'fm-sched-msg-row') && textOf(n).includes('评审日程交互'))
+    const msgRow2 = nodes.find((n) => hasClass(n, 'fm-sched-msg-row') && textOf(n).includes('检查归档脚本'))
+    assert.ok(msgRow1 && msgRow2)
+    msgRow1.props.onClick(rectEv)
+    nowMs += 100
+    msgRow2.props.onClick(rectEv)
+    assert.equal(jumps.length, 1, 'clicking #1 then #2 quickly must NOT trigger false double-click')
+    // Double-click msg #2 -> opens original session at turn #2 / seq 12
+    nowMs += 100
+    msgRow2.props.onClick(rectEv)
+    assert.equal(jumps.length, 2, 'double-clicking msg #2 must jump to original session')
+    assert.equal(jumps[1].targetTurn, 2)
+    assert.equal(jumps[1].targetSeq, 12)
+
+    // 4. Vertical grid hover tooltip renders +3唤醒 badge for folded wakeups
+    msgRow1.props.onMouseEnter(rectEv)
+    nodes = renderView()
+    assert.ok(
+      nodes.some((n) => hasClass(n, 'fm-sched-ch-tip') && textOf(n).includes('+3唤醒')),
+      'vertical grid message hover tooltip must show +N唤醒 folded wakeup badge',
+    )
+    fakeReact.dispose()
+
+    // 5. Settings modal rolls back optimistic toggle when save RPC returns ok:false
+    const modalReact = createFakeReact()
+    const modalEffects = []
+    let modalEffIdx = 0
+    const modalApi = {
+      ...modalReact.api,
+      useEffect(fn, deps) {
+        const i = modalEffIdx++
+        const prev = modalEffects[i]
+        const changed =
+          !prev || !deps || !prev.deps || deps.length !== prev.deps.length || deps.some((d, k) => d !== prev.deps[k])
+        if (changed) {
+          if (prev && typeof prev.cleanup === 'function') prev.cleanup()
+          modalEffects[i] = { deps, cleanup: fn() }
+        }
+      },
+    }
+    const modalRpc = async (action) => {
+      if (action === 'workspaceScheduleSettings') {
+        return {
+          ok: true,
+          settings: {
+            hiddenWorkspaceIds: [],
+            hiddenPathPrefixes: [],
+            hiddenTitleKeywords: [],
+            hideInternalByDefault: true,
+          },
+          knownWorkspaces: [],
+          cacheStats: { sessionCount: 1, turnCount: 2 },
+        }
+      }
+      return { ok: false, error: '模拟保存失败' }
+    }
+    const modal = createScheduleSettingsModal({
+      h,
+      React: modalApi,
+    })
+    const renderModal = () => {
+      modalReact.reset()
+      modalEffIdx = 0
+      return walk(expandTree(modal({ rpc: modalRpc, onClose: () => {} }), new Map()))
+    }
+    renderModal()
+    await new Promise((r) => setTimeout(r, 10))
+    let mNodes = renderModal()
+    const internalCb = mNodes.find((n) => n.type === 'input' && n.props.type === 'checkbox')
+    assert.ok(internalCb && internalCb.props.checked === true)
+    internalCb.props.onChange()
+    // Optimistically flips to false while save is in flight
+    assert.equal(renderModal().find((n) => n.type === 'input' && n.props.type === 'checkbox').props.checked, false)
+    await new Promise((r) => setTimeout(r, 10))
+    mNodes = renderModal()
+    const afterCb = mNodes.find((n) => n.type === 'input' && n.props.type === 'checkbox')
+    assert.equal(afterCb.props.checked, true, 'failed save must roll back checkbox state')
+    assert.ok(mNodes.some((n) => textOf(n).includes('模拟保存失败')))
+    for (const eff of modalEffects) {
+      if (eff && typeof eff.cleanup === 'function') eff.cleanup()
+    }
+    modalReact.dispose()
   },
 )
 

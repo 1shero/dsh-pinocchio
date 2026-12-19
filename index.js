@@ -3214,7 +3214,7 @@ async function dispatch(action, payload) {
         hideShortBlocks: body.hideShortBlocks === true,
         includeSidechat: body.includeSidechat === true,
         includeSubagent: body.includeSubagent === true,
-        includeInternal: body.includeInternal === true,
+        includeInternal: typeof body.includeInternal === 'boolean' ? body.includeInternal : null,
         budgetMs: body.budgetMs,
       })
     }
@@ -3229,6 +3229,32 @@ async function dispatch(action, payload) {
         endSeq: body.endSeq,
         phaseId: body.phaseId,
       })
+    }
+    case 'workspaceScheduleSettings': {
+      if (!workspaceManagerActive()) {
+        return { ok: false, disabled: true, error: 'workspace schedule 服务不可用' }
+      }
+      if (!workspaceScheduleService) throw new Error('workspace schedule 服务不可用')
+      return workspaceScheduleService.getScheduleSettings()
+    }
+    case 'workspaceScheduleSettingsSave': {
+      if (!workspaceManagerActive()) {
+        return { ok: false, disabled: true, error: 'workspace schedule 服务不可用' }
+      }
+      if (!workspaceScheduleService) throw new Error('workspace schedule 服务不可用')
+      return workspaceScheduleService.saveScheduleSettings({
+        hiddenWorkspaceIds: body.hiddenWorkspaceIds,
+        hiddenPathPrefixes: body.hiddenPathPrefixes,
+        hiddenTitleKeywords: body.hiddenTitleKeywords,
+        hideInternalByDefault: body.hideInternalByDefault,
+      })
+    }
+    case 'workspaceScheduleCacheReset': {
+      if (!workspaceManagerActive()) {
+        return { ok: false, disabled: true, error: 'workspace schedule 服务不可用' }
+      }
+      if (!workspaceScheduleService) throw new Error('workspace schedule 服务不可用')
+      return workspaceScheduleService.resetScheduleCache()
     }
     case 'cardSummaryRequest': {
       // M9.3-sum / M9.4 on-demand AI summary trigger (workspace card or one
@@ -4613,6 +4639,8 @@ export function apply(ctx) {
     internalWorkspaceIds: () => internalWorkspaces.getKnownWorkspaceIds(),
     turnSummaryStore: () => aiTurnSummaryStore,
     sidechatStore: () => aiSidechatStore,
+    readSettings: () => readSettings(DATA_DIR),
+    saveSettings: (patch) => saveSettings(DATA_DIR, patch),
     ensureWorkspaces: async () => {
       startWorkspacePump()
       await waitWorkspaceBaseline(1200)

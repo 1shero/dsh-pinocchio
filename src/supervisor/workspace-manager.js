@@ -1157,6 +1157,11 @@ export function createWorkspaceManager(deps) {
             onArchiveSession: typeof deps.onArchiveSession === 'function' ? deps.onArchiveSession : null,
             onUnarchiveSession: typeof deps.onUnarchiveSession === 'function' ? deps.onUnarchiveSession : null,
             onRefreshWorkspaces: typeof deps.onRefreshWorkspaces === 'function' ? deps.onRefreshWorkspaces : null,
+            onOpenFile: (filePath) => {
+              if (!filePath) return
+              openFileDirectly(filePath)
+            },
+            onFileContextMenu: typeof deps.onFileContextMenu === 'function' ? deps.onFileContextMenu : null,
           })
         : null
 

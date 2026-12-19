@@ -22,7 +22,54 @@ export const SCHEDULE_WS_SWATCHES = Object.freeze([
   Object.freeze({ key: 'plum', label: '梅子紫', cssVar: '--fm-sched-ws-plum' }),
   Object.freeze({ key: 'umber', label: '焦茶棕', cssVar: '--fm-sched-ws-umber' }),
   Object.freeze({ key: 'steel', label: '钢蓝灰', cssVar: '--fm-sched-ws-steel' }),
+  Object.freeze({ key: 'coral', label: '珊瑚红', cssVar: '--fm-sched-ws-coral' }),
+  Object.freeze({ key: 'jade', label: '翡翠绿', cssVar: '--fm-sched-ws-jade' }),
+  Object.freeze({ key: 'cyan', label: '天青蓝', cssVar: '--fm-sched-ws-cyan' }),
+  Object.freeze({ key: 'violet', label: '紫罗兰', cssVar: '--fm-sched-ws-violet' }),
+  Object.freeze({ key: 'amber', label: '琥珀金', cssVar: '--fm-sched-ws-amber' }),
+  Object.freeze({ key: 'rose', label: '玫瑰粉', cssVar: '--fm-sched-ws-rose' }),
+  Object.freeze({ key: 'olive', label: '橄榄绿', cssVar: '--fm-sched-ws-olive' }),
+  Object.freeze({ key: 'slate', label: '岩板灰', cssVar: '--fm-sched-ws-slate' }),
 ])
+
+export const SWATCH_HEX_BY_THEME = Object.freeze({
+  dark: Object.freeze({
+    teal: '#5da89a',
+    ochre: '#d49c54',
+    indigo: '#7c92e6',
+    terracotta: '#d47b66',
+    moss: '#84b36d',
+    plum: '#b482cc',
+    umber: '#b38e72',
+    steel: '#7ba3c4',
+    coral: '#db7485',
+    jade: '#54b080',
+    cyan: '#54aac2',
+    violet: '#9982e0',
+    amber: '#cbb34c',
+    rose: '#cf7ba8',
+    olive: '#9fb255',
+    slate: '#909ba8',
+  }),
+  light: Object.freeze({
+    teal: '#2d7d70',
+    ochre: '#a86c1c',
+    indigo: '#465cc2',
+    terracotta: '#b54d38',
+    moss: '#4d8038',
+    plum: '#824d9e',
+    umber: '#855e42',
+    steel: '#3f6f96',
+    coral: '#b84458',
+    jade: '#247d50',
+    cyan: '#1e7a94',
+    violet: '#664cb8',
+    amber: '#8f7614',
+    rose: '#9c4876',
+    olive: '#687a20',
+    slate: '#5a6573',
+  }),
+})
 
 export const SCHEDULE_PHASE_TYPES = Object.freeze([
   Object.freeze({ key: 'design', label: '设计', colorVar: '--fm-sched-ph-design' }),
@@ -53,14 +100,190 @@ export function defaultWsSwatchKey(pathOrId) {
   return SCHEDULE_WS_SWATCHES[(h >>> 0) % SCHEDULE_WS_SWATCHES.length].key
 }
 
-export function resolveWsSwatchKey(workspace, wsColorMap) {
+export function isPresetSwatchKey(raw) {
+  return typeof raw === 'string' && SCHEDULE_WS_SWATCHES.some((s) => s.key === raw)
+}
+
+export function normalizeCustomHexColor(raw) {
+  if (typeof raw !== 'string') return null
+  const trimmed = raw.trim().toLowerCase()
+  const hex = trimmed.startsWith('#') ? trimmed.slice(1) : trimmed
+  if (/^[0-9a-f]{6}$/.test(hex)) return `#${hex}`
+  if (/^[0-9a-f]{3}$/.test(hex)) {
+    return `#${hex[0]}${hex[0]}${hex[1]}${hex[1]}${hex[2]}${hex[2]}`
+  }
+  return null
+}
+
+export function normalizeWsColorValue(raw) {
+  if (typeof raw !== 'string') return null
+  const low = raw.trim().toLowerCase()
+  if (isPresetSwatchKey(low)) return low
+  return normalizeCustomHexColor(low)
+}
+
+function parseHexRgb(hex) {
+  const n = Number.parseInt(hex.slice(1), 16)
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255]
+}
+
+function rgbToHex(r, g, b) {
+  const clampByte = (v) => Math.max(0, Math.min(255, Math.round(v)))
+  const toHex = (v) => clampByte(v).toString(16).padStart(2, '0')
+  return `#${toHex(r)}${toHex(g)}${toHex(b)}`
+}
+
+function relativeLuminance(r, g, b) {
+  const lin = (c) => {
+    const s = c / 255
+    return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4
+  }
+  return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
+}
+
+function rgbToHsl(r, g, b) {
+  const rn = r / 255
+  const gn = g / 255
+  const bn = b / 255
+  const max = Math.max(rn, gn, bn)
+  const min = Math.min(rn, gn, bn)
+  const l = (max + min) / 2
+  if (max === min) return [0, 0, l]
+  const d = max - min
+  const s = l > 0.5 ? d / (2 - max - min) : d / (max + min)
+  let h = 0
+  if (max === rn) h = (gn - bn) / d + (gn < bn ? 6 : 0)
+  else if (max === gn) h = (bn - rn) / d + 2
+  else h = (rn - gn) / d + 4
+  return [h / 6, s, l]
+}
+
+function hslToRgb(h, s, l) {
+  if (s === 0) {
+    const v = l * 255
+    return [v, v, v]
+  }
+  const hue2rgb = (p, q, tRaw) => {
+    let t = tRaw
+    if (t < 0) t += 1
+    if (t > 1) t -= 1
+    if (t < 1 / 6) return p + (q - p) * 6 * t
+    if (t < 1 / 2) return q
+    if (t < 2 / 3) return p + (q - p) * (2 / 3 - t) * 6
+    return p
+  }
+  const q = l < 0.5 ? l * (1 + s) : l + s - l * s
+  const p = 2 * l - q
+  return [hue2rgb(p, q, h + 1 / 3) * 255, hue2rgb(p, q, h) * 255, hue2rgb(p, q, h - 1 / 3) * 255]
+}
+
+/**
+ * Lightly clamps extreme dark/bright custom hex colors solely for text labels
+ * using a 10-step binary search on HSL lightness against WCAG relative luminance
+ * (dark theme >= 0.22, light theme <= 0.26).
+ */
+export function clampCustomTextColorForTheme(hex, themeMode = 'dark') {
+  const [r, g, b] = parseHexRgb(hex)
+  const lum = relativeLuminance(r, g, b)
+  if (themeMode === 'dark' && lum < 0.14) {
+    const [h, s, l] = rgbToHsl(r, g, b)
+    let lo = l
+    let hi = 0.92
+    let best = hslToRgb(h, s, hi)
+    for (let i = 0; i < 10; i += 1) {
+      const mid = (lo + hi) / 2
+      const rgb = hslToRgb(h, s, mid)
+      if (relativeLuminance(rgb[0], rgb[1], rgb[2]) >= 0.22) {
+        best = rgb
+        hi = mid
+      } else {
+        lo = mid
+      }
+    }
+    return rgbToHex(best[0], best[1], best[2])
+  }
+  if (themeMode === 'light' && lum > 0.62) {
+    const [h, s, l] = rgbToHsl(r, g, b)
+    let lo = 0.12
+    let hi = l
+    let best = hslToRgb(h, s, lo)
+    for (let i = 0; i < 10; i += 1) {
+      const mid = (lo + hi) / 2
+      const rgb = hslToRgb(h, s, mid)
+      if (relativeLuminance(rgb[0], rgb[1], rgb[2]) <= 0.26) {
+        best = rgb
+        lo = mid
+      } else {
+        hi = mid
+      }
+    }
+    return rgbToHex(best[0], best[1], best[2])
+  }
+  return hex
+}
+
+export function resolveWsDefaultSwatch(workspace) {
+  if (workspace && workspace.defaultSwatch && isPresetSwatchKey(workspace.defaultSwatch)) {
+    return workspace.defaultSwatch
+  }
+  return defaultWsSwatchKey((workspace && (workspace.path || workspace.id || workspace.name)) || '')
+}
+
+export function resolveWsColorValue(workspace, wsColorMap) {
   if (!workspace || typeof workspace !== 'object') return SCHEDULE_WS_SWATCHES[0].key
   const map = wsColorMap && typeof wsColorMap === 'object' ? wsColorMap : null
-  const byId = map && workspace.id ? map[workspace.id] : ''
-  const byPath = map && workspace.path ? map[workspace.path] : ''
-  const chosen = byId || byPath
-  if (chosen && SCHEDULE_WS_SWATCHES.some((s) => s.key === chosen)) return chosen
-  return defaultWsSwatchKey(workspace.path || workspace.id || workspace.name || '')
+  const byId = map && workspace.id && Object.hasOwn(map, workspace.id) ? normalizeWsColorValue(map[workspace.id]) : null
+  const byPath =
+    !byId && map && workspace.path && Object.hasOwn(map, workspace.path)
+      ? normalizeWsColorValue(map[workspace.path])
+      : null
+  return byId || byPath || resolveWsDefaultSwatch(workspace)
+}
+
+export function resolveWsColorCss(workspace, wsColorMap, themeMode = 'dark') {
+  const mode = themeMode === 'light' ? 'light' : 'dark'
+  const map = wsColorMap && typeof wsColorMap === 'object' ? wsColorMap : null
+  const byId =
+    workspace && workspace.id && map && Object.hasOwn(map, workspace.id)
+      ? normalizeWsColorValue(map[workspace.id])
+      : null
+  const byPath =
+    !byId && workspace && workspace.path && map && Object.hasOwn(map, workspace.path)
+      ? normalizeWsColorValue(map[workspace.path])
+      : null
+  const rawOverride = byId || byPath
+  const value = rawOverride || resolveWsDefaultSwatch(workspace)
+  const isOverridden = rawOverride !== null
+
+  if (isPresetSwatchKey(value)) {
+    const barCss = `var(--fm-sched-ws-${value})`
+    return {
+      value,
+      isCustom: false,
+      isOverridden,
+      barCss,
+      bgCss: `var(--fm-sched-ws-${value}-bg)`,
+      textCss: barCss,
+      hexPreview: SWATCH_HEX_BY_THEME[mode][value],
+    }
+  }
+
+  const [r, g, b] = parseHexRgb(value)
+  const alpha = mode === 'light' ? 0.12 : 0.21
+  return {
+    value,
+    isCustom: true,
+    isOverridden,
+    barCss: value,
+    bgCss: `rgba(${r}, ${g}, ${b}, ${alpha})`,
+    textCss: clampCustomTextColorForTheme(value, mode),
+    hexPreview: value,
+  }
+}
+
+export function resolveWsSwatchKey(workspace, wsColorMap) {
+  const val = resolveWsColorValue(workspace, wsColorMap)
+  return isPresetSwatchKey(val) ? val : resolveWsDefaultSwatch(workspace)
 }
 
 export function toLocalIsoDate(dateOrMs = Date.now()) {
@@ -98,23 +321,184 @@ export function get3DayBucketEnd(iso, todayIso) {
   return shiftIsoDate(todayIso, k * 3)
 }
 
+export function getMondayOfIso(iso) {
+  const ms = parseIsoDateUtcMs(iso)
+  const dow = Number.isFinite(ms) ? (new Date(ms).getUTCDay() + 6) % 7 : 0
+  return shiftIsoDate(iso, -dow)
+}
+
+export function getWeekdayOfIso(iso) {
+  const ms = parseIsoDateUtcMs(iso)
+  return Number.isFinite(ms) ? new Date(ms).getUTCDay() : 1
+}
+
 /**
  * Visible ISO date list for `'day'`, `'3day'` (fixed 3-day buckets), or `'week'` (Mon–Sun).
+ * In `'week'` span, optional `weekOptions.hiddenWeekdays` (JS `0=Sun..6=Sat`) are omitted unless
+ * present in `weekOptions.tempRevealedDates` (always keeping >= 1 visible day).
  */
-export function getVisibleDates(anchorIso, span, todayIso) {
+export function getVisibleDates(anchorIso, span, todayIso, weekOptions) {
   const anchor = String(anchorIso || todayIso || toLocalIsoDate())
   const refToday = String(todayIso || toLocalIsoDate())
   if (span === 'day') return [anchor]
   if (span === 'week') {
-    const ms = parseIsoDateUtcMs(anchor)
-    const dow = Number.isFinite(ms) ? (new Date(ms).getUTCDay() + 6) % 7 : 0
-    const mon = shiftIsoDate(anchor, -dow)
-    const out = []
-    for (let i = 0; i < 7; i += 1) out.push(shiftIsoDate(mon, i))
-    return out
+    const mon = getMondayOfIso(anchor)
+    const fullWeek = []
+    for (let i = 0; i < 7; i += 1) fullWeek.push(shiftIsoDate(mon, i))
+    const hiddenRaw = weekOptions && weekOptions.hiddenWeekdays
+    const hiddenSet = hiddenRaw instanceof Set ? hiddenRaw : Array.isArray(hiddenRaw) ? new Set(hiddenRaw) : null
+    if (!hiddenSet || hiddenSet.size === 0) return fullWeek
+    const tempRaw = weekOptions && weekOptions.tempRevealedDates
+    const tempSet = tempRaw instanceof Set ? tempRaw : Array.isArray(tempRaw) ? new Set(tempRaw) : null
+    const filtered = fullWeek.filter((iso) => {
+      if (tempSet && tempSet.has(iso)) return true
+      return !hiddenSet.has(getWeekdayOfIso(iso))
+    })
+    return filtered.length > 0 ? filtered : fullWeek
   }
   const end = get3DayBucketEnd(anchor, refToday)
   return [shiftIsoDate(end, -2), shiftIsoDate(end, -1), end]
+}
+
+export function findNearestVisibleDate(targetIso, visibleDates) {
+  if (!Array.isArray(visibleDates) || visibleDates.length === 0) return targetIso
+  if (visibleDates.includes(targetIso)) return targetIso
+  let best = visibleDates[0]
+  let bestDist = Math.abs(diffDaysIso(best, targetIso))
+  for (let i = 1; i < visibleDates.length; i += 1) {
+    const iso = visibleDates[i]
+    const dist = Math.abs(diffDaysIso(iso, targetIso))
+    if (dist < bestDist) {
+      bestDist = dist
+      best = iso
+    }
+  }
+  return best
+}
+
+export function resolveNextTempRevealedDates({
+  current = [],
+  anchorDate,
+  targetIso,
+  span,
+  hiddenWeekdays,
+  allowReveal,
+}) {
+  const sameWeek = getMondayOfIso(anchorDate) === getMondayOfIso(targetIso)
+  const hiddenSet = hiddenWeekdays instanceof Set ? hiddenWeekdays : new Set(hiddenWeekdays || [])
+  const shouldReveal = allowReveal && span === 'week' && hiddenSet.has(getWeekdayOfIso(targetIso))
+  if (shouldReveal) {
+    if (!sameWeek) return [targetIso]
+    return current.includes(targetIso) ? current.slice() : current.concat([targetIso])
+  }
+  return sameWeek ? current.slice() : []
+}
+
+export function computeMergedStretches(dayBlocks, startMinBound, endMinBound) {
+  const ivs = []
+  for (const b of Array.isArray(dayBlocks) ? dayBlocks : []) {
+    if (!b) continue
+    if (b.endMin <= startMinBound || b.startMin >= endMinBound) continue
+    const s = Math.max(startMinBound, b.startMin)
+    const e = Math.min(endMinBound, b.endMin)
+    if (e > s) ivs.push([s, e])
+  }
+  if (ivs.length === 0) return []
+  ivs.sort((a, b) => a[0] - b[0] || a[1] - b[1])
+  const out = [{ startMin: ivs[0][0], endMin: ivs[0][1] }]
+  for (let i = 1; i < ivs.length; i += 1) {
+    const last = out[out.length - 1]
+    if (ivs[i][0] <= last.endMin) {
+      last.endMin = Math.max(last.endMin, ivs[i][1])
+    } else {
+      out.push({ startMin: ivs[i][0], endMin: ivs[i][1] })
+    }
+  }
+  return out
+}
+
+export function computeVisibleStretchLabels(dayBlocks, startMinBound, endMinBound, minGapPct = 5.5) {
+  const totalMin = Math.max(1, endMinBound - startMinBound)
+  const stretches = computeMergedStretches(dayBlocks, startMinBound, endMinBound)
+  const out = []
+  for (let i = 0; i < stretches.length; i += 1) {
+    const st = stretches[i]
+    const endPct = ((st.endMin - startMinBound) / totalMin) * 100
+    const nextStartPct = i + 1 < stretches.length ? ((stretches[i + 1].startMin - startMinBound) / totalMin) * 100 : 100
+    if (nextStartPct - endPct < minGapPct) continue
+    out.push({
+      startMin: st.startMin,
+      endMin: st.endMin,
+      durationMin: st.endMin - st.startMin,
+      endPct,
+    })
+  }
+  return out
+}
+
+export function scrubHighlightKey(blockId, msgIdx) {
+  return `${blockId}#${msgIdx}`
+}
+
+export function makeFallbackMessage(b) {
+  return {
+    index: 1,
+    turn: (b && b.firstTurn) || 1,
+    endTurn: (b && b.firstTurn) || 1,
+    turnSpan: Math.max(1, (b && b.turnCount) || 1),
+    seq: (b && (b.firstSeq || b.startSeq)) || 0,
+    startSeq: (b && b.startSeq) || 0,
+    endSeq: (b && b.endSeq) || 0,
+    startTs: (b && b.startTs) || 0,
+    endTs: (b && b.endTs) || 0,
+    startMin: (b && (b._origStartMin ?? b.startMin)) || 0,
+    endMin: (b && (b._origEndMin ?? b.endMin)) || 1,
+    triggerKind: 'human',
+    isScheduled: false,
+    isFallback: true,
+    userPreview: (b && (b.title || b.sessionTitle)) || '',
+    replyPreview: (b && b.snippet) || '',
+    foldedCount: (b && b.foldedWakeupCount) || 0,
+    foldedKinds: [],
+    files: (b && b.files) || [],
+    fileCount: (b && b.fileCount) || 0,
+    isInFlight: Boolean(b && b.isLive),
+  }
+}
+
+export function resolveActiveMessagesAt(blocks, hoverMin, tolMin, windowBounds = null) {
+  const safeTol = Math.max(0, Number(tolMin) || 0)
+  const hits = []
+  for (const b of Array.isArray(blocks) ? blocks : []) {
+    if (!b) continue
+    if (windowBounds && (b.endMin <= windowBounds.startMin || b.startMin >= windowBounds.endMin)) continue
+    const visStart = windowBounds ? Math.max(windowBounds.startMin, b.startMin) : b.startMin
+    const visEnd = windowBounds ? Math.min(windowBounds.endMin, b.endMin) : b.endMin
+    if (visStart - safeTol > hoverMin || visEnd + safeTol < hoverMin) continue
+    const msgs = Array.isArray(b.messages) && b.messages.length > 0 ? b.messages : [makeFallbackMessage(b)]
+    const exact = []
+    for (let i = 0; i < msgs.length; i += 1) {
+      const m = msgs[i]
+      const ms = m.startMin
+      const me = Math.max(m.endMin || m.startMin + 5, m.startMin + 2)
+      if (ms - safeTol <= hoverMin && me + safeTol >= hoverMin) {
+        exact.push({ block: b, msg: m, msgIdx: m.index || i + 1, viaGap: false })
+      }
+    }
+    if (exact.length > 0) {
+      hits.push(...exact)
+    } else {
+      let chosenIdx = 0
+      for (let i = 0; i < msgs.length; i += 1) {
+        if (msgs[i].startMin <= hoverMin) chosenIdx = i
+        else break
+      }
+      const chosen = msgs[chosenIdx]
+      hits.push({ block: b, msg: chosen, msgIdx: chosen.index || chosenIdx + 1, viaGap: true })
+    }
+  }
+  hits.sort((a, b) => a.msg.startMin - b.msg.startMin || a.block.startMin - b.block.startMin || a.msgIdx - b.msgIdx)
+  return hits
 }
 
 /**
@@ -202,9 +586,34 @@ export function computeRequestWindowMs(visibleDates, miniYear, miniMonth0) {
   }
 }
 
+export function matchMessageSegment(msg, rawQuery) {
+  const q = String(rawQuery || '')
+    .trim()
+    .toLowerCase()
+  if (!q) return true
+  const hay = `${(msg && msg.userPreview) || ''}\n${(msg && msg.replyPreview) || ''}`.toLowerCase()
+  return hay.includes(q)
+}
+
+export function matchScheduleBlock(block, rawQuery) {
+  const q = String(rawQuery || '')
+    .trim()
+    .toLowerCase()
+  if (!q) return true
+  const hay =
+    `${block.title || ''} ${block.snippet || ''} ${block.workspaceName || ''} ${block.sessionTitle || ''}`.toLowerCase()
+  if (hay.includes(q)) return true
+  if (Array.isArray(block.messages)) {
+    for (const m of block.messages) {
+      if (matchMessageSegment(m, q)) return true
+    }
+  }
+  return false
+}
+
 /**
- * Filter blocks by visible dates, archive/short toggles, phase filter, search query,
- * and (unless `ignoreWorkspaceVisibility: true`) workspace checkbox visibility.
+ * Filter blocks by visible dates, archive/short toggles, phase filter, search query
+ * (including inner user messages), and (unless `ignoreWorkspaceVisibility: true`) workspace checkboxes.
  */
 export function filterScheduleBlocks(blocks, filters = {}) {
   const list = Array.isArray(blocks) ? blocks : []
@@ -228,13 +637,37 @@ export function filterScheduleBlocks(blocks, filters = {}) {
     if (!ignoreWs && visWs && Object.hasOwn(visWs, b.workspaceId) && visWs[b.workspaceId] === false) continue
     const pt = b.phaseType || 'none'
     if (visPh && Object.hasOwn(visPh, pt) && visPh[pt] === false) continue
-    if (q) {
-      const hay = `${b.title || ''} ${b.snippet || ''} ${b.workspaceName || ''} ${b.sessionTitle || ''}`.toLowerCase()
-      if (!hay.includes(q)) continue
-    }
+    if (q && !matchScheduleBlock(b, q)) continue
     out.push(b)
   }
   return out
+}
+
+/**
+ * Derive Mini-Month calendar pips strictly from blocks matching active client filters
+ * (workspace checkboxes, phase checkboxes, search query, archive/short toggles), across all loaded dates.
+ */
+export function buildFilteredMonthPips(blocks, filters = {}) {
+  const filtered = filterScheduleBlocks(blocks, Object.assign({}, filters, { visibleDates: null }))
+  const byDate = {}
+  const seenByDate = new Map()
+  for (const b of filtered) {
+    if (!b || !b.date) continue
+    const date = String(b.date)
+    const workspaceId = String(b.workspaceId || '')
+    const phaseType = String(b.phaseType || 'none')
+    const key = `${workspaceId}|${phaseType}`
+    if (!seenByDate.has(date)) {
+      seenByDate.set(date, new Set())
+      byDate[date] = []
+    }
+    const set = seenByDate.get(date)
+    if (!set.has(key)) {
+      set.add(key)
+      byDate[date].push({ workspaceId, phaseType })
+    }
+  }
+  return byDate
 }
 
 /**
@@ -448,6 +881,7 @@ export function groupDayBlocksForGrid(dayBlocks, gapMinutes = 30) {
         isComposite: true,
         id: `${sid}:grp:${first.date || ''}:${Number(first.startSeq) || 0}-${Number(last.endSeq) || 0}:${run.length}`,
         sessionId: sid,
+        sessionTitle: String(first.sessionTitle || ''),
         workspaceId: String(first.workspaceId || ''),
         workspaceName: String(first.workspaceName || ''),
         workspacePath: String(first.workspacePath || ''),
@@ -658,4 +1092,40 @@ export function formatRangeTitle(visibleDates) {
     return `${Number(first[2])}月${Number(first[3])}日 – ${Number(last[3])}日`
   }
   return `${Number(first[2])}月${Number(first[3])}日 – ${Number(last[2])}月${Number(last[3])}日`
+}
+
+/**
+ * Resolve the colored session title for tooltips & scrub popups.
+ * Falls back cleanly to `workspaceName` for untitled sessions whose `sessionTitle`
+ * is empty or identical to the opening prompt `title`.
+ */
+export function resolveBlockSessionLabel(block) {
+  if (!block || typeof block !== 'object') return ''
+  const ws = String(block.workspaceName || '').trim()
+  const title = String(block.title || '').trim()
+  const sess = String(block.sessionTitle || '').trim()
+  if (!sess || sess === title) return ws || sess || title
+  return sess
+}
+
+/**
+ * Resolve the `(primary, alternate, canSwap)` pair for a block's colored header/tag slot:
+ * swaps `sessionTitle <-> workspaceName` according to `mode`, deduplicating untitled sessions.
+ */
+export function resolveBlockLabelPair(block, mode = 'session') {
+  if (!block || typeof block !== 'object') return { primary: '', alternate: '', canSwap: false }
+  const ws = String(block.workspaceName || '').trim()
+  const title = String(block.title || '').trim()
+  const sess = String(block.sessionTitle || '').trim()
+  if (!sess || sess === title) {
+    const fallback = ws || sess || title
+    return { primary: fallback, alternate: '', canSwap: false }
+  }
+  if (!ws || sess === ws) {
+    return { primary: sess, alternate: '', canSwap: false }
+  }
+  if (mode === 'workspace') {
+    return { primary: ws, alternate: sess, canSwap: true }
+  }
+  return { primary: sess, alternate: ws, canSwap: true }
 }

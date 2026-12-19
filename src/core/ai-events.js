@@ -23,6 +23,42 @@ export function isSilentUserMessageKind(kind) {
   return Boolean(kind && SILENT_USER_MESSAGE_KINDS[String(kind)])
 }
 
+/**
+ * Stage 0 system-wakeup kinds silently folded into the preceding human user
+ * message inside a schedule time block (extending endTs/endSeq/files and recording
+ * `foldedCount` / `foldedKinds` without creating spurious schedule rows).
+ */
+export const SILENT_WAKEUP_FOLD_KINDS = Object.freeze({
+  'subagent-settled': true,
+  'tool-jobs': true,
+  goal: true,
+  'agent-message': true,
+})
+
+/**
+ * Scheduled / external trigger kinds kept as labeled independent rows
+ * (e.g. `[定时]` / `[Webhook]`).
+ */
+export const LABELED_SCHEDULE_TRIGGER_KINDS = Object.freeze({
+  cron: true,
+  schedule: true,
+  webhook: true,
+})
+
+export function isSilentWakeupKind(triggerKind) {
+  const k = String(triggerKind || '')
+    .trim()
+    .toLowerCase()
+  return Boolean(k && Object.prototype.hasOwnProperty.call(SILENT_WAKEUP_FOLD_KINDS, k))
+}
+
+export function isLabeledScheduleKind(triggerKind) {
+  const k = String(triggerKind || '')
+    .trim()
+    .toLowerCase()
+  return Boolean(k && Object.prototype.hasOwnProperty.call(LABELED_SCHEDULE_TRIGGER_KINDS, k))
+}
+
 export function isCompactionMetaEventType(evType) {
   return evType === 'compaction/start' || evType === 'compaction/summary' || evType === 'compaction/end'
 }

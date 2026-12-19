@@ -963,6 +963,88 @@ try {
   )
 
   await run(
+    'extractTurnsFromEventRecords seals cancelled/gapped turns so overnight gaps never stretch a single turn',
+    async () => {
+      const t0 = 1700000000000
+      const records = [
+        // Turn 1: user message + tool call + canceled turn/end 3 hours later (should cap endTs to last activity, NOT +3h)
+        {
+          seq: 1,
+          type: 'user/message',
+          time: t0,
+          data: { source: { kind: 'user' }, content: [{ type: 'text', text: '昨晚发起但被取消的任务' }] },
+        },
+        {
+          seq: 2,
+          type: 'tool/call',
+          time: t0 + 60_000,
+          data: { callId: 'tc-cancel', name: 'bash', arguments: '{"command":"echo hi"}' },
+        },
+        {
+          seq: 3,
+          type: 'turn/end',
+          time: t0 + 3 * 3600_000,
+          data: { reason: { kind: 'canceled' } },
+        },
+        // Turn 2: next morning normal turn (must NOT merge with Turn 1!)
+        {
+          seq: 4,
+          type: 'turn/start',
+          time: t0 + 10 * 3600_000,
+          data: { turn: 2 },
+        },
+        {
+          seq: 5,
+          type: 'user/message',
+          time: t0 + 10 * 3600_000 + 1000,
+          data: { source: { kind: 'user' }, content: [{ type: 'text', text: '今早新任务' }] },
+        },
+        {
+          seq: 6,
+          type: 'assistant/message',
+          time: t0 + 10 * 3600_000 + 60_000,
+          data: { turn: 2, message: { role: 'assistant', content: [{ type: 'text', text: '今早任务已完成。' }] } },
+        },
+        // Turn 3 & 4: two consecutive unanswered user messages > 10 min apart must NOT merge
+        {
+          seq: 7,
+          type: 'user/message',
+          time: t0 + 11 * 3600_000,
+          data: { source: { kind: 'user' }, content: [{ type: 'text', text: '未回复消息A' }] },
+        },
+        {
+          seq: 8,
+          type: 'user/message',
+          time: t0 + 11 * 3600_000 + 25 * 60_000,
+          data: { source: { kind: 'user' }, content: [{ type: 'text', text: '25分钟后新消息B' }] },
+        },
+        {
+          seq: 9,
+          type: 'assistant/message',
+          time: t0 + 11 * 3600_000 + 26 * 60_000,
+          data: { turn: 4, message: { role: 'assistant', content: [{ type: 'text', text: '回复B' }] } },
+        },
+      ]
+
+      const phaseTurns = extractTurnsFromEventRecords(records)
+      assert.equal(
+        phaseTurns.length,
+        2,
+        'Phase mode keeps only visible-text turns without stretching across cancel/gap',
+      )
+      assert.equal(phaseTurns[0].ts, t0 + 10 * 3600_000 + 1000)
+      assert.equal(phaseTurns[1].ts, t0 + 11 * 3600_000 + 25 * 60_000)
+
+      const schedTurns = extractTurnsFromEventRecords(records, { includeInFlight: true })
+      assert.equal(schedTurns.length, 4)
+      assert.equal(schedTurns[0].endTs, t0 + 60_000, 'delayed canceled turn/end (>10m gap) must not pull endTs +3h')
+      assert.equal(schedTurns[1].ts, t0 + 10 * 3600_000 + 1000)
+      assert.equal(schedTurns[2].userText, '未回复消息A')
+      assert.equal(schedTurns[3].userText, '25分钟后新消息B')
+    },
+  )
+
+  await run(
     'startOrganizeHistory allows tail-cap & 1-turn closure only when allowTailCap=true (archived sessions)',
     async () => {
       const dir = path.join(root, 'allow-tail-cap')

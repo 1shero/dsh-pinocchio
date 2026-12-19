@@ -7,13 +7,15 @@
  * - Directional caret pointing to source block (auto-hidden once dragged or centered);
  * - Classic 2-column aligned Fantastical metadata table;
  * - On-demand chaptering CTA (`为此会话划分章节`, hidden for Sidechat/Subagent, `allowTailCap` for archived);
- * - Per-turn timeline with exact `定位此轮 ↗`, deduplicated files, `引用`, and true `归档` / `取消归档`.
+ * - Per-turn timeline with `#N` auto-scroll highlight, `[定时]`/`[Webhook]` & `+N唤醒` tags,
+ *   exact `定位此轮 ↗`, interactive touched-file chips (DSH-OS `openFile` preview + copy path +
+ *   unified DSH-OS right-click menu), `引用`, and true `归档` / `取消归档`.
  */
 import {
   SCHEDULE_PHASE_TYPES,
   formatDurationLabel,
   formatMinuteHHMM,
-  resolveWsSwatchKey,
+  resolveWsColorCss,
 } from './workspace-schedule-model.js'
 import { renderScheduleIcon } from './workspace-schedule-kit.js'
 
@@ -39,11 +41,37 @@ function caretStyleForSide(side, caretPos) {
   return {}
 }
 
+function fileBaseName(fp) {
+  const parts = String(fp || '').split(/[\\/]/)
+  return parts[parts.length - 1] || fp
+}
+
+function resolveAbsFilePath(fp, workspacePath) {
+  const raw = String(fp || '').trim()
+  if (!raw) return ''
+  if (/^[a-zA-Z]:[\\/]/.test(raw) || raw.startsWith('/') || raw.startsWith('\\\\')) return raw
+  const base = String(workspacePath || '').replace(/[\\/]+$/, '')
+  if (!base) return raw
+  const sep = base.includes('\\') ? '\\' : '/'
+  return `${base}${sep}${raw.replace(/^[\\/]+/, '')}`
+}
+
+function formatTsHHMM(ts) {
+  if (!ts || ts <= 0) return ''
+  const d = new Date(ts)
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+}
+
 export function renderSchedulePopover({
   h,
   block,
+  workspace = null,
   pos,
   dragged,
+  highlightMsgIndex = 0,
+  popBodyRef = null,
+  copiedFile = '',
+  colorTheme = 'dark',
   detail,
   detailLoading,
   detailError,
@@ -57,11 +85,14 @@ export function renderSchedulePopover({
   onAttachRef,
   onArchiveSession,
   onUnarchiveSession,
+  onOpenFile,
+  onCopyFilePath,
+  onFileContextMenu,
 }) {
   if (!block || !pos) return null
 
-  const wsSwatch = resolveWsSwatchKey({ id: block.workspaceId, path: block.workspacePath }, wsColorMap)
-  const wsColorCss = `var(--fm-sched-ws-${wsSwatch})`
+  const wsObj = workspace || { id: block.workspaceId, path: block.workspacePath, name: block.workspaceName }
+  const wsCol = resolveWsColorCss(wsObj, wsColorMap, colorTheme)
   const phaseType = block.phaseType || 'none'
   const phaseLabel = PHASE_LABEL_MAP[phaseType] || '未划章'
   const phaseColorCss = `var(--fm-sched-ph-${phaseType})`
@@ -80,8 +111,40 @@ export function renderSchedulePopover({
     Math.floor(Number(sessMeta && sessMeta.sharedForkCount) || 0),
   )
   const phaseDetail = detail && detail.phase ? detail.phase : null
-  const turns = Array.isArray(detail && detail.turns) ? detail.turns : []
-  const files = Array.isArray(detail && detail.files) ? detail.files : []
+
+  // Use rich Host detail turns when loaded; fall back immediately to Stage 0 folded block messages
+  const rawTurns =
+    Array.isArray(detail && detail.turns) && detail.turns.length > 0
+      ? detail.turns
+      : Array.isArray(block.messages) && block.messages.length > 0
+        ? block.messages.map((m) => ({
+            index: m.index,
+            turn: m.turn,
+            endTurn: m.endTurn,
+            turnSpan: m.turnSpan,
+            seq: m.seq,
+            startSeq: m.startSeq,
+            endSeq: m.endSeq,
+            startTs: m.startTs,
+            endTs: m.endTs,
+            triggerKind: m.triggerKind,
+            isScheduled: m.isScheduled,
+            isFallback: m.isFallback,
+            foldedCount: m.foldedCount,
+            foldedKinds: m.foldedKinds,
+            userText: m.userPreview,
+            replyPreview: m.replyPreview,
+            files: m.files,
+            isInFlight: m.isInFlight,
+          }))
+        : []
+
+  const files =
+    Array.isArray(detail && detail.files) && detail.files.length > 0
+      ? detail.files
+      : Array.isArray(block.files)
+        ? block.files
+        : []
 
   const canOrganize = !isSidechat && !isSubagent
   const isOrganizing = Boolean(organizeJob && organizeJob.status === 'running')
@@ -117,6 +180,9 @@ export function renderSchedulePopover({
   }
   if (isSubagent) {
     badges.push(h('span', { key: 'sub', className: 'fm-sched-pop-badge' }, '子智能体'))
+  }
+  if (block.isInternal) {
+    badges.push(h('span', { key: 'int', className: 'fm-sched-pop-badge' }, '内部'))
   }
   if (sharedForkCount > 0) {
     badges.push(
@@ -163,7 +229,7 @@ export function renderSchedulePopover({
       // Scrollable body
       h(
         'div',
-        { className: 'fm-sched-pop-body' },
+        { ref: popBodyRef, className: 'fm-sched-pop-body' },
         // Fantastical 2-column aligned metadata table
         h(
           'div',
@@ -178,8 +244,8 @@ export function renderSchedulePopover({
           h(
             'div',
             { className: 'fm-sched-kv-v' },
-            h('span', { className: 'fm-sched-kv-dot', style: { background: wsColorCss } }),
-            h('span', { style: { color: wsColorCss, fontWeight: 600 } }, block.workspaceName),
+            h('span', { className: 'fm-sched-kv-dot', style: { background: wsCol.barCss } }),
+            h('span', { style: { color: wsCol.textCss, fontWeight: 600 } }, block.workspaceName),
           ),
           h('div', { className: 'fm-sched-kv-k' }, '会话'),
           h(
@@ -252,28 +318,56 @@ export function renderSchedulePopover({
                 : null,
             )
           : null,
-        // Per-turn timeline
+        // Per-turn / folded user-message timeline
         h(
           'div',
           { className: 'fm-sched-pop-sec' },
-          h('div', { className: 'fm-sched-pop-sec-title' }, '逐轮记录'),
-          detailLoading
+          h(
+            'div',
+            { className: 'fm-sched-pop-sec-title' },
+            `逐轮记录${rawTurns.length > 0 ? ` (${rawTurns.length})` : ''}`,
+          ),
+          detailLoading && rawTurns.length === 0
             ? h('div', { className: 'fm-sched-pop-loading' }, '正在加载逐轮详情…')
-            : detailError
+            : detailError && rawTurns.length === 0
               ? h('div', { className: 'fm-sched-pop-org-err' }, detailError)
-              : turns.length === 0
+              : rawTurns.length === 0
                 ? h('div', { className: 'fm-sched-pop-loading' }, block.snippet || '暂无逐轮详情')
                 : h(
                     'div',
                     { className: 'fm-sched-turn-list' },
-                    turns.map((t) =>
-                      h(
+                    rawTurns.map((t, idx) => {
+                      const msgIdx = t.index || idx + 1
+                      const isHl = highlightMsgIndex > 0 && msgIdx === highlightMsgIndex
+                      const schedTag = t.isScheduled ? (t.triggerKind === 'webhook' ? '[Webhook]' : '[定时]') : ''
+                      const timeStr = formatTsHHMM(t.startTs || t.ts)
+                      return h(
                         'div',
-                        { key: `${t.seq}-${t.turn}`, className: 'fm-sched-turn-card' },
+                        {
+                          key: `${msgIdx}-${t.seq}-${t.turn}`,
+                          'data-fm-sched-turn-idx': String(msgIdx),
+                          className: `fm-sched-turn-card${isHl ? ' is-highlighted' : ''}`,
+                        },
                         h(
                           'div',
                           { className: 'fm-sched-turn-head' },
-                          h('span', { className: 'fm-sched-turn-num' }, `#${t.turn}`),
+                          h(
+                            'span',
+                            { className: 'fm-sched-turn-head-left' },
+                            h('span', { className: 'fm-sched-turn-num' }, `#${t.turn || msgIdx}`),
+                            timeStr ? h('span', { className: 'fm-sched-turn-ts' }, timeStr) : null,
+                            schedTag ? h('span', { className: 'fm-sched-msg-sched-tag' }, schedTag) : null,
+                            t.foldedCount > 0
+                              ? h(
+                                  'span',
+                                  {
+                                    className: 'fm-sched-pop-badge',
+                                    title: `已折叠 ${t.foldedCount} 次系统/子任务唤醒`,
+                                  },
+                                  `+${t.foldedCount}唤醒`,
+                                )
+                              : null,
+                          ),
                           !isSidechat && !isSubagent
                             ? h(
                                 'button',
@@ -289,11 +383,11 @@ export function renderSchedulePopover({
                         ),
                         t.userText ? h('div', { className: 'fm-sched-turn-user' }, t.userText) : null,
                         t.replyPreview ? h('div', { className: 'fm-sched-turn-reply' }, t.replyPreview) : null,
-                      ),
-                    ),
+                      )
+                    }),
                   ),
         ),
-        // Deduplicated files list
+        // Interactive touched-files list (left-click DSH-OS preview + inline copy path + right-click unified menu)
         files.length > 0
           ? h(
               'div',
@@ -302,7 +396,69 @@ export function renderSchedulePopover({
               h(
                 'div',
                 { className: 'fm-sched-file-chips' },
-                files.slice(0, 16).map((fp) => h('span', { key: fp, className: 'fm-sched-file-chip', title: fp }, fp)),
+                files.slice(0, 24).map((fp) => {
+                  const absPath = resolveAbsFilePath(fp, block.workspacePath)
+                  const isCopied = copiedFile === fp
+                  return h(
+                    'div',
+                    {
+                      key: fp,
+                      className: 'fm-sched-file-chip',
+                      'data-fm-sched-file': fp,
+                      onContextMenu: onFileContextMenu
+                        ? (ev) => {
+                            ev.preventDefault()
+                            ev.stopPropagation()
+                            onFileContextMenu(
+                              ev,
+                              { path: absPath, name: fileBaseName(fp) },
+                              wsObj,
+                              onAttachRef
+                                ? () =>
+                                    onAttachRef({
+                                      kind: 'file',
+                                      path: absPath,
+                                      name: fileBaseName(fp),
+                                      workspaceId: block.workspaceId,
+                                      workspacePath: block.workspacePath,
+                                      workspaceTitle: block.workspaceName,
+                                    })
+                                : null,
+                            )
+                          }
+                        : undefined,
+                    },
+                    h(
+                      'button',
+                      {
+                        type: 'button',
+                        className: 'fm-sched-file-chip-main',
+                        'data-fm-sched-action': 'open-file',
+                        title: `${absPath}\n点击预览/打开，右键更多操作`,
+                        onClick: () => {
+                          if (typeof onOpenFile === 'function') onOpenFile(absPath)
+                        },
+                      },
+                      renderScheduleIcon(h, 'file', 11),
+                      h('span', null, fileBaseName(fp)),
+                    ),
+                    h(
+                      'button',
+                      {
+                        type: 'button',
+                        className: 'fm-sched-file-chip-act',
+                        'data-fm-sched-action': 'copy-file-path',
+                        title: isCopied ? '已复制路径' : '复制路径',
+                        'aria-label': isCopied ? '已复制路径' : '复制路径',
+                        onClick: (ev) => {
+                          if (ev && ev.stopPropagation) ev.stopPropagation()
+                          if (typeof onCopyFilePath === 'function') onCopyFilePath(fp, absPath)
+                        },
+                      },
+                      renderScheduleIcon(h, isCopied ? 'check' : 'copy', 11),
+                    ),
+                  )
+                }),
               ),
             )
           : null,

@@ -14,20 +14,31 @@ import {
   SCHEDULE_PX_PER_HOUR,
   SCHEDULE_WS_SWATCHES,
   buildCompositeLeftStripBackground,
+  buildFilteredMonthPips,
   computeDurationStats,
   computeHoverTooltipPosition,
+  computeMergedStretches,
   computePopoverPosition,
   computeRequestWindowMs,
+  computeVisibleStretchLabels,
   defaultWsSwatchKey,
   diffDaysIso,
   filterScheduleBlocks,
+  findNearestVisibleDate,
   get3DayBucketEnd,
   getActiveWorkspaceIdsInWindow,
   getAgendaDates,
   getMonthGridDates,
   getVisibleDates,
   groupDayBlocksForGrid,
+  normalizeCustomHexColor,
   packDayBlocks,
+  resolveActiveMessagesAt,
+  resolveBlockLabelPair,
+  resolveBlockSessionLabel,
+  resolveNextTempRevealedDates,
+  resolveWsColorCss,
+  scrubHighlightKey,
   shiftIsoDate,
   sortScheduleWorkspaces,
 } from '../src/supervisor/workspace-schedule-model.js'
@@ -56,20 +67,26 @@ function makeMemoryStorage() {
   }
 }
 
-await run('DEFAULT_WORKSPACE_SCHEDULE_UI matches Spec §6.5 verbatim and round-trips safely', async () => {
+await run('DEFAULT_WORKSPACE_SCHEDULE_UI matches v0.2.1 contract and round-trips safely', async () => {
   assert.equal(WORKSPACE_SCHEDULE_UI_KEY, 'fm.workspace-manager.schedule-ui.v1')
   assert.equal(DEFAULT_WORKSPACE_SCHEDULE_UI.surfaceMode, 'workspaces')
   assert.deepEqual(DEFAULT_WORKSPACE_SCHEDULE_UI.leftCollapsedByMode, { workspaces: false, schedule: false })
   assert.equal(DEFAULT_WORKSPACE_SCHEDULE_UI.span, '3day')
-  assert.equal(DEFAULT_WORKSPACE_SCHEDULE_UI.colorMode, 'phase')
+  assert.equal(DEFAULT_WORKSPACE_SCHEDULE_UI.layoutMode, 'vertical')
+  assert.equal(DEFAULT_WORKSPACE_SCHEDULE_UI.transposedTableWidth, 400)
+  assert.deepEqual(DEFAULT_WORKSPACE_SCHEDULE_UI.hiddenWeekdays, [])
+  assert.equal(DEFAULT_WORKSPACE_SCHEDULE_UI.colorMode, 'workspace')
   assert.equal(DEFAULT_WORKSPACE_SCHEDULE_UI.gapMinutes, 30)
   assert.equal(DEFAULT_WORKSPACE_SCHEDULE_UI.showNight, false)
   assert.equal(DEFAULT_WORKSPACE_SCHEDULE_UI.includeArchived, true)
   assert.equal(DEFAULT_WORKSPACE_SCHEDULE_UI.hideShortBlocks, false)
-  assert.equal(DEFAULT_WORKSPACE_SCHEDULE_UI.showTurnBadge, false)
+  assert.equal(DEFAULT_WORKSPACE_SCHEDULE_UI.showMessageBadge, true)
+  assert.equal(DEFAULT_WORKSPACE_SCHEDULE_UI.hideWeekMsgTime, true)
+  assert.equal(DEFAULT_WORKSPACE_SCHEDULE_UI.blockLabelMode, 'session')
+  assert.equal(DEFAULT_WORKSPACE_SCHEDULE_UI.agendaGranularity, 'block')
   assert.equal(DEFAULT_WORKSPACE_SCHEDULE_UI.includeSidechat, false)
   assert.equal(DEFAULT_WORKSPACE_SCHEDULE_UI.includeSubagent, false)
-  assert.equal(DEFAULT_WORKSPACE_SCHEDULE_UI.includeInternal, false)
+  assert.equal(DEFAULT_WORKSPACE_SCHEDULE_UI.includeInternal, null)
   assert.equal(DEFAULT_WORKSPACE_SCHEDULE_UI.sideCollapsed, null)
   assert.equal(DEFAULT_WORKSPACE_SCHEDULE_UI.sideTab, 'agenda')
   assert.equal(DEFAULT_WORKSPACE_SCHEDULE_UI.wsShowAll, false)
@@ -77,19 +94,25 @@ await run('DEFAULT_WORKSPACE_SCHEDULE_UI matches Spec §6.5 verbatim and round-t
   assert.equal(DEFAULT_WORKSPACE_SCHEDULE_UI.wsSortDir, 'desc')
   assert.deepEqual(DEFAULT_WORKSPACE_SCHEDULE_UI.hiddenWorkspaceIds, [])
 
-  // Rejects bogus values and enforces 200-entry cap & valid swatch whitelist on wsColorMap
+  // Rejects bogus values and enforces 200-entry cap & valid swatch/hex whitelist on wsColorMap
   const hugeMap = {}
   for (let i = 0; i < 240; i += 1) {
-    hugeMap[`ws-${i}`] = i % 2 === 0 ? 'teal' : 'invalid-neon'
+    hugeMap[`ws-${i}`] = i % 3 === 0 ? 'teal' : i % 3 === 1 ? '#22AA88' : 'invalid-neon'
   }
   const clean = sanitizeWorkspaceScheduleUi({
     surfaceMode: 'bogus',
     leftCollapsedByMode: { workspaces: true, schedule: 'yes' },
     span: 'month',
+    layoutMode: 'transposed',
+    transposedTableWidth: 999,
+    hiddenWeekdays: [0, 6, 9, -1, 6],
     colorMode: 'rainbow',
     gapMinutes: 45,
     hideShortBlocks: true,
-    showTurnBadge: true,
+    showMessageBadge: false,
+    hideWeekMsgTime: false,
+    blockLabelMode: 'workspace',
+    agendaGranularity: 'message',
     includeInternal: true,
     sideTab: 'invalid',
     wsSortKey: 'random',
@@ -101,25 +124,34 @@ await run('DEFAULT_WORKSPACE_SCHEDULE_UI matches Spec §6.5 verbatim and round-t
   assert.equal(clean.surfaceMode, 'workspaces')
   assert.deepEqual(clean.leftCollapsedByMode, { workspaces: true, schedule: false })
   assert.equal(clean.span, '3day')
-  assert.equal(clean.colorMode, 'phase')
+  assert.equal(clean.layoutMode, 'transposed')
+  assert.equal(clean.transposedTableWidth, 560)
+  assert.deepEqual(clean.hiddenWeekdays, [0, 6])
+  assert.equal(clean.colorMode, 'workspace')
   assert.equal(clean.gapMinutes, 30)
   assert.equal(clean.hideShortBlocks, true)
-  assert.equal(clean.showTurnBadge, true)
+  assert.equal(clean.showMessageBadge, false)
+  assert.equal(clean.hideWeekMsgTime, false)
+  assert.equal(clean.blockLabelMode, 'workspace')
+  assert.equal(clean.agendaGranularity, 'message')
   assert.equal(clean.includeInternal, true)
   assert.equal(clean.sideTab, 'agenda')
   assert.equal(clean.wsSortKey, 'updatedAt')
   assert.equal(clean.wsSortDir, 'desc')
   assert.equal(clean.wsShowAll, true)
-  assert.equal(Object.keys(clean.wsColorMap).length, 120)
-  assert.ok(Object.values(clean.wsColorMap).every((v) => v === 'teal'))
+  assert.equal(Object.keys(clean.wsColorMap).length, 160)
+  assert.ok(Object.values(clean.wsColorMap).every((v) => v === 'teal' || v === '#22aa88'))
   assert.deepEqual(clean.hiddenWorkspaceIds, ['ws-a', 'ws-b'])
   assert.deepEqual(sanitizeWorkspaceScheduleUi({ hiddenWorkspaceIds: 'not-an-array' }).hiddenWorkspaceIds, [])
+
+  // Never allows hiding all 7 weekdays (caps at 6, keeping at least 1 day visible)
+  assert.equal(sanitizeWorkspaceScheduleUi({ hiddenWeekdays: [0, 1, 2, 3, 4, 5, 6] }).hiddenWeekdays.length, 6)
 
   // Cap at 200 when >200 valid entries exist
   const valid250 = {}
   const hidden250 = []
   for (let i = 0; i < 250; i += 1) {
-    valid250[`w-${i}`] = 'ochre'
+    valid250[`w-${i}`] = 'coral'
     hidden250.push(`w-${i}`)
   }
   assert.equal(Object.keys(sanitizeWorkspaceScheduleUi({ wsColorMap: valid250 }).wsColorMap).length, 200)
@@ -130,13 +162,13 @@ await run('DEFAULT_WORKSPACE_SCHEDULE_UI matches Spec §6.5 verbatim and round-t
     ...clean,
     surfaceMode: 'schedule',
     span: 'week',
-    colorMode: 'workspace',
+    colorMode: 'phase',
     hiddenWorkspaceIds: ['w2', 'w3'],
   })
   const loaded = loadWorkspaceScheduleUi(storage)
   assert.equal(loaded.surfaceMode, 'schedule')
   assert.equal(loaded.span, 'week')
-  assert.equal(loaded.colorMode, 'workspace')
+  assert.equal(loaded.colorMode, 'phase')
   assert.deepEqual(loaded.hiddenWorkspaceIds, ['w2', 'w3'])
 })
 
@@ -272,7 +304,7 @@ await run(
     assert.equal(SCHEDULE_PX_PER_HOUR, 66)
     assert.equal(SCHEDULE_MIN_BLOCK_PX, 42)
     assert.equal(SCHEDULE_MIN_VISUAL_MINUTES, 40)
-    assert.equal(SCHEDULE_WS_SWATCHES.length, 8)
+    assert.equal(SCHEDULE_WS_SWATCHES.length, 16)
     assert.equal(SCHEDULE_PHASE_TYPES.length, 7)
     assert.ok(SCHEDULE_WS_SWATCHES.some((s) => s.key === defaultWsSwatchKey('d:/demo-repo')))
 
@@ -461,6 +493,160 @@ await run(
     const tipNearEdge = computeHoverTooltipPosition(960, 660, { left: 0, top: 0, width: 1000, height: 700 })
     assert.ok(tipNearEdge.left + 264 <= 1000, 'tooltip must flip left near right edge')
     assert.ok(tipNearEdge.top + 92 <= 700, 'tooltip must flip up near bottom edge')
+  },
+)
+
+await run(
+  'v0.2.1 model helpers: custom hex contrast, weekday filtering, filtered pips, Hover-Swap & transposed stretches',
+  async () => {
+    // Custom hex + WCAG luminance clamping
+    assert.equal(normalizeCustomHexColor('#3a9d8f'), '#3a9d8f')
+    assert.equal(normalizeCustomHexColor('#3a9'), '#33aa99')
+    assert.equal(normalizeCustomHexColor('not-a-color'), null)
+    const presetCss = resolveWsColorCss({ id: 'w1', defaultSwatch: 'coral' }, {}, 'dark')
+    assert.equal(presetCss.barCss, 'var(--fm-sched-ws-coral)')
+    assert.equal(presetCss.isCustom, false)
+    const clampedDark = resolveWsColorCss({ id: 'w1', defaultSwatch: 'coral' }, { w1: '#000000' }, 'dark')
+    assert.equal(clampedDark.isCustom, true)
+    assert.equal(clampedDark.barCss, '#000000')
+    assert.ok(
+      Boolean(normalizeCustomHexColor(clampedDark.textCss)) && clampedDark.textCss !== '#000000',
+      'pure black text must be lifted on dark theme',
+    )
+    const clampedLight = resolveWsColorCss({ id: 'w1', defaultSwatch: 'coral' }, { w1: '#ffffff' }, 'light')
+    assert.equal(clampedLight.isCustom, true)
+    assert.equal(clampedLight.barCss, '#ffffff')
+    assert.ok(
+      Boolean(normalizeCustomHexColor(clampedLight.textCss)) && clampedLight.textCss !== '#ffffff',
+      'pure white text must be darkened on light theme',
+    )
+
+    // Week-view weekday hiding & temporary reveal
+    const week5 = getVisibleDates('2026-12-13', 'week', '2026-12-13', { hiddenWeekdays: [0, 6] })
+    assert.deepEqual(week5, ['2026-12-07', '2026-12-08', '2026-12-09', '2026-12-10', '2026-12-11'])
+    const weekWithTemp = getVisibleDates('2026-12-13', 'week', '2026-12-13', {
+      hiddenWeekdays: [0, 6],
+      tempRevealedDates: ['2026-12-13'],
+    })
+    assert.deepEqual(weekWithTemp, ['2026-12-07', '2026-12-08', '2026-12-09', '2026-12-10', '2026-12-11', '2026-12-13'])
+    assert.equal(findNearestVisibleDate('2026-12-13', week5), '2026-12-11')
+    assert.deepEqual(
+      resolveNextTempRevealedDates({
+        current: [],
+        anchorDate: '2026-12-10',
+        targetIso: '2026-12-13',
+        span: 'week',
+        hiddenWeekdays: [0, 6],
+        allowReveal: true,
+      }),
+      ['2026-12-13'],
+    )
+    assert.deepEqual(
+      resolveNextTempRevealedDates({
+        current: ['2026-12-13'],
+        anchorDate: '2026-12-10',
+        targetIso: '2026-12-08',
+        span: 'week',
+        hiddenWeekdays: [0, 6],
+        allowReveal: true,
+      }),
+      ['2026-12-13'],
+    )
+
+    // Hover-Swap label deduplication for untitled sessions (empty sessionTitle or sessionTitle === title)
+    assert.equal(resolveBlockSessionLabel({ sessionTitle: '', title: '帮我查一下', workspaceName: 'DSH-OS' }), 'DSH-OS')
+    assert.equal(
+      resolveBlockSessionLabel({ sessionTitle: '帮我查一下', title: '帮我查一下', workspaceName: 'DSH-OS' }),
+      'DSH-OS',
+    )
+    const pairNamed = resolveBlockLabelPair(
+      { sessionTitle: '日程同步', title: '实现功能', workspaceName: 'DSH-OS' },
+      'session',
+    )
+    assert.equal(pairNamed.primary, '日程同步')
+    assert.equal(pairNamed.alternate, 'DSH-OS')
+    assert.equal(pairNamed.canSwap, true)
+    const pairWsMode = resolveBlockLabelPair(
+      { sessionTitle: '日程同步', title: '实现功能', workspaceName: 'DSH-OS' },
+      'workspace',
+    )
+    assert.equal(pairWsMode.primary, 'DSH-OS')
+    assert.equal(pairWsMode.alternate, '日程同步')
+    assert.equal(pairWsMode.canSwap, true)
+    const pairUntitled = resolveBlockLabelPair(
+      { sessionTitle: '', title: '帮我查一下', workspaceName: 'DSH-OS' },
+      'session',
+    )
+    assert.equal(pairUntitled.primary, 'DSH-OS')
+    assert.equal(pairUntitled.alternate, '')
+    assert.equal(pairUntitled.canSwap, false)
+
+    // Filtered mini-month pips align with workspace/phase/query filters
+    const filteredPips = buildFilteredMonthPips(
+      [
+        {
+          id: 'p1',
+          date: '2026-12-13',
+          workspaceId: 'w1',
+          workspaceName: 'alpha',
+          phaseType: 'design',
+          title: '设计评审',
+          snippet: '',
+          sessionTitle: '设计评审',
+          archived: false,
+          isShort: false,
+        },
+        {
+          id: 'p2',
+          date: '2026-12-13',
+          workspaceId: 'w2',
+          workspaceName: 'beta',
+          phaseType: 'debug',
+          title: '修复崩溃',
+          snippet: '',
+          sessionTitle: '修复崩溃',
+          archived: false,
+          isShort: false,
+        },
+      ],
+      { visibleWorkspaces: { w1: true, w2: false }, includeArchived: true, hideShortBlocks: false, query: '' },
+    )
+    assert.equal(filteredPips['2026-12-13'].length, 1)
+    assert.equal(filteredPips['2026-12-13'][0].workspaceId, 'w1')
+
+    // Transposed stretch merging, visible labels & active message scrub
+    const stretches = computeMergedStretches(
+      [
+        { startMin: 540, endMin: 570 },
+        { startMin: 560, endMin: 600 },
+        { startMin: 700, endMin: 760 },
+      ],
+      480,
+      1200,
+    )
+    assert.equal(stretches.length, 2)
+    assert.equal(stretches[0].startMin, 540)
+    assert.equal(stretches[0].endMin, 600)
+    const labels = computeVisibleStretchLabels(stretches, 480, 1200)
+    assert.equal(labels.length, 2)
+    const activeMsgs = resolveActiveMessagesAt(
+      [
+        {
+          id: 'b-m',
+          startMin: 540,
+          endMin: 600,
+          messages: [
+            { index: 1, startMin: 540, endMin: 560, userPreview: '第一条' },
+            { index: 2, startMin: 570, endMin: 600, userPreview: '第二条' },
+          ],
+        },
+      ],
+      550,
+      4,
+    )
+    assert.equal(activeMsgs.length, 1)
+    assert.equal(activeMsgs[0].msgIdx, 1)
+    assert.equal(scrubHighlightKey('b-m', 1), 'b-m#1')
   },
 )
 

@@ -120,6 +120,81 @@ export function renderScheduleIcon(h, name, size = 13) {
       return h('svg', baseProps, h('path', { d: 'M12 3l1.9 5.3L19 10l-5.1 1.7L12 17l-1.9-5.3L5 10l5.1-1.7L12 3z' }))
     case 'quote':
       return h('svg', baseProps, h('path', { d: 'M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z' }))
+    case 'transpose':
+      return h(
+        'svg',
+        baseProps,
+        h('rect', { x: 3.5, y: 4, width: 17, height: 16, rx: 2.2 }),
+        h('path', { d: 'M9.5 4v16' }),
+        h('path', { d: 'M12.5 9h5M12.5 13h3.5M12.5 17h4.2' }),
+      )
+    case 'blocks':
+      return h(
+        'svg',
+        Object.assign({}, baseProps, { strokeWidth: 1.7 }),
+        h('rect', { x: 4, y: 4.5, width: 16, height: 6, rx: 1.5 }),
+        h('rect', { x: 4, y: 13.5, width: 16, height: 6, rx: 1.5 }),
+      )
+    case 'messages':
+      return h(
+        'svg',
+        Object.assign({}, baseProps, { strokeWidth: 1.8 }),
+        h('path', { d: 'M4 6h16M4 12h16M4 18h11' }),
+        h('circle', { cx: 19, cy: 18, r: 1.5, fill: 'currentColor', stroke: 'none' }),
+      )
+    case 'settings':
+      return h(
+        'svg',
+        baseProps,
+        h('circle', { cx: 12, cy: 12, r: 3 }),
+        h('path', {
+          d: 'M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z',
+        }),
+      )
+    case 'file':
+      return h(
+        'svg',
+        baseProps,
+        h('path', { d: 'M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z' }),
+        h('polyline', { points: '14 3 14 8 19 8' }),
+      )
+    case 'copy':
+      return h(
+        'svg',
+        baseProps,
+        h('rect', { x: 9, y: 9, width: 11, height: 11, rx: 2 }),
+        h('path', { d: 'M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1' }),
+      )
+    case 'close':
+      return h(
+        'svg',
+        baseProps,
+        h('line', { x1: 18, y1: 6, x2: 6, y2: 18 }),
+        h('line', { x1: 6, y1: 6, x2: 18, y2: 18 }),
+      )
+    case 'plus':
+      return h(
+        'svg',
+        baseProps,
+        h('line', { x1: 12, y1: 5, x2: 12, y2: 19 }),
+        h('line', { x1: 5, y1: 12, x2: 19, y2: 12 }),
+      )
+    case 'trash':
+      return h(
+        'svg',
+        baseProps,
+        h('polyline', { points: '3 6 5 6 21 6' }),
+        h('path', {
+          d: 'M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2M19 6l-1 14a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 6 20L5 6',
+        }),
+      )
+    case 'refresh':
+      return h(
+        'svg',
+        baseProps,
+        h('path', { d: 'M21 12a9 9 0 1 1-2.64-6.36' }),
+        h('polyline', { points: '21 3 21 9 15 9' }),
+      )
     default:
       return null
   }
@@ -218,4 +293,63 @@ export function useSlidingThumb(React, containerRef, thumbRef, activeKey, layout
 export function animToggleClass(prefix, animState) {
   if (!animState || !animState.dir || !animState.seq) return ''
   return `${prefix}-${animState.dir}-${animState.seq % 2 === 0 ? 'a' : 'b'}`
+}
+
+/**
+ * Pure-CSS GPU vertical cross-fade hover-swap label (zero React re-renders, zero layout shift).
+ */
+export function renderSwapLabel(h, pair, className, style) {
+  if (!pair || !pair.canSwap) {
+    return h('span', { className, style }, (pair && pair.primary) || '')
+  }
+  return h(
+    'span',
+    { className: `${className} fm-sched-swap-lbl`, style },
+    h('span', { className: 'fm-sched-swap-primary' }, pair.primary),
+    h('span', { className: 'fm-sched-swap-alt', 'aria-hidden': 'true' }, pair.alternate),
+  )
+}
+
+/**
+ * Detect whether the schedule stage is currently rendered in light theme (`dark` | `light`).
+ */
+export function detectScheduleColorTheme(el) {
+  if (el && typeof el.closest === 'function') {
+    const appHost = el.closest('[data-fm-appearance]')
+    if (appHost && typeof appHost.getAttribute === 'function') {
+      const app = appHost.getAttribute('data-fm-appearance')
+      if (app === 'light') return 'light'
+      if (app === 'dark') return 'dark'
+    }
+    if (el.closest('[data-fm-color-scheme="light"], .fm-light, [data-theme="light"]')) return 'light'
+    if (el.closest('[data-fm-color-scheme="dark"], .fm-dark, [data-theme="dark"]')) return 'dark'
+  }
+  if (typeof document !== 'undefined') {
+    const fmRoot =
+      typeof document.querySelector === 'function' ? document.querySelector('.fm-root[data-fm-appearance]') : null
+    if (fmRoot && typeof fmRoot.getAttribute === 'function') {
+      const app = fmRoot.getAttribute('data-fm-appearance')
+      if (app === 'light') return 'light'
+      if (app === 'dark') return 'dark'
+    }
+    const root = document.documentElement
+    const body = document.body
+    const rootApp = root && typeof root.getAttribute === 'function' ? root.getAttribute('data-fm-appearance') : ''
+    const bodyApp = body && typeof body.getAttribute === 'function' ? body.getAttribute('data-fm-appearance') : ''
+    if (bodyApp === 'light' || rootApp === 'light') return 'light'
+    if (bodyApp === 'dark' || rootApp === 'dark') return 'dark'
+    if (
+      (root &&
+        (root.classList.contains('fm-light') ||
+          root.classList.contains('light') ||
+          root.getAttribute('data-theme') === 'light')) ||
+      (body &&
+        (body.classList.contains('fm-light') ||
+          body.classList.contains('light') ||
+          body.getAttribute('data-theme') === 'light'))
+    ) {
+      return 'light'
+    }
+  }
+  return 'dark'
 }

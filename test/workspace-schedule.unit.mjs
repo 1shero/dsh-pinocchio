@@ -6,12 +6,14 @@ import {
   MIN_BLOCK_PX,
   WS_SWATCH_KEYS,
   analyzeCrossSessionTurnOwnership,
+  assignCollisionFreeSwatches,
   buildMonthPips,
   buildSessionScheduleBlocks,
   computeDurationStats,
   deduplicateCrossSessionTurns,
   defaultSwatchForWorkspaceKey,
   filterForkInheritedTurns,
+  foldSystemWakeupTurns,
   formatLocalIsoDate,
   localMinuteOfDay,
   packDayBlocks,
@@ -42,7 +44,24 @@ await run('constants and deterministic FNV-1a workspace swatch hash', async () =
   assert.equal(MIN_BLOCK_PX, 42)
   assert.equal(DEFAULT_PX_PER_HOUR, 66)
   assert.equal(DEFAULT_MIN_VISUAL_MINUTES, 40)
-  assert.deepEqual(WS_SWATCH_KEYS, ['teal', 'ochre', 'indigo', 'terracotta', 'moss', 'plum', 'umber', 'steel'])
+  assert.deepEqual(WS_SWATCH_KEYS, [
+    'teal',
+    'ochre',
+    'indigo',
+    'terracotta',
+    'moss',
+    'plum',
+    'umber',
+    'steel',
+    'coral',
+    'jade',
+    'cyan',
+    'violet',
+    'amber',
+    'rose',
+    'olive',
+    'slate',
+  ])
 
   const a1 = defaultSwatchForWorkspaceKey('d:/demo-repo')
   const a2 = defaultSwatchForWorkspaceKey('d:/demo-repo')
@@ -655,6 +674,151 @@ await run('isShort flag, union computeDurationStats, visual-bottom packDayBlocks
   ])
   assert.equal(pips['2026-12-13'].length, 3)
 })
+
+await run('assignCollisionFreeSwatches is order-independent and collision-free up to 16 workspaces', async () => {
+  const wsList = Array.from({ length: 16 }, (_, i) => ({
+    id: `ws-${i}`,
+    path: `d:/ws-project-${i}`,
+    createdAt: 1700000000000 + i * 1000,
+  }))
+  const mapA = assignCollisionFreeSwatches(wsList)
+  const mapB = assignCollisionFreeSwatches(wsList.slice().reverse())
+  assert.equal(new Set(mapA.values()).size, 16, '16 distinct workspaces must receive 16 distinct swatches')
+  for (const w of wsList) {
+    assert.equal(mapA.get(w.id), mapB.get(w.id), `swatch for ${w.id} must be order-independent`)
+  }
+  // Appending a newer workspace must not shift any existing workspace's swatch
+  const mapC = assignCollisionFreeSwatches(
+    wsList.concat([{ id: 'ws-new', path: 'd:/ws-new', createdAt: 1700000099000 }]),
+  )
+  for (const w of wsList) {
+    assert.equal(mapC.get(w.id), mapA.get(w.id))
+  }
+})
+
+await run(
+  'foldSystemWakeupTurns folds silent wakeups, preserves cron/webhook labels, and builds fallback row',
+  async () => {
+    const mixed = foldSystemWakeupTurns([
+      {
+        seq: 2,
+        startSeq: 1,
+        endSeq: 2,
+        turn: 1,
+        startTs: tsCn('2026-12-13T10:00:00'),
+        endTs: tsCn('2026-12-13T10:04:00'),
+        triggerKind: 'human',
+        userPreview: '启动并行子代理分析代码',
+        replyPreview: '已派发任务',
+        files: ['a.js'],
+      },
+      {
+        seq: 5,
+        startSeq: 3,
+        endSeq: 5,
+        turn: 2,
+        startTs: tsCn('2026-12-13T10:04:30'),
+        endTs: tsCn('2026-12-13T10:07:00'),
+        triggerKind: 'subagent-settled',
+        userPreview: 'subagent done',
+        replyPreview: '汇总了子代理结果',
+        files: ['b.js'],
+      },
+      {
+        seq: 8,
+        startSeq: 6,
+        endSeq: 8,
+        turn: 3,
+        startTs: tsCn('2026-12-13T10:15:00'),
+        endTs: tsCn('2026-12-13T10:17:00'),
+        triggerKind: 'cron',
+        userPreview: '检查 CI 状态',
+        replyPreview: 'CI 全绿',
+        files: [],
+      },
+    ])
+    assert.equal(mixed.length, 2)
+    assert.equal(mixed[0].foldedCount, 1)
+    assert.deepEqual(mixed[0].foldedKinds, ['subagent-settled'])
+    assert.equal(mixed[0].endSeq, 5)
+    assert.deepEqual(mixed[0].files, ['a.js', 'b.js'])
+    assert.equal(mixed[1].isScheduled, true)
+    assert.equal(mixed[1].triggerKind, 'cron')
+
+    // Fallback row when only silent wakeups exist
+    const onlySilent = foldSystemWakeupTurns(
+      [
+        {
+          seq: 3,
+          startSeq: 1,
+          endSeq: 3,
+          turn: 1,
+          startTs: tsCn('2026-12-13T11:00:00'),
+          endTs: tsCn('2026-12-13T11:02:00'),
+          triggerKind: 'subagent-settled',
+          userPreview: 'subagent completed',
+          replyPreview: '子代理执行完毕',
+          files: [],
+        },
+      ],
+      { sessionTitle: '后台整理会话' },
+    )
+    assert.equal(onlySilent.length, 1)
+    assert.equal(onlySilent[0].isFallback, true)
+    assert.equal(onlySilent[0].foldedCount, 1)
+
+    // buildSessionScheduleBlocks populates messages[], messageCount, foldedWakeupCount
+    const blocks = buildSessionScheduleBlocks({
+      session: { id: 's-fold', title: '并行调研', workspaceId: 'w1', workspaceName: 'proj' },
+      turns: [
+        {
+          seq: 2,
+          startSeq: 1,
+          endSeq: 2,
+          turn: 1,
+          startTs: tsCn('2026-12-13T10:00:00'),
+          endTs: tsCn('2026-12-13T10:04:00'),
+          triggerKind: 'human',
+          userPreview: '消息1',
+          replyPreview: '回复1',
+          files: ['a.js'],
+        },
+        {
+          seq: 5,
+          startSeq: 3,
+          endSeq: 5,
+          turn: 2,
+          startTs: tsCn('2026-12-13T10:04:30'),
+          endTs: tsCn('2026-12-13T10:06:00'),
+          triggerKind: 'subagent-settled',
+          userPreview: 'wakeup',
+          replyPreview: '汇总',
+          files: ['b.js'],
+        },
+        {
+          seq: 9,
+          startSeq: 6,
+          endSeq: 9,
+          turn: 3,
+          startTs: tsCn('2026-12-13T10:12:00'),
+          endTs: tsCn('2026-12-13T10:18:00'),
+          triggerKind: 'human',
+          userPreview: '消息2',
+          replyPreview: '回复2',
+          files: [],
+        },
+      ],
+      phases: [],
+      gapMinutes: 30,
+      tzOffsetMin: TZ_CN,
+    })
+    assert.equal(blocks.length, 1)
+    assert.equal(blocks[0].messageCount, 2)
+    assert.equal(blocks[0].foldedWakeupCount, 1)
+    assert.equal(blocks[0].messages.length, 2)
+    assert.deepEqual(blocks[0].files, ['a.js', 'b.js'])
+  },
+)
 
 if (failures.length > 0) {
   console.error(`workspace-schedule.unit.mjs FAILED (${passed} passed, ${failures.length} failed):`)

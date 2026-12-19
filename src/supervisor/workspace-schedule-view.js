@@ -3,23 +3,30 @@
  *
  * Layer 2 (`supervisor`), zero module-level mutable state, imports strictly inside `src/`.
  * Coordinates:
- * - 3-group floating glass toolbar (`< 今天 >` nowrap, tooltip-only parallel breakdown, `.fm-sched-net-lbl`);
- * - Scroll-linked sidebar (`renderScheduleSidebar`) with fixed 1/3/7-day bucket snapping;
- * - Editorial flat time grid (`0px` square `42px` cards, flush `2.5px` left bar, `@container` narrow cascade);
- * - Anchored directional detail popover (`renderSchedulePopover`) with scroll & agenda-focus auto-close;
- * - 15s visibility-gated polling + `partial: true` 300ms continuation + monotonic request seq guard;
- * - `consumeEscape()` strict priority cascade.
+ * - 3-group floating glass toolbar (`< 今天 >`, `⇄` Transposed View toggle, Week `N天` pill,
+ *   tooltip-only parallel breakdown, progressive narrow-window net-badge protection);
+ * - Scroll-linked sidebar (`renderScheduleSidebar`) with dual-granularity Agenda (`block` | `message`),
+ *   filter-aligned Mini-Month pips, hidden-weekday dimming, and 16-color + `#RRGGBB` custom picker;
+ * - Standard Vertical Grid (multi-chapter composite cards, A1+ multi-message raw cards with
+ *   `hideWeekMsgTime` & `showMessageBadge`, crisp single cards with Hover-Swap & hover tooltips)
+ *   AND Transposed Split-Table Horizontal Waterfall (`createScheduleTransposedView`) with GPU FLIP/Veil;
+ * - Anchored directional detail popover (`renderSchedulePopover`) with `#N` auto-scroll highlight,
+ *   interactive DSH-OS file chips, on-demand LLM chaptering, and archive/unarchive;
+ * - Host-level permanent exclusion & safe schedule-only cache reset modal (`createScheduleSettingsModal`);
+ * - Zero-RPC in-window navigation cache, 15s visibility-gated polling, and layered `consumeEscape()`.
  */
 import {
   SCHEDULE_MIN_BLOCK_PX,
   SCHEDULE_PHASE_TYPES,
   SCHEDULE_PX_PER_HOUR,
   buildCompositeLeftStripBackground,
+  buildFilteredMonthPips,
   computeDurationStats,
   computeHoverTooltipPosition,
   computePopoverPosition,
   computeRequestWindowMs,
   filterScheduleBlocks,
+  findNearestVisibleDate,
   formatDurationLabel,
   formatMinuteHHMM,
   formatRangeTitle,
@@ -28,16 +35,32 @@ import {
   getActiveWorkspaceIdsInWindow,
   getAgendaDates,
   getVisibleDates,
+  getWeekdayOfIso,
   groupDayBlocksForGrid,
+  makeFallbackMessage,
+  matchMessageSegment,
+  normalizeCustomHexColor,
   packDayBlocks,
-  resolveWsSwatchKey,
+  resolveBlockLabelPair,
+  resolveBlockSessionLabel,
+  resolveNextTempRevealedDates,
+  resolveWsColorCss,
+  scrubHighlightKey,
   shiftIsoDate,
   toLocalIsoDate,
 } from './workspace-schedule-model.js'
 import { DEFAULT_WORKSPACE_SCHEDULE_UI } from './workspace-schedule-state.js'
 import { renderScheduleSidebar } from './workspace-schedule-sidebar.js'
 import { renderSchedulePopover } from './workspace-schedule-popover.js'
-import { animToggleClass, renderScheduleIcon, useSlidingThumb } from './workspace-schedule-kit.js'
+import {
+  animToggleClass,
+  detectScheduleColorTheme,
+  renderScheduleIcon,
+  renderSwapLabel,
+  useSlidingThumb,
+} from './workspace-schedule-kit.js'
+import { createScheduleTransposedView } from './workspace-schedule-transposed.js'
+import { createScheduleSettingsModal } from './workspace-schedule-settings-modal.js'
 
 const PHASE_LABEL_MAP = Object.freeze(
   SCHEDULE_PHASE_TYPES.reduce((acc, item) => {
@@ -45,6 +68,15 @@ const PHASE_LABEL_MAP = Object.freeze(
     return acc
   }, {}),
 )
+const WEEKDAY_TOGGLE_ORDER = Object.freeze([
+  Object.freeze({ dow: 1, label: '一' }),
+  Object.freeze({ dow: 2, label: '二' }),
+  Object.freeze({ dow: 3, label: '三' }),
+  Object.freeze({ dow: 4, label: '四' }),
+  Object.freeze({ dow: 5, label: '五' }),
+  Object.freeze({ dow: 6, label: '六' }),
+  Object.freeze({ dow: 0, label: '日' }),
+])
 const DAY_START_NORMAL = 8 * 60
 const DAY_END_NORMAL = 20 * 60
 const POLL_INTERVAL_MS = 15000
@@ -77,6 +109,8 @@ export function createWorkspaceScheduleView(deps = {}) {
   const React = deps.React
   const rpc = typeof deps.rpc === 'function' ? deps.rpc : null
   const nowFn = typeof deps.now === 'function' ? deps.now : () => Date.now()
+  const ScheduleTransposedView = createScheduleTransposedView({ h, React })
+  const ScheduleSettingsModal = createScheduleSettingsModal({ h, React })
 
   // Factory-scoped closure handle for shell Escape priority cascade (zero module-level state).
   let currentEscapeHandler = null
@@ -100,6 +134,8 @@ export function createWorkspaceScheduleView(deps = {}) {
     const onArchiveSession = typeof props.onArchiveSession === 'function' ? props.onArchiveSession : null
     const onUnarchiveSession = typeof props.onUnarchiveSession === 'function' ? props.onUnarchiveSession : null
     const onRefreshWorkspaces = typeof props.onRefreshWorkspaces === 'function' ? props.onRefreshWorkspaces : null
+    const onOpenFile = typeof props.onOpenFile === 'function' ? props.onOpenFile : null
+    const onFileContextMenu = typeof props.onFileContextMenu === 'function' ? props.onFileContextMenu : null
 
     const todayIso = toLocalIsoDate(nowFn())
     const todayYM = isoYearMonth(todayIso)
@@ -108,6 +144,7 @@ export function createWorkspaceScheduleView(deps = {}) {
     const [focusedDate, setFocusedDate] = React.useState(todayIso)
     const [miniYear, setMiniYear] = React.useState(todayYM.year)
     const [miniMonth, setMiniMonth] = React.useState(todayYM.month0)
+    const [tempRevealedDates, setTempRevealedDates] = React.useState([])
     const [queryDraft, setQueryDraft] = React.useState('')
     const [query, setQuery] = React.useState('')
     const [visiblePhases, setVisiblePhases] = React.useState({})
@@ -115,19 +152,32 @@ export function createWorkspaceScheduleView(deps = {}) {
     const [sortOpen, setSortOpen] = React.useState(false)
     const [swatchOpenFor, setSwatchOpenFor] = React.useState('')
     const [swatchAnchorTop, setSwatchAnchorTop] = React.useState(260)
+    const [swatchHexDraft, setSwatchHexDraft] = React.useState('')
+    const [swatchHexInvalid, setSwatchHexInvalid] = React.useState(false)
+    const [settingsOpen, setSettingsOpen] = React.useState(false)
     const [hoveredGroupKey, setHoveredGroupKey] = React.useState('')
     const [unlockedScrollIds, setUnlockedScrollIds] = React.useState({})
-    const [hoveredChapterTip, setHoveredChapterTip] = React.useState(null)
+    const [hoveredTip, setHoveredTip] = React.useState(null)
     const [stageWidth, setStageWidth] = React.useState(0)
+    const [colorTheme, setColorTheme] = React.useState(() => detectScheduleColorTheme(null))
     const [gridAnim, setGridAnim] = React.useState({ dir: '', seq: 0 })
     const [miniAnim, setMiniAnim] = React.useState({ dir: '', seq: 0 })
 
+    // Transposed View local UI state
+    const [collapsedDays, setCollapsedDays] = React.useState({})
+    const [expandedBlocks, setExpandedBlocks] = React.useState({})
+    const [searchCollapsedBlocks, setSearchCollapsedBlocks] = React.useState({})
+    const [scrubHighlights, setScrubHighlights] = React.useState({})
+    const [tpScrollTarget, setTpScrollTarget] = React.useState(null)
+
     // Detail popover state
     const [selectedBlockId, setSelectedBlockId] = React.useState('')
+    const [selectedMsgIndex, setSelectedMsgIndex] = React.useState(0)
     const [popoverPos, setPopoverPos] = React.useState(null)
     const [popoverDragged, setPopoverDragged] = React.useState(false)
     const [detailState, setDetailState] = React.useState({ blockId: '', data: null, loading: false, error: '' })
     const [organizeJob, setOrganizeJob] = React.useState(null)
+    const [copiedFile, setCopiedFile] = React.useState('')
     const [localRefreshSeq, setLocalRefreshSeq] = React.useState(0)
 
     // Schedule data state
@@ -144,6 +194,7 @@ export function createWorkspaceScheduleView(deps = {}) {
             workspaces: [],
             blocks: [],
             monthPips: {},
+            hideInternalByDefault: true,
             revision: 0,
           },
     )
@@ -154,6 +205,9 @@ export function createWorkspaceScheduleView(deps = {}) {
     const stageRef = React.useRef(null)
     const calScrollRef = React.useRef(null)
     const agendaScrollRef = React.useRef(null)
+    const popBodyRef = React.useRef(null)
+    const swatchHexInputRef = React.useRef(null)
+    const prevSwatchTargetRef = React.useRef('')
     const spanSegRef = React.useRef(null)
     const spanThumbRef = React.useRef(null)
     const colorSegRef = React.useRef(null)
@@ -162,8 +216,12 @@ export function createWorkspaceScheduleView(deps = {}) {
     const dockThumbRef = React.useRef(null)
     const gapSegRef = React.useRef(null)
     const gapThumbRef = React.useRef(null)
-    const chapterTipRef = React.useRef(null)
-    const chapterTipPosRef = React.useRef({ left: 0, top: 0 })
+    const labelSegRef = React.useRef(null)
+    const labelThumbRef = React.useRef(null)
+    const hoverTipRef = React.useRef(null)
+    const hoverTipPosRef = React.useRef({ left: 0, top: 0 })
+    const scrubTipRef = React.useRef(null)
+    const loadedEnvelopeRef = React.useRef(null)
     const reqSeqRef = React.useRef(0)
     const inFlightFetchRef = React.useRef(false)
     const detailReqSeqRef = React.useRef(0)
@@ -185,6 +243,7 @@ export function createWorkspaceScheduleView(deps = {}) {
     const popDragCleanupRef = React.useRef(null)
     const partialTimerRef = React.useRef(null)
     const orgPollTimerRef = React.useRef(null)
+    const copyTimerRef = React.useRef(null)
 
     const getStageRect = () =>
       stageRef.current && typeof stageRef.current.getBoundingClientRect === 'function'
@@ -192,7 +251,19 @@ export function createWorkspaceScheduleView(deps = {}) {
         : { left: 0, top: 0, width: 1000, height: 680 }
 
     const effectiveData = snapshot.scheduleFixture ? snapshot.scheduleFixture : scheduleData
-    const visibleDates = getVisibleDates(anchorDate, scheduleUi.span, todayIso)
+    const isWeekSpan = scheduleUi.span === 'week'
+    const isTransposed = scheduleUi.layoutMode === 'transposed'
+    const blockLabelMode = scheduleUi.blockLabelMode === 'workspace' ? 'workspace' : 'session'
+    const showMessageBadge = scheduleUi.showMessageBadge !== false
+    const hideWeekMsgTime = scheduleUi.hideWeekMsgTime !== false
+    const hiddenWeekdays = Array.isArray(scheduleUi.hiddenWeekdays) ? scheduleUi.hiddenWeekdays : []
+    const hiddenWeekdaySet = React.useMemo(() => new Set(hiddenWeekdays), [hiddenWeekdays.join(',')])
+    const tempRevealedSet = React.useMemo(() => new Set(tempRevealedDates), [tempRevealedDates.join(',')])
+
+    const visibleDates = getVisibleDates(anchorDate, scheduleUi.span, todayIso, {
+      hiddenWeekdays: isWeekSpan ? hiddenWeekdays : [],
+      tempRevealedDates: isWeekSpan ? tempRevealedDates : [],
+    })
     const visibleDatesKey = visibleDates.join(',')
     const hiddenWorkspaceIds = Array.isArray(scheduleUi.hiddenWorkspaceIds) ? scheduleUi.hiddenWorkspaceIds : []
     const visibleWorkspaces = React.useMemo(() => {
@@ -201,18 +272,25 @@ export function createWorkspaceScheduleView(deps = {}) {
         if (wid) map[wid] = false
       }
       return map
-    }, [scheduleUi.hiddenWorkspaceIds])
+    }, [hiddenWorkspaceIds.join(',')])
 
-    // Sidebar collapse: null follows stage width (<760px auto-collapses, Important #5)
+    // Effective `includeInternal` when `scheduleUi.includeInternal === null` follows Host default
+    const effectiveIncludeInternal =
+      typeof scheduleUi.includeInternal === 'boolean'
+        ? scheduleUi.includeInternal
+        : effectiveData && effectiveData.hideInternalByDefault === false
+
+    // Sidebar collapse: null follows stage width (<760px auto-collapses)
     const sideCollapsed =
       scheduleUi.sideCollapsed === null
         ? stageWidth > 0 && stageWidth < AUTO_COLLAPSE_STAGE_PX
         : scheduleUi.sideCollapsed === true
 
     useSlidingThumb(React, spanSegRef, spanThumbRef, scheduleUi.span || '3day')
-    useSlidingThumb(React, colorSegRef, colorThumbRef, scheduleUi.colorMode || 'phase')
+    useSlidingThumb(React, colorSegRef, colorThumbRef, scheduleUi.colorMode || 'workspace')
     useSlidingThumb(React, dockSegRef, dockThumbRef, scheduleUi.sideTab || 'agenda', sideCollapsed ? 'c' : 'o')
     useSlidingThumb(React, gapSegRef, gapThumbRef, String(scheduleUi.gapMinutes || 30), optionsOpen ? 'open' : 'closed')
+    useSlidingThumb(React, labelSegRef, labelThumbRef, blockLabelMode, optionsOpen ? 'open' : 'closed')
 
     const triggerGridAnim = (dir) => {
       if (!dir) return
@@ -230,10 +308,11 @@ export function createWorkspaceScheduleView(deps = {}) {
 
     const dismissDetailPopover = () => {
       setSelectedBlockId('')
+      setSelectedMsgIndex(0)
       selectedBlockAnchorRef.current = null
       setPopoverPos(null)
       setPopoverDragged(false)
-      setHoveredChapterTip(null)
+      setHoveredTip(null)
       setDetailState({ blockId: '', data: null, loading: false, error: '' })
       setOrganizeJob(null)
       orgReqSeqRef.current += 1
@@ -244,11 +323,55 @@ export function createWorkspaceScheduleView(deps = {}) {
       }
     }
 
-    // Auto-reset unlocked multi-chapter internal scroll states whenever leaving the current 1/3/7-day bucket
+    // Track DSH-OS light/dark color scheme for WCAG contrast clamping of custom hex colors
+    React.useEffect(() => {
+      if (typeof window === 'undefined' || typeof document === 'undefined') return undefined
+      const syncTheme = () => {
+        const next = detectScheduleColorTheme(stageRef.current)
+        setColorTheme((prev) => (prev === next ? prev : next))
+      }
+      syncTheme()
+      const mo = typeof MutationObserver === 'function' ? new MutationObserver(syncTheme) : null
+      if (mo) {
+        const obsOpts = {
+          attributes: true,
+          attributeFilter: ['class', 'data-theme', 'data-fm-color-scheme', 'data-fm-appearance'],
+        }
+        mo.observe(document.documentElement, obsOpts)
+        if (document.body) {
+          mo.observe(document.body, obsOpts)
+        }
+        const fmRoot =
+          (stageRef.current &&
+            typeof stageRef.current.closest === 'function' &&
+            stageRef.current.closest('.fm-root')) ||
+          (typeof document.querySelector === 'function' ? document.querySelector('.fm-root') : null)
+        if (fmRoot && fmRoot !== document.documentElement && fmRoot !== document.body) {
+          mo.observe(fmRoot, obsOpts)
+        }
+      }
+      return () => {
+        if (mo) mo.disconnect()
+      }
+    }, [])
+
+    // Auto-reset unlocked multi-card scroll & scrub highlights when leaving visible date bucket
     React.useEffect(() => {
       setUnlockedScrollIds((prev) => (Object.keys(prev).length > 0 ? {} : prev))
-      setHoveredChapterTip(null)
-    }, [visibleDatesKey, scheduleUi.span])
+      setHoveredTip(null)
+      setScrubHighlights((prev) => (Object.keys(prev).length > 0 ? {} : prev))
+    }, [visibleDatesKey, scheduleUi.span, scheduleUi.layoutMode])
+
+    // Auto-scroll detail popover to highlighted `#N` row
+    React.useEffect(() => {
+      if (!selectedBlockId || selectedMsgIndex <= 0) return
+      const body = popBodyRef.current
+      if (!body || typeof body.querySelector !== 'function') return
+      const target = body.querySelector(`[data-fm-sched-turn-idx="${selectedMsgIndex}"]`)
+      if (target && typeof target.scrollIntoView === 'function') {
+        target.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+      }
+    }, [selectedBlockId, selectedMsgIndex, detailState.data && detailState.data.turns && detailState.data.turns.length])
 
     // Cleanup Escape handler, listeners, and timers on unmount
     React.useEffect(
@@ -257,11 +380,12 @@ export function createWorkspaceScheduleView(deps = {}) {
         if (typeof popDragCleanupRef.current === 'function') popDragCleanupRef.current()
         if (partialTimerRef.current) clearTimeout(partialTimerRef.current)
         if (orgPollTimerRef.current) clearTimeout(orgPollTimerRef.current)
+        if (copyTimerRef.current) clearTimeout(copyTimerRef.current)
       },
       [],
     )
 
-    // Observe stage width so `sideCollapsed === null` auto-collapses under 760px (Important #5)
+    // Observe stage width so `sideCollapsed === null` auto-collapses under 760px
     React.useEffect(() => {
       const el = stageRef.current
       if (!el || typeof window === 'undefined') return undefined
@@ -279,13 +403,37 @@ export function createWorkspaceScheduleView(deps = {}) {
       return () => window.removeEventListener('resize', sync)
     }, [])
 
-    // Fetch Host schedule data (skipped when fixture supplied or rpc absent)
+    // Fetch Host schedule data (with zero-RPC in-window navigation cache)
+    const hostParamsKey = [
+      scheduleUi.gapMinutes,
+      scheduleUi.includeArchived ? 1 : 0,
+      scheduleUi.hideShortBlocks ? 1 : 0,
+      scheduleUi.includeSidechat ? 1 : 0,
+      scheduleUi.includeSubagent ? 1 : 0,
+      scheduleUi.includeInternal === null ? 'auto' : scheduleUi.includeInternal ? 1 : 0,
+      props.refreshToken || 0,
+      localRefreshSeq,
+    ].join('|')
+
     React.useEffect(() => {
       if (snapshot.scheduleFixture || !rpc) return undefined
       let disposed = false
       let partialAttempts = 0
       let prevSynced = -1
       const win = computeRequestWindowMs(visibleDates, miniYear, miniMonth)
+
+      // Zero-RPC in-window view switching: if the already-loaded complete envelope covers
+      // this view window with identical Host params, skip the immediate RPC (15s poll still runs).
+      const prevEnv = loadedEnvelopeRef.current
+      const coveredInWindow = Boolean(
+        prevEnv &&
+        prevEnv.paramsKey === hostParamsKey &&
+        !prevEnv.partial &&
+        win.rangeStartMs >= prevEnv.scanStartMs &&
+        win.rangeEndMs <= prevEnv.scanEndMs &&
+        win.monthStartMs >= prevEnv.scanStartMs &&
+        win.monthEndMs <= prevEnv.scanEndMs,
+      )
 
       let firstFetch = true
       const fetchOnce = () => {
@@ -322,6 +470,12 @@ export function createWorkspaceScheduleView(deps = {}) {
             setLoading(false)
             setLoadError('')
             if (res && typeof res === 'object') {
+              loadedEnvelopeRef.current = {
+                paramsKey: hostParamsKey,
+                scanStartMs: Math.min(win.rangeStartMs, win.monthStartMs),
+                scanEndMs: Math.max(win.rangeEndMs, win.monthEndMs),
+                partial: res.partial === true,
+              }
               if (res.partial !== true && stickyAgendaTargetRef.current) {
                 stickyAgendaTargetRef.current = Object.assign({}, stickyAgendaTargetRef.current, {
                   settleOnNextLayout: true,
@@ -336,8 +490,6 @@ export function createWorkspaceScheduleView(deps = {}) {
                   partialAttempts = 0
                 } else {
                   partialAttempts += 1
-                  // Back off gently while a large session finishes background migration so
-                  // we keep polling until completion without hammering the Host.
                   nextDelayMs = Math.min(PARTIAL_STALLED_MAX_MS, PARTIAL_CONTINUE_MS * (partialAttempts + 1))
                 }
                 if (partialTimerRef.current) clearTimeout(partialTimerRef.current)
@@ -357,7 +509,9 @@ export function createWorkspaceScheduleView(deps = {}) {
           })
       }
 
-      fetchOnce()
+      if (!coveredInWindow) {
+        fetchOnce()
+      }
 
       const timer =
         typeof setInterval === 'function'
@@ -377,21 +531,30 @@ export function createWorkspaceScheduleView(deps = {}) {
         }
         if (timer) clearInterval(timer)
       }
-    }, [
-      visibleDatesKey,
-      miniYear,
-      miniMonth,
-      scheduleUi.gapMinutes,
-      scheduleUi.includeArchived,
-      scheduleUi.hideShortBlocks,
-      scheduleUi.includeSidechat,
-      scheduleUi.includeSubagent,
-      scheduleUi.includeInternal,
-      props.refreshToken,
-      localRefreshSeq,
-    ])
+    }, [visibleDatesKey, miniYear, miniMonth, hostParamsKey])
 
-    // Scroll sidebar agenda cleanly to target date (exact grp.offsetTop + optional subOffset, 0px flush seam)
+    // Sync custom color hex draft whenever swatch popover opens or target color changes
+    const allWorkspaces = Array.isArray(effectiveData.workspaces) ? effectiveData.workspaces : []
+    const wsByIdForSwatch = React.useMemo(() => new Map(allWorkspaces.map((w) => [w.id, w])), [allWorkspaces])
+    const activeSwatchWs = swatchOpenFor ? wsByIdForSwatch.get(swatchOpenFor) || null : null
+    const activeSwatchPreview = activeSwatchWs
+      ? resolveWsColorCss(activeSwatchWs, scheduleUi.wsColorMap, colorTheme).hexPreview
+      : ''
+
+    React.useEffect(() => {
+      const targetChanged = prevSwatchTargetRef.current !== swatchOpenFor
+      prevSwatchTargetRef.current = swatchOpenFor
+      const isFocused =
+        typeof document !== 'undefined' &&
+        swatchHexInputRef.current !== null &&
+        document.activeElement === swatchHexInputRef.current
+      if (targetChanged || !isFocused) {
+        setSwatchHexDraft(activeSwatchPreview)
+        setSwatchHexInvalid(false)
+      }
+    }, [swatchOpenFor, activeSwatchPreview])
+
+    // Scroll sidebar agenda cleanly to target date
     const scrollAgendaToDate = (iso, { subOffset = 0, guardMs = 240 } = {}) => {
       const el = agendaScrollRef.current
       if (!el || typeof el.querySelector !== 'function') return false
@@ -441,8 +604,17 @@ export function createWorkspaceScheduleView(deps = {}) {
     }
 
     // Focus a date (from mini-month, toolbar nav, or day header)
-    const navigateToDate = (iso, { syncAgenda = true, fadeIfSameWindow = false } = {}) => {
+    const navigateToDate = (iso, { syncAgenda = true, fadeIfSameWindow = false, allowReveal = true } = {}) => {
       dismissDetailPopover()
+      const nextTemp = resolveNextTempRevealedDates({
+        current: tempRevealedDates,
+        anchorDate,
+        targetIso: iso,
+        span: scheduleUi.span,
+        hiddenWeekdays: hiddenWeekdaySet,
+        allowReveal,
+      })
+      setTempRevealedDates(nextTemp)
       if (!visibleDates.includes(iso)) {
         const lastVisible = visibleDates[visibleDates.length - 1] || ''
         triggerGridAnim(iso > lastVisible ? 'next' : 'prev')
@@ -451,6 +623,9 @@ export function createWorkspaceScheduleView(deps = {}) {
       }
       setFocusedDate(iso)
       setAnchorDate(scheduleUi.span === '3day' ? get3DayBucketEnd(iso, todayIso) : iso)
+      if (isTransposed) {
+        setTpScrollTarget((prev) => ({ seq: (prev ? prev.seq : 0) + 1, dayIso: iso }))
+      }
       const ym = isoYearMonth(iso)
       const curTotal = miniYear * 12 + miniMonth
       const nextTotal = ym.year * 12 + ym.month0
@@ -465,9 +640,13 @@ export function createWorkspaceScheduleView(deps = {}) {
       const delta = scheduleUi.span === 'day' ? dir : scheduleUi.span === 'week' ? dir * 7 : dir * 3
       const next = shiftIsoDate(anchorDate, delta)
       const nextAnchor = scheduleUi.span === '3day' ? get3DayBucketEnd(next, todayIso) : next
-      const nextDates = getVisibleDates(nextAnchor, scheduleUi.span, todayIso)
+      const nextDates = getVisibleDates(nextAnchor, scheduleUi.span, todayIso, {
+        hiddenWeekdays: isWeekSpan ? hiddenWeekdays : [],
+        tempRevealedDates: [],
+      })
       const nextFocus = dir > 0 ? nextDates[0] : nextDates[nextDates.length - 1]
       dismissDetailPopover()
+      setTempRevealedDates([])
       triggerGridAnim(dir > 0 ? 'next' : 'prev')
       setAnchorDate(nextAnchor)
       setFocusedDate(nextFocus)
@@ -496,8 +675,8 @@ export function createWorkspaceScheduleView(deps = {}) {
     }
 
     const allBlocks = Array.isArray(effectiveData.blocks) ? effectiveData.blocks : []
-    const workspaces = Array.isArray(effectiveData.workspaces) ? effectiveData.workspaces : []
-    const wsById = new Map(workspaces.map((w) => [w.id, w]))
+    const workspaces = allWorkspaces
+    const wsById = wsByIdForSwatch
 
     const baseFilters = {
       visibleDates,
@@ -508,12 +687,28 @@ export function createWorkspaceScheduleView(deps = {}) {
       query,
     }
 
-    // Active workspaces in visible window computed STRICTLY BEFORE workspace checkbox filtering (Review Focus #3)
+    // Active workspaces in visible window computed STRICTLY BEFORE workspace checkbox filtering
     const activeWorkspaceIds = getActiveWorkspaceIdsInWindow(allBlocks, baseFilters)
 
     // Visible blocks in current day / 3-day / week window
     const windowBlocks = filterScheduleBlocks(allBlocks, baseFilters)
     const windowStats = computeDurationStats(windowBlocks)
+
+    // Filtered Mini-Month pips strictly aligned with active workspace/phase/search/archive/short filters
+    const filteredMonthPips = React.useMemo(() => {
+      if (allBlocks.length > 0) {
+        return buildFilteredMonthPips(allBlocks, baseFilters)
+      }
+      return effectiveData.monthPips || {}
+    }, [
+      allBlocks,
+      effectiveData.monthPips,
+      visibleWorkspaces,
+      visiblePhases,
+      scheduleUi.includeArchived,
+      scheduleUi.hideShortBlocks,
+      query,
+    ])
 
     // Per-workspace net duration in current window (for Filter pane labels)
     const wsBlocksById = new Map()
@@ -536,8 +731,7 @@ export function createWorkspaceScheduleView(deps = {}) {
       phaseCountsByType.set(pt, (phaseCountsByType.get(pt) || 0) + 1)
     }
 
-    // Agenda list covers buffered range (-21d .. +35d around miniMonth) union visibleDates so
-    // scrolling downward across month-end always reaches next month's 1st cleanly without hitting bottom.
+    // Agenda list covers buffered range (-21d .. +35d around miniMonth) union visibleDates
     const agendaDates = getAgendaDates(miniYear, miniMonth, visibleDates)
     const agendaDatesKey = `${agendaDates[0] || ''}:${agendaDates[agendaDates.length - 1] || ''}`
 
@@ -554,9 +748,8 @@ export function createWorkspaceScheduleView(deps = {}) {
       list.sort((a, b) => a.startMin - b.startMin || a.endMin - b.endMin)
     }
 
-    // Flush deferred agenda scroll synchronously before paint after React commits month/tab changes,
-    // and re-pin the programmatic target date once async RPC blocks arrive for the new month.
-    const agendaLayoutKey = `${agendaDatesKey}|${Number(effectiveData.revision) || 0}|${agendaFilteredBlocks.length}`
+    // Flush deferred agenda scroll synchronously before paint after React commits month/tab changes
+    const agendaLayoutKey = `${agendaDatesKey}|${Number(effectiveData.revision) || 0}|${agendaFilteredBlocks.length}|${scheduleUi.agendaGranularity || 'block'}`
     const useIsoLayoutEffect = React.useLayoutEffect || React.useEffect
     useIsoLayoutEffect(() => {
       if (scheduleUi.sideTab !== 'agenda') return
@@ -583,7 +776,7 @@ export function createWorkspaceScheduleView(deps = {}) {
     const totalHours = endHour - startHour
     const gridHeightPx = totalHours * SCHEDULE_PX_PER_HOUR
 
-    // Re-bind selectedBlock cleanly across raw->phase or gapMinutes id changes (Important #3)
+    // Re-bind selectedBlock cleanly across raw->phase or gapMinutes id changes
     const anchor = selectedBlockAnchorRef.current
     const selectedBlock = selectedBlockId
       ? allBlocks.find((b) => b.id === selectedBlockId) ||
@@ -595,8 +788,12 @@ export function createWorkspaceScheduleView(deps = {}) {
       : null
     const effectiveSelectedId = selectedBlock ? selectedBlock.id : ''
 
-    // Register Escape handler in strict priority order (uses live effectiveSelectedId so dangling id never swallows Esc)
+    // Register Escape handler in strict priority order
     currentEscapeHandler = () => {
+      if (settingsOpen) {
+        setSettingsOpen(false)
+        return true
+      }
       if (optionsOpen || sortOpen || swatchOpenFor) {
         setOptionsOpen(false)
         setSortOpen(false)
@@ -610,37 +807,47 @@ export function createWorkspaceScheduleView(deps = {}) {
       return false
     }
 
-    // Open directional detail popover & fetch on-demand turn details
-    const openBlockDetail = (block, ev, overrideRect = null) => {
+    const openPrimarySession = (block, msgIndex = 0) => {
       if (!block) return
-      const tsNow = nowFn()
-      if (lastBlockClickRef.current.id === block.id && tsNow - lastBlockClickRef.current.ts < DOUBLE_CLICK_MS) {
-        lastBlockClickRef.current = { id: '', ts: 0 }
-        if (block.isSidechat && onOpenSidechat) {
-          onOpenSidechat({
-            sessionId: block.sessionId,
-            parentSessionId: (block.forkInfo && block.forkInfo.parentSessionId) || '',
-            workspacePath: block.workspacePath,
-            title: block.sessionTitle || block.title,
-          })
-          return
-        }
-        if (block.isSubagent && onOpenSubagent) {
-          onOpenSubagent(block.sessionId)
-          return
-        }
-        if (onJumpToSessionTurn) {
-          onJumpToSessionTurn({
-            workspacePath: block.workspacePath,
-            sessionId: block.sessionId,
-            targetTurn: block.firstTurn || 1,
-            targetSeq: block.firstSeq || block.startSeq || 0,
-            expandToFull: false,
-          })
-          return
-        }
+      if (block.isSidechat && onOpenSidechat) {
+        onOpenSidechat({
+          sessionId: block.sessionId,
+          parentSessionId: (block.forkInfo && block.forkInfo.parentSessionId) || '',
+          workspacePath: block.workspacePath,
+          title: block.sessionTitle || block.title,
+        })
+        return
       }
-      lastBlockClickRef.current = { id: block.id, ts: tsNow }
+      if (block.isSubagent && onOpenSubagent) {
+        onOpenSubagent(block.sessionId)
+        return
+      }
+      if (onJumpToSessionTurn) {
+        const idxNum = Math.max(0, Math.floor(Number(msgIndex) || 0))
+        const msgs = Array.isArray(block.messages) ? block.messages : []
+        const targetMsg = idxNum > 0 ? msgs.find((m, i) => (m && (m.index || i + 1)) === idxNum) || null : null
+        onJumpToSessionTurn({
+          workspacePath: block.workspacePath,
+          sessionId: block.sessionId,
+          targetTurn: (targetMsg && targetMsg.turn) || block.firstTurn || 1,
+          targetSeq: (targetMsg && (targetMsg.seq || targetMsg.startSeq)) || block.firstSeq || block.startSeq || 0,
+          expandToFull: false,
+        })
+      }
+    }
+
+    // Open directional detail popover & fetch on-demand turn details
+    const openBlockDetail = (block, ev, overrideRect = null, msgIndex = 0) => {
+      if (!block) return
+      const normMsgIdx = Math.max(0, Math.floor(Number(msgIndex) || 0))
+      const clickKey = `${block.id}#${normMsgIdx}`
+      const tsNow = nowFn()
+      if (lastBlockClickRef.current.id === clickKey && tsNow - lastBlockClickRef.current.ts < DOUBLE_CLICK_MS) {
+        lastBlockClickRef.current = { id: '', ts: 0 }
+        openPrimarySession(block, normMsgIdx)
+        return
+      }
+      lastBlockClickRef.current = { id: clickKey, ts: tsNow }
 
       if (onFocusWorkspace && block.workspaceId) {
         const ws = wsById.get(block.workspaceId) || {
@@ -675,9 +882,10 @@ export function createWorkspaceScheduleView(deps = {}) {
       orgReqSeqRef.current += 1
       selectedBlockAnchorRef.current = { sessionId: block.sessionId, startSeq: block.startSeq, endSeq: block.endSeq }
       setSelectedBlockId(block.id)
+      setSelectedMsgIndex(Math.max(0, Math.floor(Number(msgIndex) || 0)))
       setPopoverPos(pos)
       setPopoverDragged(false)
-      setHoveredChapterTip(null)
+      setHoveredTip(null)
       setOrganizeJob(null)
 
       if (!rpc) {
@@ -725,15 +933,11 @@ export function createWorkspaceScheduleView(deps = {}) {
               scheduleOrganizePoll(block.sessionId, statusOrgSeq)
             }
           })
-          .catch((err) => {
-            if (typeof console !== 'undefined' && typeof console.warn === 'function') {
-              console.warn('[workspace-schedule] organize status reconnect failed', err)
-            }
-          })
+          .catch(() => {})
       }
     }
 
-    // Pointer drag for anchored detail popover (auto-hides caret, suppresses release click, full cleanup)
+    // Pointer drag for anchored detail popover
     const handlePopoverDragStart = (ev) => {
       if (!ev || ev.button !== 0 || !popoverPos || typeof window === 'undefined') return
       if (typeof popDragCleanupRef.current === 'function') popDragCleanupRef.current()
@@ -793,6 +997,7 @@ export function createWorkspaceScheduleView(deps = {}) {
             if (j.status === 'running') {
               orgPollTimerRef.current = setTimeout(pollStatus, 800)
             } else if (j.status === 'done' && j.addedCount > 0) {
+              loadedEnvelopeRef.current = null
               setLocalRefreshSeq((n) => n + 1)
             }
           })
@@ -815,9 +1020,6 @@ export function createWorkspaceScheduleView(deps = {}) {
       orgPollTimerRef.current = setTimeout(pollStatus, 800)
     }
 
-    // On-demand chaptering inside detail popover (guarded with monotonic orgReqSeqRef).
-    // Delegates cross-month existing-phase detection to Host SQLite via `scope: 'full-unorganized'`
-    // so earlier-month phases outside the visible schedule window are never accidentally wiped.
     const startOrganizePhases = (block, detail) => {
       if (!rpc || !block || block.isSidechat || block.isSubagent) return
       const orgSeq = orgReqSeqRef.current + 1
@@ -846,7 +1048,10 @@ export function createWorkspaceScheduleView(deps = {}) {
           }
           if (job && job.status !== 'running') {
             setOrganizeJob(job)
-            if (job.addedCount > 0) setLocalRefreshSeq((n) => n + 1)
+            if (job.addedCount > 0) {
+              loadedEnvelopeRef.current = null
+              setLocalRefreshSeq((n) => n + 1)
+            }
             return
           }
           scheduleOrganizePoll(block.sessionId, orgSeq)
@@ -908,7 +1113,7 @@ export function createWorkspaceScheduleView(deps = {}) {
         })
     }
 
-    // Agenda scroll sync: updates focusedDate; only changes anchorDate when leaving visibleDates; auto-closes detail popover!
+    // Agenda scroll sync: updates focusedDate, temporarily reveals hidden weekday if it has activity
     const handleAgendaScroll = (ev) => {
       if (nowFn() < programmaticAgendaScrollUntilRef.current) return
       stickyAgendaTargetRef.current = null
@@ -934,6 +1139,18 @@ export function createWorkspaceScheduleView(deps = {}) {
       if (topIso === focusedDate && !monthChanged) return
       dismissDetailPopover()
       if (topIso !== focusedDate) setFocusedDate(topIso)
+      const dayHasActivity = (agendaBlocksByDate.get(topIso) || []).length > 0
+      const nextTemp = resolveNextTempRevealedDates({
+        current: tempRevealedDates,
+        anchorDate,
+        targetIso: topIso,
+        span: scheduleUi.span,
+        hiddenWeekdays: hiddenWeekdaySet,
+        allowReveal: dayHasActivity,
+      })
+      if (nextTemp.join(',') !== tempRevealedDates.join(',')) {
+        setTempRevealedDates(nextTemp)
+      }
       if (!visibleDates.includes(topIso)) {
         const lastVisible = visibleDates[visibleDates.length - 1] || ''
         triggerGridAnim(topIso > lastVisible ? 'next' : 'prev')
@@ -949,11 +1166,63 @@ export function createWorkspaceScheduleView(deps = {}) {
       }
     }
 
-    // Manual right-grid scroll auto-closes detail popover & hover tooltip (guarded against programmatic scroll)
     const handleGridScroll = () => {
-      if (hoveredChapterTip) setHoveredChapterTip(null)
+      if (hoveredTip) setHoveredTip(null)
       if (nowFn() < programmaticGridScrollUntilRef.current) return
       if (effectiveSelectedId) dismissDetailPopover()
+    }
+
+    // Hover Tooltip helpers (zero React re-renders on mousemove!)
+    const enterMsgTooltip = (block, msg, ev) => {
+      if (!block || !ev) return
+      const pos = computeHoverTooltipPosition(ev.clientX, ev.clientY, getStageRect())
+      hoverTipPosRef.current = pos
+      setHoveredTip({ kind: 'msg', block, msg: msg || makeFallbackMessage(block), left: pos.left, top: pos.top })
+    }
+
+    const enterChapterTooltip = (ch, ev) => {
+      if (!ch || !ev) return
+      const pos = computeHoverTooltipPosition(ev.clientX, ev.clientY, getStageRect())
+      hoverTipPosRef.current = pos
+      setHoveredTip({ kind: 'chapter', block: ch, left: pos.left, top: pos.top })
+    }
+
+    const moveHoverTooltip = (ev) => {
+      if (!ev) return
+      const pos = computeHoverTooltipPosition(ev.clientX, ev.clientY, getStageRect())
+      hoverTipPosRef.current = pos
+      const tipEl = hoverTipRef.current
+      if (tipEl && tipEl.style) {
+        tipEl.style.left = `${pos.left}px`
+        tipEl.style.top = `${pos.top}px`
+      }
+    }
+
+    const clearHoverTooltip = () => setHoveredTip(null)
+
+    const toggleWeekdayHidden = (dow) => {
+      const set = new Set(hiddenWeekdays)
+      if (set.has(dow)) {
+        set.delete(dow)
+      } else {
+        if (set.size >= 6) return // Always preserve >= 1 visible weekday
+        set.add(dow)
+      }
+      const nextHidden = Array.from(set).sort((a, b) => a - b)
+      setTempRevealedDates((prev) => prev.filter((iso) => set.has(getWeekdayOfIso(iso))))
+      patchUi({ hiddenWeekdays: nextHidden })
+    }
+
+    const rehideTempDate = (iso) => {
+      const nextTemp = tempRevealedDates.filter((d) => d !== iso)
+      setTempRevealedDates(nextTemp)
+      if (focusedDate === iso) {
+        const nextDates = getVisibleDates(anchorDate, scheduleUi.span, todayIso, {
+          hiddenWeekdays: isWeekSpan ? hiddenWeekdays : [],
+          tempRevealedDates: nextTemp,
+        })
+        setFocusedDate(findNearestVisibleDate(iso, nextDates))
+      }
     }
 
     // Net duration tooltip (parallel overlap ONLY in tooltip, never inline!)
@@ -972,16 +1241,19 @@ export function createWorkspaceScheduleView(deps = {}) {
     const sidebarEl = renderScheduleSidebar({
       h,
       collapsed: sideCollapsed,
+      colorTheme,
       miniYear,
       miniMonth,
       miniAnim,
       todayIso,
       focusedDate,
       visibleDates,
-      monthPips: effectiveData.monthPips || {},
+      monthPips: filteredMonthPips,
       agendaDates,
       agendaBlocksByDate,
       selectedBlockId: effectiveSelectedId,
+      selectedMsgIndex,
+      query,
       workspaces,
       activeWorkspaceIds,
       wsDurationById,
@@ -992,28 +1264,58 @@ export function createWorkspaceScheduleView(deps = {}) {
       sortOpen,
       swatchOpenFor,
       swatchAnchorTop,
+      swatchHexDraft,
+      swatchHexInvalid,
+      swatchHexInputRef,
       agendaScrollRef,
       dockSegRef,
       dockThumbRef,
       onMiniPrev: () => stepMiniMonth(-1),
       onMiniNext: () => stepMiniMonth(1),
-      onSelectMiniDate: (iso) => navigateToDate(iso, { syncAgenda: true }),
+      onSelectMiniDate: (iso) => navigateToDate(iso, { syncAgenda: true, allowReveal: true }),
       onAgendaScroll: handleAgendaScroll,
-      onSelectAgendaBlock: (block, ev) => {
+      onSelectAgendaBlock: (block, ev, msgIdx = 0) => {
         stickyAgendaTargetRef.current = null
         setFocusedDate(block.date)
+        const nextTemp = resolveNextTempRevealedDates({
+          current: tempRevealedDates,
+          anchorDate,
+          targetIso: block.date,
+          span: scheduleUi.span,
+          hiddenWeekdays: hiddenWeekdaySet,
+          allowReveal: true,
+        })
+        if (nextTemp.join(',') !== tempRevealedDates.join(',')) {
+          setTempRevealedDates(nextTemp)
+        }
         if (!visibleDates.includes(block.date)) {
           const lastVisible = visibleDates[visibleDates.length - 1] || ''
           triggerGridAnim(block.date > lastVisible ? 'next' : 'prev')
           setAnchorDate(scheduleUi.span === '3day' ? get3DayBucketEnd(block.date, todayIso) : block.date)
         }
-        // Sync-scroll right grid to highlight the target block (guarded against auto-close),
-        // while anchoring the detail popover directly beside the clicked left-sidebar Agenda item!
-        const gridEl = calScrollRef.current
-        if (gridEl) {
-          const blockTopPx = ((Math.max(startHour * 60, block.startMin) - startHour * 60) / 60) * SCHEDULE_PX_PER_HOUR
-          programmaticGridScrollUntilRef.current = nowFn() + 450
-          if (typeof gridEl.scrollTop === 'number') gridEl.scrollTop = Math.max(0, blockTopPx - 80)
+        if (isTransposed) {
+          setCollapsedDays((prev) => {
+            if (!prev[block.date]) return prev
+            const next = Object.assign({}, prev)
+            delete next[block.date]
+            return next
+          })
+          if (msgIdx > 0 && (block.messages || []).length >= 2) {
+            setExpandedBlocks((prev) => (prev[block.id] ? prev : Object.assign({}, prev, { [block.id]: true })))
+          }
+          setTpScrollTarget((prev) => ({
+            seq: (prev ? prev.seq : 0) + 1,
+            dayIso: block.date,
+            blockId: block.id,
+            msgIdx,
+          }))
+        } else {
+          const gridEl = calScrollRef.current
+          if (gridEl) {
+            const blockTopPx = ((Math.max(startHour * 60, block.startMin) - startHour * 60) / 60) * SCHEDULE_PX_PER_HOUR
+            programmaticGridScrollUntilRef.current = nowFn() + 450
+            if (typeof gridEl.scrollTop === 'number') gridEl.scrollTop = Math.max(0, blockTopPx - 80)
+          }
         }
         const stageRect = getStageRect()
         const agendaRect =
@@ -1025,12 +1327,14 @@ export function createWorkspaceScheduleView(deps = {}) {
                 top: stageRect.top + 220,
                 bottom: stageRect.top + 266,
               }
-        openBlockDetail(block, ev, agendaRect)
+        openBlockDetail(block, ev, agendaRect, msgIdx)
       },
       onSetSideTab: (tab) => {
         if (tab === 'agenda') pendingAgendaScrollRef.current = { iso: focusedDate, subOffset: 0, guardMs: 240 }
         patchUi({ sideTab: tab })
       },
+      onToggleAgendaGranularity: () =>
+        patchUi({ agendaGranularity: scheduleUi.agendaGranularity === 'message' ? 'block' : 'message' }),
       onToggleWsSection: () => patchUi({ wsSectionCollapsed: !scheduleUi.wsSectionCollapsed }),
       onTogglePhaseSection: () => patchUi({ phaseSectionCollapsed: !scheduleUi.phaseSectionCollapsed }),
       onToggleSortOpen: () => {
@@ -1087,14 +1391,52 @@ export function createWorkspaceScheduleView(deps = {}) {
           const btnR = ev.currentTarget.getBoundingClientRect()
           const stR = stageRef.current.getBoundingClientRect()
           const relY = btnR.bottom - stR.top + 4
-          setSwatchAnchorTop(Math.max(12, Math.min(Math.max(40, stR.height - 96), relY)))
+          setSwatchAnchorTop(Math.max(12, Math.min(Math.max(40, stR.height - 230), relY)))
         }
         setSwatchOpenFor(wsId)
       },
-      onPickWorkspaceSwatch: (wsId, swatchKey) => {
-        const nextMap = Object.assign({}, scheduleUi.wsColorMap || {}, { [wsId]: swatchKey })
+      onPickWorkspaceSwatch: (wsId, colorVal, opts = {}) => {
+        const nextMap = Object.assign({}, scheduleUi.wsColorMap || {}, { [wsId]: colorVal })
+        patchUi({ wsColorMap: nextMap })
+        if (!opts || !opts.keepOpen) setSwatchOpenFor('')
+      },
+      onResetWorkspaceSwatch: (wsId) => {
+        const nextMap = Object.assign({}, scheduleUi.wsColorMap || {})
+        delete nextMap[wsId]
         patchUi({ wsColorMap: nextMap })
         setSwatchOpenFor('')
+      },
+      onSwatchHexDraftChange: (val, invalid) => {
+        setSwatchHexDraft(val)
+        setSwatchHexInvalid(Boolean(invalid))
+      },
+      onSwatchHexDraftBlur: (wsId, fallbackHex) => {
+        const hex = normalizeCustomHexColor(swatchHexDraft)
+        if (hex) {
+          setSwatchHexDraft(hex)
+          setSwatchHexInvalid(false)
+          if (hex !== fallbackHex) {
+            const nextMap = Object.assign({}, scheduleUi.wsColorMap || {}, { [wsId]: hex })
+            patchUi({ wsColorMap: nextMap })
+          }
+        } else {
+          setSwatchHexDraft(fallbackHex)
+          setSwatchHexInvalid(false)
+        }
+      },
+      onSwatchHexDraftEnter: (wsId, fallbackHex) => {
+        const hex = normalizeCustomHexColor(swatchHexDraft)
+        if (hex) {
+          setSwatchHexDraft(hex)
+          setSwatchHexInvalid(false)
+          if (hex !== fallbackHex) {
+            const nextMap = Object.assign({}, scheduleUi.wsColorMap || {}, { [wsId]: hex })
+            patchUi({ wsColorMap: nextMap })
+          }
+          setSwatchOpenFor('')
+        } else {
+          setSwatchHexInvalid(true)
+        }
       },
       onTogglePhaseType: (phaseKey) => {
         setVisiblePhases((prev) => {
@@ -1105,6 +1447,9 @@ export function createWorkspaceScheduleView(deps = {}) {
     })
 
     // 3-Group Floating Glass Toolbar
+    const visibleWeekCount = Math.max(1, 7 - hiddenWeekdays.length)
+    const isWorkweekActive = hiddenWeekdays.length === 2 && hiddenWeekdaySet.has(0) && hiddenWeekdaySet.has(6)
+
     const toolbarEl = h(
       'div',
       { className: 'fm-sched-bar' },
@@ -1162,6 +1507,24 @@ export function createWorkspaceScheduleView(deps = {}) {
           ),
         ),
         h('div', { className: 'fm-sched-range-title' }, formatRangeTitle(visibleDates)),
+        isWeekSpan && hiddenWeekdays.length > 0
+          ? h(
+              'button',
+              {
+                type: 'button',
+                className: 'fm-sched-wk-pill',
+                'data-fm-sched-action': 'open-weekday-filter',
+                title: `周视图已隐藏 ${hiddenWeekdays.length} 天，点击调整`,
+                onClick: (ev) => {
+                  if (ev && ev.stopPropagation) ev.stopPropagation()
+                  setSortOpen(false)
+                  setSwatchOpenFor('')
+                  setOptionsOpen((v) => !v)
+                },
+              },
+              `${visibleWeekCount}天`,
+            )
+          : null,
         h(
           'div',
           { className: 'fm-sched-net-stat', title: netTooltip },
@@ -1178,7 +1541,7 @@ export function createWorkspaceScheduleView(deps = {}) {
             )
           : null,
       ),
-      // Center group: [ 日 | 三天 | 周 ]
+      // Center group: [ 日 | 三天 | 周 ] + Transposed layout toggle (⇄)
       h(
         'div',
         { className: 'fm-sched-bar-center' },
@@ -1200,6 +1563,7 @@ export function createWorkspaceScheduleView(deps = {}) {
                 'data-fm-sched-span': item.key,
                 onClick: () => {
                   dismissDetailPopover()
+                  setTempRevealedDates([])
                   if (item.key !== scheduleUi.span) triggerGridAnim('fade')
                   const nextAnchor = item.key === '3day' ? get3DayBucketEnd(focusedDate, todayIso) : focusedDate
                   setAnchorDate(nextAnchor)
@@ -1209,6 +1573,23 @@ export function createWorkspaceScheduleView(deps = {}) {
               item.label,
             ),
           ),
+        ),
+        h(
+          'button',
+          {
+            type: 'button',
+            className: `fm-sched-icon-btn${isTransposed ? ' on' : ''}`,
+            'data-fm-sched-action': 'toggle-layout',
+            title: isTransposed ? '切换回标准竖向时间网格' : '切换到横向转置瀑布流视图',
+            'aria-label': isTransposed ? '切换回标准竖向时间网格' : '切换到横向转置瀑布流视图',
+            'aria-pressed': String(isTransposed),
+            onClick: () => {
+              dismissDetailPopover()
+              triggerGridAnim('fade')
+              patchUi({ layoutMode: isTransposed ? 'vertical' : 'transposed' })
+            },
+          },
+          renderScheduleIcon(h, 'transpose', 14),
         ),
       ),
       // Right group: Search + [ 阶段色 | 工作区 ] + Options
@@ -1222,7 +1603,7 @@ export function createWorkspaceScheduleView(deps = {}) {
           h('input', {
             type: 'search',
             className: 'fm-sched-search',
-            placeholder: '搜索标题、会话或工作区…',
+            placeholder: '搜索消息、标题、会话或工作区…',
             value: queryDraft,
             onCompositionStart: () => {
               composingRef.current = true
@@ -1293,6 +1674,7 @@ export function createWorkspaceScheduleView(deps = {}) {
                   className: 'fm-sched-opts-pop',
                   onClick: (ev) => ev && ev.stopPropagation && ev.stopPropagation(),
                 },
+                // Silent gap
                 h(
                   'div',
                   null,
@@ -1315,18 +1697,117 @@ export function createWorkspaceScheduleView(deps = {}) {
                     ),
                   ),
                 ),
+                // Default Block Label
+                h(
+                  'div',
+                  null,
+                  h('div', { className: 'fm-sched-opts-title' }, '时间块默认标签'),
+                  h(
+                    'div',
+                    { ref: labelSegRef, className: 'fm-sched-glass-seg compact' },
+                    h('span', { ref: labelThumbRef, className: 'fm-sched-seg-thumb', 'aria-hidden': 'true' }),
+                    [
+                      { key: 'session', label: '会话标题' },
+                      { key: 'workspace', label: '工作区' },
+                    ].map((opt) =>
+                      h(
+                        'button',
+                        {
+                          key: opt.key,
+                          type: 'button',
+                          className: blockLabelMode === opt.key ? 'on' : '',
+                          'data-fm-sched-label-mode': opt.key,
+                          onClick: () => patchUi({ blockLabelMode: opt.key }),
+                        },
+                        opt.label,
+                      ),
+                    ),
+                  ),
+                ),
+                // Week view weekday filter
+                h(
+                  'div',
+                  null,
+                  h(
+                    'div',
+                    { className: 'fm-sched-opts-title-row' },
+                    h('span', { className: 'fm-sched-opts-title' }, '周视图显示星期'),
+                    h(
+                      'div',
+                      { className: 'fm-sched-wk-presets' },
+                      h(
+                        'button',
+                        {
+                          type: 'button',
+                          className: `fm-sched-side-micro-btn${isWorkweekActive ? ' on' : ''}`,
+                          'data-fm-sched-action': 'wk-preset-workweek',
+                          onClick: () => {
+                            setTempRevealedDates([])
+                            patchUi({ hiddenWeekdays: isWorkweekActive ? [] : [0, 6] })
+                          },
+                        },
+                        '5天工作日',
+                      ),
+                      hiddenWeekdays.length > 0
+                        ? h(
+                            'button',
+                            {
+                              type: 'button',
+                              className: 'fm-sched-side-link-btn',
+                              'data-fm-sched-action': 'wk-preset-all',
+                              onClick: () => {
+                                setTempRevealedDates([])
+                                patchUi({ hiddenWeekdays: [] })
+                              },
+                            },
+                            '全部恢复',
+                          )
+                        : null,
+                    ),
+                  ),
+                  h(
+                    'div',
+                    { className: 'fm-sched-wk-grid' },
+                    WEEKDAY_TOGGLE_ORDER.map((item) => {
+                      const visible = !hiddenWeekdaySet.has(item.dow)
+                      const disabled = visible && hiddenWeekdays.length >= 6
+                      return h(
+                        'button',
+                        {
+                          key: item.dow,
+                          type: 'button',
+                          className: `fm-sched-wk-btn${visible ? ' on' : ''}`,
+                          disabled,
+                          'data-fm-sched-dow': String(item.dow),
+                          onClick: () => toggleWeekdayHidden(item.dow),
+                        },
+                        item.label,
+                      )
+                    }),
+                  ),
+                ),
+                // Display & filter checkboxes
                 h(
                   'div',
                   null,
                   h('div', { className: 'fm-sched-opts-title' }, '显示与过滤'),
                   [
-                    { key: 'includeArchived', label: '显示已归档会话' },
-                    { key: 'hideShortBlocks', label: '隐藏极短对话（1轮≤2分）' },
-                    { key: 'showTurnBadge', label: '卡片显示轮数徽章' },
-                    { key: 'includeSidechat', label: '包含顺便问（Sidechat）' },
-                    { key: 'includeSubagent', label: '包含子智能体' },
-                    { key: 'includeInternal', label: '包含内部 Agent 会话' },
-                    { key: 'showNight', label: '显示 00:00–24:00 全天' },
+                    { key: 'includeArchived', label: '显示已归档会话', val: scheduleUi.includeArchived !== false },
+                    {
+                      key: 'hideShortBlocks',
+                      label: '隐藏极短对话（1轮≤2分）',
+                      val: scheduleUi.hideShortBlocks === true,
+                    },
+                    { key: 'showMessageBadge', label: '卡片显示消息/章节条数徽章', val: showMessageBadge },
+                    { key: 'hideWeekMsgTime', label: '周视图隐藏卡片消息时间', val: hideWeekMsgTime },
+                    {
+                      key: 'includeSidechat',
+                      label: '包含顺便问（Sidechat）',
+                      val: scheduleUi.includeSidechat === true,
+                    },
+                    { key: 'includeSubagent', label: '包含子智能体', val: scheduleUi.includeSubagent === true },
+                    { key: 'includeInternal', label: '包含内部 Agent 会话', val: effectiveIncludeInternal },
+                    { key: 'showNight', label: '显示 00:00–24:00 全天', val: scheduleUi.showNight === true },
                   ].map((opt) =>
                     h(
                       'label',
@@ -1334,12 +1815,33 @@ export function createWorkspaceScheduleView(deps = {}) {
                       h('span', null, opt.label),
                       h('input', {
                         type: 'checkbox',
-                        checked: Boolean(scheduleUi[opt.key]),
-                        onChange: () => patchUi({ [opt.key]: !scheduleUi[opt.key] }),
+                        checked: Boolean(opt.val),
+                        onChange: () => patchUi({ [opt.key]: !opt.val }),
                       }),
                     ),
                   ),
                 ),
+                // Shortcut to Host-level permanent exclusion & cache settings modal
+                rpc
+                  ? h(
+                      'div',
+                      { className: 'fm-sched-opts-foot' },
+                      h(
+                        'button',
+                        {
+                          type: 'button',
+                          className: 'fm-sched-btn fm-sched-btn-soft fm-sched-opts-settings-btn',
+                          'data-fm-sched-action': 'open-settings-modal',
+                          onClick: () => {
+                            setOptionsOpen(false)
+                            setSettingsOpen(true)
+                          },
+                        },
+                        renderScheduleIcon(h, 'settings', 12),
+                        h('span', null, '永久排除规则与索引缓存…'),
+                      ),
+                    )
+                  : null,
               )
             : null,
         ),
@@ -1381,489 +1883,862 @@ export function createWorkspaceScheduleView(deps = {}) {
         )
       : null
 
-    // Grid column headers & body
-    const gridTemplateCols = `54px repeat(${visibleDates.length}, minmax(0, 1fr))`
+    // Group window blocks by day
     const blocksByDay = new Map()
     for (const d of visibleDates) blocksByDay.set(d, [])
     for (const b of windowBlocks) {
       if (blocksByDay.has(b.date)) blocksByDay.get(b.date).push(b)
     }
 
-    const colHeadersEl = h(
-      'div',
-      { className: 'fm-sched-col-headers', style: { gridTemplateColumns: gridTemplateCols } },
-      h('div', { className: 'fm-sched-gutter-head' }, tzGmtLabel()),
-      visibleDates.map((iso) => {
-        const dayBlocks = blocksByDay.get(iso) || []
-        const stats = computeDurationStats(dayBlocks)
-        const dayNum = Number(iso.slice(8, 10))
-        const wd = formatWeekdayZh(iso)
-        const isWeekend = wd === '周六' || wd === '周日'
+    const gridAnimCls = animToggleClass('is-slide', gridAnim)
+    const trimmedQuery = String(query || '').trim()
+
+    let mainCanvasEl = null
+    if (isTransposed) {
+      mainCanvasEl = h(ScheduleTransposedView, {
+        colorTheme,
+        colorMode: scheduleUi.colorMode || 'workspace',
+        visibleDates,
+        blocksByDay,
+        wsById,
+        wsColorMap: scheduleUi.wsColorMap || {},
+        todayIso,
+        focusedDate,
+        startHour,
+        endHour,
+        showNight: scheduleUi.showNight === true,
+        showNowLine,
+        nowMinutes,
+        isWeekSpan,
+        hiddenWeekdaySet,
+        tempRevealedSet,
+        showMessageBadge,
+        blockLabelMode,
+        trimmedQuery,
+        selectedBlockId: effectiveSelectedId,
+        selectedMsgIndex,
+        hasOpenOverlay: Boolean(effectiveSelectedId || optionsOpen || sortOpen || swatchOpenFor),
+        collapsedDays,
+        expandedBlocks,
+        searchCollapsedBlocks,
+        scrubHighlights,
+        tableWidth: scheduleUi.transposedTableWidth || 400,
+        stageWidth,
+        scrollTarget: tpScrollTarget,
+        stageRef,
+        scrubTipRef,
+        gridAnimCls,
+        onScrollCanvas: handleGridScroll,
+        onProgrammaticScroll: (ms = 320) => {
+          programmaticGridScrollUntilRef.current = nowFn() + ms
+        },
+        onSuppressStageClick: (ms = 220) => {
+          suppressStageClickUntilRef.current = nowFn() + ms
+        },
+        onDismissOverlays: () => {
+          if (optionsOpen) setOptionsOpen(false)
+          if (sortOpen) setSortOpen(false)
+          if (swatchOpenFor) setSwatchOpenFor('')
+          if (effectiveSelectedId) dismissDetailPopover()
+        },
+        onCommitTableWidth: (w) => patchUi({ transposedTableWidth: w }),
+        onToggleDayCollapse: (iso) => {
+          setCollapsedDays((prev) => {
+            const next = Object.assign({}, prev)
+            if (next[iso]) delete next[iso]
+            else next[iso] = true
+            return next
+          })
+        },
+        onCollapseDayFromEmptyTrack: (iso) => {
+          setCollapsedDays((prev) => (prev[iso] ? prev : Object.assign({}, prev, { [iso]: true })))
+        },
+        onToggleBlockExpand: (blk, currentlyExpanded) => {
+          const searchHit = Boolean(
+            trimmedQuery && (blk.messages || []).some((m) => matchMessageSegment(m, trimmedQuery)),
+          )
+          if (currentlyExpanded) {
+            setExpandedBlocks((prev) => {
+              if (!prev[blk.id]) return prev
+              const next = Object.assign({}, prev)
+              delete next[blk.id]
+              return next
+            })
+            if (searchHit) {
+              setSearchCollapsedBlocks((prev) => Object.assign({}, prev, { [blk.id]: true }))
+            }
+          } else {
+            setExpandedBlocks((prev) => Object.assign({}, prev, { [blk.id]: true }))
+            setSearchCollapsedBlocks((prev) => {
+              if (!prev[blk.id]) return prev
+              const next = Object.assign({}, prev)
+              delete next[blk.id]
+              return next
+            })
+          }
+        },
+        onCollapseBlockFromEmptyTrack: (blk) => {
+          setExpandedBlocks((prev) => {
+            if (!prev[blk.id]) return prev
+            const next = Object.assign({}, prev)
+            delete next[blk.id]
+            return next
+          })
+          setSearchCollapsedBlocks((prev) => Object.assign({}, prev, { [blk.id]: true }))
+        },
+        onBatchToggleBlocks: (expandAll, multiBlockIds) => {
+          if (expandAll) {
+            const nextExp = {}
+            for (const id of multiBlockIds) nextExp[id] = true
+            setExpandedBlocks(nextExp)
+            setSearchCollapsedBlocks({})
+          } else {
+            setExpandedBlocks({})
+            if (trimmedQuery) {
+              const nextSc = {}
+              for (const id of multiBlockIds) nextSc[id] = true
+              setSearchCollapsedBlocks(nextSc)
+            } else {
+              setSearchCollapsedBlocks({})
+            }
+          }
+        },
+        onScrubClickHits: (iso, hits) => {
+          if (!Array.isArray(hits) || hits.length === 0) return
+          setCollapsedDays((prev) => {
+            if (!prev[iso]) return prev
+            const next = Object.assign({}, prev)
+            delete next[iso]
+            return next
+          })
+          const nextHl = {}
+          const toExpand = {}
+          for (const hit of hits) {
+            const isMulti = (hit.block.messages || []).length >= 2
+            if (isMulti) {
+              toExpand[hit.block.id] = true
+              nextHl[scrubHighlightKey(hit.block.id, hit.msgIdx)] = true
+            } else {
+              nextHl[scrubHighlightKey(hit.block.id, 0)] = true
+            }
+          }
+          if (Object.keys(toExpand).length > 0) {
+            setExpandedBlocks((prev) => Object.assign({}, prev, toExpand))
+            setSearchCollapsedBlocks((prev) => {
+              const next = Object.assign({}, prev)
+              for (const id of Object.keys(toExpand)) delete next[id]
+              return next
+            })
+          }
+          setScrubHighlights(nextHl)
+          const first = hits[0]
+          const firstMulti = (first.block.messages || []).length >= 2
+          setTpScrollTarget((prev) => ({
+            seq: (prev ? prev.seq : 0) + 1,
+            dayIso: iso,
+            blockId: first.block.id,
+            msgIdx: firstMulti ? first.msgIdx : 0,
+          }))
+        },
+        onRehideTempDate: rehideTempDate,
+        onOpenBlockDetail: (blk, ev, overrideRect, msgIdx) => openBlockDetail(blk, ev, overrideRect, msgIdx),
+        onOpenSessionChat: openPrimarySession,
+        onEnterMsgTooltip: enterMsgTooltip,
+        onMoveMsgTooltip: moveHoverTooltip,
+        onClearMsgTooltip: clearHoverTooltip,
+        now: nowFn,
+      })
+    } else {
+      // Standard Vertical Grid
+      const gridTemplateCols = `54px repeat(${visibleDates.length}, minmax(0, 1fr))`
+
+      const colHeadersEl = h(
+        'div',
+        { className: 'fm-sched-col-headers', style: { gridTemplateColumns: gridTemplateCols } },
+        h('div', { className: 'fm-sched-gutter-head' }, tzGmtLabel()),
+        visibleDates.map((iso) => {
+          const dayBlocks = blocksByDay.get(iso) || []
+          const stats = computeDurationStats(dayBlocks)
+          const dayNum = Number(iso.slice(8, 10))
+          const wd = formatWeekdayZh(iso)
+          const dow = getWeekdayOfIso(iso)
+          const isWeekend = dow === 0 || dow === 6
+          const isToday = iso === todayIso
+          const isFocused = iso === focusedDate
+          const isTempRevealed = isWeekSpan && hiddenWeekdaySet.has(dow) && tempRevealedSet.has(iso)
+          const cls = ['fm-sched-day-head']
+          if (isWeekend) cls.push('is-weekend')
+          if (isToday) cls.push('is-today')
+          if (isFocused) cls.push('is-focused')
+          if (isTempRevealed) cls.push('is-temp')
+          const pct = Math.min(100, Math.round((stats.netMinutes / 480) * 100))
+
+          return h(
+            'div',
+            {
+              key: iso,
+              className: cls.join(' '),
+              'data-fm-sched-col-head': iso,
+              onClick: () => {
+                setFocusedDate(iso)
+                scrollAgendaToDate(iso)
+              },
+            },
+            h(
+              'div',
+              { className: 'fm-sched-day-left' },
+              h('span', { className: 'fm-sched-day-wd' }, wd),
+              h('span', { className: 'fm-sched-day-num' }, String(dayNum)),
+              isTempRevealed
+                ? h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'fm-sched-temp-x-inline',
+                      title: '重新隐藏此日期',
+                      'aria-label': '重新隐藏此日期',
+                      onClick: (ev) => {
+                        if (ev && ev.stopPropagation) ev.stopPropagation()
+                        rehideTempDate(iso)
+                      },
+                    },
+                    '×',
+                  )
+                : null,
+            ),
+            h(
+              'div',
+              { className: 'fm-sched-day-right' },
+              h(
+                'span',
+                { className: 'fm-sched-day-dur' },
+                stats.netMinutes > 0 ? formatDurationLabel(stats.netMinutes) : '—',
+              ),
+              h(
+                'div',
+                { className: 'fm-sched-day-bar-track' },
+                h('div', { className: 'fm-sched-day-bar-fill', style: { width: `${pct}%` } }),
+              ),
+            ),
+          )
+        }),
+      )
+
+      const hourLabels = []
+      const halfLines = []
+      for (let hr = startHour; hr <= endHour; hr += 1) {
+        const topPx = (hr - startHour) * SCHEDULE_PX_PER_HOUR
+        const nearNow = showNowLine && Math.abs(topPx - nowTopPx) < 13
+        hourLabels.push(
+          h(
+            'div',
+            {
+              key: `h-${hr}`,
+              className: 'fm-sched-hour-lbl',
+              style: nearNow ? { top: `${topPx}px`, opacity: 0.16 } : { top: `${topPx}px` },
+            },
+            `${String(hr).padStart(2, '0')}:00`,
+          ),
+        )
+        if (hr < endHour) {
+          halfLines.push(
+            h('div', {
+              key: `half-${hr}`,
+              className: 'fm-sched-half-line',
+              style: { top: `${10 + topPx + SCHEDULE_PX_PER_HOUR / 2}px` },
+            }),
+          )
+        }
+      }
+
+      const toggleCardScroll = (cardId) => {
+        setHoveredTip(null)
+        setUnlockedScrollIds((prev) => {
+          const next = Object.assign({}, prev)
+          if (next[cardId]) delete next[cardId]
+          else next[cardId] = true
+          return next
+        })
+      }
+
+      const unlockCardScroll = (cardId) => {
+        setHoveredTip(null)
+        setUnlockedScrollIds((prev) => (prev[cardId] ? prev : Object.assign({}, prev, { [cardId]: true })))
+      }
+
+      const hideMsgTimeInGrid = isWeekSpan && hideWeekMsgTime
+
+      const dayColumns = visibleDates.map((iso) => {
+        const dayBlocks = (blocksByDay.get(iso) || [])
+          .filter((b) => b.endMin > startHour * 60 && b.startMin < endHour * 60)
+          .map((b) => ({
+            ...b,
+            _origStartMin: b.startMin,
+            _origEndMin: b.endMin,
+            startMin: Math.max(startHour * 60, b.startMin),
+            endMin: Math.min(endHour * 60, b.endMin),
+          }))
+        const grouped = groupDayBlocksForGrid(dayBlocks, scheduleUi.gapMinutes)
+        const packed = packDayBlocks(grouped)
+        const dow = getWeekdayOfIso(iso)
+        const isWeekend = dow === 0 || dow === 6
         const isToday = iso === todayIso
         const isFocused = iso === focusedDate
-        const cls = ['fm-sched-day-head']
-        if (isWeekend) cls.push('is-weekend')
-        if (isToday) cls.push('is-today')
-        if (isFocused) cls.push('is-focused')
-        const pct = Math.min(100, Math.round((stats.netMinutes / 480) * 100))
+        const colCls = ['fm-sched-day-col']
+        if (isWeekend) colCls.push('is-weekend')
+        if (isToday) colCls.push('is-today')
+        if (isFocused) colCls.push('is-focused')
 
         return h(
           'div',
           {
             key: iso,
-            className: cls.join(' '),
-            'data-fm-sched-col-head': iso,
-            onClick: () => {
-              setFocusedDate(iso)
-              scrollAgendaToDate(iso)
+            className: colCls.join(' '),
+            style: {
+              height: `${gridHeightPx}px`,
+              backgroundSize: `100% ${SCHEDULE_PX_PER_HOUR}px`,
             },
           },
-          h(
-            'div',
-            { className: 'fm-sched-day-left' },
-            h('span', { className: 'fm-sched-day-wd' }, wd),
-            h('span', { className: 'fm-sched-day-num' }, String(dayNum)),
-          ),
-          h(
-            'div',
-            { className: 'fm-sched-day-right' },
-            h(
-              'span',
-              { className: 'fm-sched-day-dur' },
-              stats.netMinutes > 0 ? formatDurationLabel(stats.netMinutes) : '—',
-            ),
-            h(
-              'div',
-              { className: 'fm-sched-day-bar-track' },
-              h('div', { className: 'fm-sched-day-bar-fill', style: { width: `${pct}%` } }),
-            ),
-          ),
-        )
-      }),
-    )
+          isToday && showNowLine ? h('div', { className: 'fm-sched-now-line', style: { top: `${nowTopPx}px` } }) : null,
+          packed.map((entry) => {
+            const colW = 100 / Math.max(1, entry.totalCols || 1)
+            const leftPct = (entry.col || 0) * colW
 
-    // Hourly labels + shared half-hour dashed lines (aligned with .fm-sched-grid-body padding-top: 10px)
-    const hourLabels = []
-    const halfLines = []
-    for (let hr = startHour; hr <= endHour; hr += 1) {
-      const topPx = (hr - startHour) * SCHEDULE_PX_PER_HOUR
-      const nearNow = showNowLine && Math.abs(topPx - nowTopPx) < 13
-      hourLabels.push(
-        h(
-          'div',
-          {
-            key: `h-${hr}`,
-            className: 'fm-sched-hour-lbl',
-            style: nearNow ? { top: `${topPx}px`, opacity: 0.16 } : { top: `${topPx}px` },
-          },
-          `${String(hr).padStart(2, '0')}:00`,
-        ),
-      )
-      if (hr < endHour) {
-        halfLines.push(
-          h('div', {
-            key: `half-${hr}`,
-            className: 'fm-sched-half-line',
-            style: { top: `${10 + topPx + SCHEDULE_PX_PER_HOUR / 2}px` },
-          }),
-        )
-      }
-    }
+            if (!entry.isComposite) {
+              const b = entry.block
+              const clampedStart = b.startMin
+              const clampedEnd = b.endMin
+              const displayStart = b._origStartMin ?? b.startMin
+              const displayEnd = b._origEndMin ?? b.endMin
+              const topPx = ((clampedStart - startHour * 60) / 60) * SCHEDULE_PX_PER_HOUR
+              const rawH = ((clampedEnd - clampedStart) / 60) * SCHEDULE_PX_PER_HOUR
+              const heightPx = Math.max(SCHEDULE_MIN_BLOCK_PX, Math.round(rawH - 2))
 
-    const enterChapterTooltip = (ch, ev) => {
-      if (!ch || !ev) return
-      const pos = computeHoverTooltipPosition(ev.clientX, ev.clientY, getStageRect())
-      chapterTipPosRef.current = pos
-      setHoveredChapterTip({ block: ch, left: pos.left, top: pos.top })
-    }
+              const ws = wsById.get(b.workspaceId) || { id: b.workspaceId, path: b.workspacePath }
+              const wsCol = resolveWsColorCss(ws, scheduleUi.wsColorMap, colorTheme)
+              const pt = b.phaseType || 'none'
+              const barCss = scheduleUi.colorMode === 'workspace' ? wsCol.barCss : `var(--fm-sched-ph-${pt})`
+              const bgCss = scheduleUi.colorMode === 'workspace' ? wsCol.bgCss : `var(--fm-sched-ph-${pt}-bg)`
+              const fullBlock = Object.assign({}, b, { startMin: displayStart, endMin: displayEnd })
+              const labelPair = resolveBlockLabelPair(fullBlock, blockLabelMode)
+              const msgs = Array.isArray(b.messages) ? b.messages : []
+              const isRawMultiMsg = b.kind !== 'phase' && msgs.length >= 2
 
-    // Mutate tooltip DOM coordinates directly on pointer movement so high-frequency mousemove
-    // never triggers full WorkspaceScheduleView React re-renders (docs/dev/pitfalls.md #17).
-    const moveChapterTooltip = (ev) => {
-      if (!ev) return
-      const pos = computeHoverTooltipPosition(ev.clientX, ev.clientY, getStageRect())
-      chapterTipPosRef.current = pos
-      const tipEl = chapterTipRef.current
-      if (tipEl && tipEl.style) {
-        tipEl.style.left = `${pos.left}px`
-        tipEl.style.top = `${pos.top}px`
-      }
-    }
+              // Un-chaptered multi-message block -> A1+ multi-message card (ZERO colored dots before rows)
+              if (isRawMultiMsg) {
+                const availPx = Math.max(0, heightPx - 22)
+                const maxRows = Math.max(1, Math.floor(availPx / 19))
+                const isShortMulti = maxRows === 1
+                const isScrollOpen = Boolean(unlockedScrollIds[b.id])
+                const cardCls = ['fm-sched-ev', 'is-multi', 'is-multi-msg']
+                if (isShortMulti) cardCls.push('is-short-multi')
+                if (isScrollOpen) cardCls.push('is-scroll-open')
+                if (b.id === effectiveSelectedId) cardCls.push('is-selected')
+                if (hoveredGroupKey && b.groupKey === hoveredGroupKey && b.id !== effectiveSelectedId) {
+                  cardCls.push('is-sibling')
+                }
+                if (b.isLive) cardCls.push('is-live')
 
-    const toggleCardScroll = (groupId) => {
-      setHoveredChapterTip(null)
-      setUnlockedScrollIds((prev) => {
-        const next = Object.assign({}, prev)
-        if (next[groupId]) delete next[groupId]
-        else next[groupId] = true
-        return next
-      })
-    }
+                const openMsgRow = (msg, ev) => {
+                  if (ev && ev.stopPropagation) ev.stopPropagation()
+                  setHoveredTip(null)
+                  const targetEl = ev && ev.currentTarget ? ev.currentTarget : null
+                  const outerEl =
+                    targetEl && typeof targetEl.closest === 'function' ? targetEl.closest('.fm-sched-ev') : null
+                  let anchorRect = null
+                  if (outerEl && typeof outerEl.getBoundingClientRect === 'function') {
+                    const oR = outerEl.getBoundingClientRect()
+                    const rR =
+                      targetEl && typeof targetEl.getBoundingClientRect === 'function'
+                        ? targetEl.getBoundingClientRect()
+                        : oR
+                    anchorRect = { left: oR.left, right: oR.right, top: rR.top, bottom: rR.bottom }
+                  }
+                  openBlockDetail(fullBlock, ev, anchorRect, msg.index || 1)
+                }
 
-    const unlockCardScroll = (groupId) => {
-      setHoveredChapterTip(null)
-      setUnlockedScrollIds((prev) => (prev[groupId] ? prev : Object.assign({}, prev, { [groupId]: true })))
-    }
+                const renderMsgRow = (msg, inlineMoreCount = 0) => {
+                  const isRowActive = b.id === effectiveSelectedId && selectedMsgIndex === msg.index
+                  const isSearchMatch = Boolean(trimmedQuery && matchMessageSegment(msg, trimmedQuery))
+                  const rowCls = ['fm-sched-msg-row']
+                  if (isRowActive) rowCls.push('is-active')
+                  if (isSearchMatch) rowCls.push('is-match')
+                  const schedTag = msg.isScheduled ? (msg.triggerKind === 'webhook' ? '[Webhook]' : '[定时]') : ''
+                  return h(
+                    'div',
+                    {
+                      key: `${b.id}-m-${msg.index}`,
+                      className: rowCls.join(' '),
+                      'data-fm-sched-msg-idx': String(msg.index),
+                      onMouseEnter: (ev) => {
+                        enterMsgTooltip(fullBlock, msg, ev)
+                        if (b.partTotal > 1) setHoveredGroupKey(b.groupKey)
+                      },
+                      onMouseMove: moveHoverTooltip,
+                      onMouseLeave: () => {
+                        setHoveredTip(null)
+                        if (hoveredGroupKey === b.groupKey) setHoveredGroupKey('')
+                      },
+                      onClick: (ev) => openMsgRow(msg, ev),
+                    },
+                    hideMsgTimeInGrid
+                      ? null
+                      : h('span', { className: 'fm-sched-msg-time' }, formatMinuteHHMM(msg.startMin)),
+                    schedTag ? h('span', { className: 'fm-sched-msg-sched-tag' }, schedTag) : null,
+                    h('span', { className: 'fm-sched-msg-text' }, msg.userPreview || b.title),
+                    inlineMoreCount > 0
+                      ? h(
+                          'button',
+                          {
+                            type: 'button',
+                            className: 'fm-sched-ch-inline-more',
+                            'data-fm-sched-action': 'unlock-card-scroll',
+                            title: `点击切换到块内滚动查看其余 ${inlineMoreCount} 条消息`,
+                            onMouseEnter: (ev) => {
+                              if (ev && ev.stopPropagation) ev.stopPropagation()
+                              setHoveredTip(null)
+                            },
+                            onClick: (ev) => {
+                              if (ev && ev.stopPropagation) ev.stopPropagation()
+                              unlockCardScroll(b.id)
+                            },
+                          },
+                          `+${inlineMoreCount}`,
+                        )
+                      : null,
+                  )
+                }
 
-    const dayColumns = visibleDates.map((iso) => {
-      const dayBlocks = (blocksByDay.get(iso) || [])
-        .filter((b) => b.endMin > startHour * 60 && b.startMin < endHour * 60)
-        .map((b) => ({
-          ...b,
-          _origStartMin: b.startMin,
-          _origEndMin: b.endMin,
-          startMin: Math.max(startHour * 60, b.startMin),
-          endMin: Math.min(endHour * 60, b.endMin),
-        }))
-      const grouped = groupDayBlocksForGrid(dayBlocks, scheduleUi.gapMinutes)
-      const packed = packDayBlocks(grouped)
-      const wd = formatWeekdayZh(iso)
-      const isWeekend = wd === '周六' || wd === '周日'
-      const isToday = iso === todayIso
-      const isFocused = iso === focusedDate
-      const colCls = ['fm-sched-day-col']
-      if (isWeekend) colCls.push('is-weekend')
-      if (isToday) colCls.push('is-today')
-      if (isFocused) colCls.push('is-focused')
+                let bodyRows = []
+                if (isScrollOpen) {
+                  bodyRows = msgs.map((m) => renderMsgRow(m, 0))
+                } else if (isShortMulti) {
+                  bodyRows = [renderMsgRow(msgs[0], msgs.length - 1)]
+                } else {
+                  const needMore = msgs.length > maxRows
+                  const showCount = needMore ? Math.max(1, maxRows - 1) : msgs.length
+                  bodyRows = msgs.slice(0, showCount).map((m) => renderMsgRow(m, 0))
+                  if (needMore) {
+                    const rest = msgs.length - showCount
+                    bodyRows.push(
+                      h(
+                        'button',
+                        {
+                          key: `${b.id}-more`,
+                          type: 'button',
+                          className: 'fm-sched-ch-more',
+                          'data-fm-sched-action': 'unlock-card-scroll',
+                          title: `点击切换到块内滚动查看全部 ${msgs.length} 条消息`,
+                          onClick: (ev) => {
+                            if (ev && ev.stopPropagation) ev.stopPropagation()
+                            unlockCardScroll(b.id)
+                          },
+                        },
+                        h('span', null, `+ 其余 ${rest} 条消息`),
+                      ),
+                    )
+                  }
+                }
 
-      return h(
-        'div',
-        {
-          key: iso,
-          className: colCls.join(' '),
-          style: {
-            height: `${gridHeightPx}px`,
-            backgroundSize: `100% ${SCHEDULE_PX_PER_HOUR}px`,
-          },
-        },
-        isToday && showNowLine ? h('div', { className: 'fm-sched-now-line', style: { top: `${nowTopPx}px` } }) : null,
-        packed.map((entry) => {
-          const colW = 100 / Math.max(1, entry.totalCols || 1)
-          const leftPct = (entry.col || 0) * colW
+                const showCountBtn = showMessageBadge || isScrollOpen
 
-          // Single-chapter or raw stretch -> render crisp existing flat card unchanged
-          if (!entry.isComposite) {
-            const b = entry.block
-            const clampedStart = b.startMin
-            const clampedEnd = b.endMin
-            const displayStart = b._origStartMin ?? b.startMin
-            const displayEnd = b._origEndMin ?? b.endMin
-            const topPx = ((clampedStart - startHour * 60) / 60) * SCHEDULE_PX_PER_HOUR
-            const rawH = ((clampedEnd - clampedStart) / 60) * SCHEDULE_PX_PER_HOUR
-            const heightPx = Math.max(SCHEDULE_MIN_BLOCK_PX, Math.round(rawH - 2))
-
-            const ws = wsById.get(b.workspaceId) || { id: b.workspaceId, path: b.workspacePath }
-            const wsSwatch = resolveWsSwatchKey(ws, scheduleUi.wsColorMap)
-            const wsColorCss = `var(--fm-sched-ws-${wsSwatch})`
-            const pt = b.phaseType || 'none'
-            const barCss = scheduleUi.colorMode === 'workspace' ? wsColorCss : `var(--fm-sched-ph-${pt})`
-            const bgCss =
-              scheduleUi.colorMode === 'workspace' ? `var(--fm-sched-ws-${wsSwatch}-bg)` : `var(--fm-sched-ph-${pt}-bg)`
-
-            const cardCls = ['fm-sched-ev']
-            if (heightPx <= 46) cardCls.push('is-compact')
-            else if (heightPx < 74) cardCls.push('is-medium')
-            if (b.id === effectiveSelectedId) cardCls.push('is-selected')
-            if (hoveredGroupKey && b.groupKey === hoveredGroupKey && b.id !== effectiveSelectedId)
-              cardCls.push('is-sibling')
-            if (b.isLive) cardCls.push('is-live')
-
-            const badges = []
-            if (scheduleUi.colorMode === 'workspace' && pt !== 'none') {
-              badges.push(
-                h(
-                  'span',
+                return h(
+                  'div',
                   {
-                    key: 'ph',
-                    className: 'fm-sched-ev-phase-pill',
-                    style: { color: `var(--fm-sched-ph-${pt})`, background: `var(--fm-sched-ph-${pt}-bg)` },
+                    key: b.id,
+                    className: cardCls.join(' '),
+                    'data-fm-sched-block-id': b.id,
+                    style: {
+                      top: `${topPx}px`,
+                      height: `${heightPx}px`,
+                      left: `calc(${leftPct}% + 0.5px)`,
+                      width: `calc(${colW}% - 1px)`,
+                      '--fm-sched-ev-bar': barCss,
+                      '--fm-sched-ev-bg': bgCss,
+                    },
+                    onClick: (ev) => openMsgRow(msgs[0], ev),
                   },
-                  PHASE_LABEL_MAP[pt] || pt,
+                  h(
+                    'div',
+                    { className: 'fm-sched-ev-top' },
+                    h(
+                      'div',
+                      { className: 'fm-sched-ev-meta' },
+                      b.isLive ? h('span', { className: 'fm-sched-live-dot' }) : null,
+                      h(
+                        'span',
+                        { className: 'fm-sched-ev-time' },
+                        formatMinuteHHMM(displayStart),
+                        h('span', { className: 'fm-sched-ev-time-end' }, `–${formatMinuteHHMM(displayEnd)}`),
+                      ),
+                      renderSwapLabel(h, labelPair, 'fm-sched-ev-ws', { color: wsCol.textCss }),
+                    ),
+                    b.partTotal > 1 || showCountBtn
+                      ? h(
+                          'div',
+                          { className: 'fm-sched-ev-badges' },
+                          b.partTotal > 1
+                            ? h(
+                                'span',
+                                { key: 'part', className: 'fm-sched-ev-part-pill' },
+                                `${b.partIdx}/${b.partTotal}`,
+                              )
+                            : null,
+                          showCountBtn
+                            ? h(
+                                'button',
+                                {
+                                  key: 'cnt',
+                                  type: 'button',
+                                  className: `fm-sched-ev-count-pill${isScrollOpen ? ' is-scroll-on' : ''}`,
+                                  'data-fm-sched-action': 'toggle-card-scroll',
+                                  title: isScrollOpen ? '点击收起块内滚动' : '点击切换块内滚动查看全部消息',
+                                  onClick: (ev) => {
+                                    if (ev && ev.stopPropagation) ev.stopPropagation()
+                                    toggleCardScroll(b.id)
+                                  },
+                                },
+                                isScrollOpen ? `${msgs.length}条 ↕` : `${msgs.length}条`,
+                              )
+                            : null,
+                        )
+                      : null,
+                  ),
+                  h(
+                    'div',
+                    {
+                      className: `fm-sched-ch-list${isScrollOpen ? ' is-scroll' : ''}`,
+                      onScroll: () => {
+                        if (hoveredTip) setHoveredTip(null)
+                      },
+                    },
+                    bodyRows,
+                  ),
+                )
+              }
+
+              // Single-message raw block OR single-chapter phase block -> crisp 42px editorial flat card
+              const cardCls = ['fm-sched-ev']
+              if (heightPx <= 46) cardCls.push('is-compact')
+              else if (heightPx < 74) cardCls.push('is-medium')
+              if (b.id === effectiveSelectedId) cardCls.push('is-selected')
+              if (hoveredGroupKey && b.groupKey === hoveredGroupKey && b.id !== effectiveSelectedId) {
+                cardCls.push('is-sibling')
+              }
+              if (b.isLive) cardCls.push('is-live')
+
+              const badges = []
+              if (scheduleUi.colorMode === 'workspace' && pt !== 'none') {
+                badges.push(
+                  h(
+                    'span',
+                    {
+                      key: 'ph',
+                      className: 'fm-sched-ev-phase-pill',
+                      style: { color: `var(--fm-sched-ph-${pt})`, background: `var(--fm-sched-ph-${pt}-bg)` },
+                    },
+                    PHASE_LABEL_MAP[pt] || pt,
+                  ),
+                )
+              }
+              if (b.partTotal > 1) {
+                badges.push(
+                  h('span', { key: 'part', className: 'fm-sched-ev-part-pill' }, `${b.partIdx}/${b.partTotal}`),
+                )
+              }
+
+              const singleMsg = msgs[0] || makeFallbackMessage(fullBlock)
+
+              return h(
+                'div',
+                {
+                  key: b.id,
+                  className: cardCls.join(' '),
+                  'data-fm-sched-block-id': b.id,
+                  style: {
+                    top: `${topPx}px`,
+                    height: `${heightPx}px`,
+                    left: `calc(${leftPct}% + 0.5px)`,
+                    width: `calc(${colW}% - 1px)`,
+                    '--fm-sched-ev-bar': barCss,
+                    '--fm-sched-ev-bg': bgCss,
+                  },
+                  onClick: (ev) => {
+                    if (ev && ev.stopPropagation) ev.stopPropagation()
+                    setHoveredTip(null)
+                    openBlockDetail(fullBlock, ev, null, 0)
+                  },
+                  onMouseEnter: (ev) => {
+                    if (b.kind === 'phase') enterChapterTooltip(fullBlock, ev)
+                    else enterMsgTooltip(fullBlock, singleMsg, ev)
+                    if (b.partTotal > 1) setHoveredGroupKey(b.groupKey)
+                  },
+                  onMouseMove: moveHoverTooltip,
+                  onMouseLeave: () => {
+                    setHoveredTip(null)
+                    if (hoveredGroupKey === b.groupKey) setHoveredGroupKey('')
+                  },
+                },
+                h(
+                  'div',
+                  { className: 'fm-sched-ev-top' },
+                  h(
+                    'div',
+                    { className: 'fm-sched-ev-meta' },
+                    b.isLive ? h('span', { className: 'fm-sched-live-dot' }) : null,
+                    h(
+                      'span',
+                      { className: 'fm-sched-ev-time' },
+                      formatMinuteHHMM(displayStart),
+                      h('span', { className: 'fm-sched-ev-time-end' }, `–${formatMinuteHHMM(displayEnd)}`),
+                    ),
+                    renderSwapLabel(h, labelPair, 'fm-sched-ev-ws', { color: wsCol.textCss }),
+                  ),
+                  badges.length > 0 ? h('div', { className: 'fm-sched-ev-badges' }, badges) : null,
                 ),
+                h('div', { className: 'fm-sched-ev-title' }, b.title),
+                heightPx >= 64 && b.snippet ? h('div', { className: 'fm-sched-ev-snippet' }, b.snippet) : null,
               )
             }
-            if (b.partTotal > 1) {
-              badges.push(h('span', { key: 'part', className: 'fm-sched-ev-part-pill' }, `${b.partIdx}/${b.partTotal}`))
+
+            // Multi-chapter composite continuous time-block (A1+ design)
+            const chapters = entry.blocks
+            const topPx = ((entry.startMin - startHour * 60) / 60) * SCHEDULE_PX_PER_HOUR
+            const rawH = ((entry.endMin - entry.startMin) / 60) * SCHEDULE_PX_PER_HOUR
+            const heightPx = Math.max(SCHEDULE_MIN_BLOCK_PX, Math.round(rawH - 2))
+            const availPx = Math.max(0, heightPx - 22)
+            const maxRows = Math.max(1, Math.floor(availPx / 19))
+            const isShortMulti = maxRows === 1
+            const isScrollOpen = Boolean(unlockedScrollIds[entry.id])
+
+            const ws = wsById.get(entry.workspaceId) || { id: entry.workspaceId, path: entry.workspacePath }
+            const wsCol = resolveWsColorCss(ws, scheduleUi.wsColorMap, colorTheme)
+            const domPt = entry.dominantPhaseType || 'none'
+            const barSolidCss = scheduleUi.colorMode === 'workspace' ? wsCol.barCss : `var(--fm-sched-ph-${domPt})`
+            const bgCss = scheduleUi.colorMode === 'workspace' ? wsCol.bgCss : `var(--fm-sched-ph-${domPt}-bg)`
+            const stripBg = buildCompositeLeftStripBackground(chapters, scheduleUi.colorMode, wsCol.barCss)
+
+            const containsSelected = chapters.some((ch) => ch.id === effectiveSelectedId)
+            const containsSibling = Boolean(
+              hoveredGroupKey &&
+              chapters.some((ch) => ch.groupKey === hoveredGroupKey && ch.id !== effectiveSelectedId),
+            )
+            const cardCls = ['fm-sched-ev', 'is-multi']
+            if (isShortMulti) cardCls.push('is-short-multi')
+            if (isScrollOpen) cardCls.push('is-scroll-open')
+            if (containsSelected) cardCls.push('is-selected')
+            if (containsSibling) cardCls.push('is-sibling')
+            if (entry.isLive) cardCls.push('is-live')
+
+            const openChapterFromCard = (ch, ev) => {
+              if (ev && ev.stopPropagation) ev.stopPropagation()
+              setHoveredTip(null)
+              const targetEl = ev && ev.currentTarget ? ev.currentTarget : null
+              const outerEl =
+                targetEl && typeof targetEl.closest === 'function' ? targetEl.closest('.fm-sched-ev') : null
+              let anchorRect = null
+              if (outerEl && typeof outerEl.getBoundingClientRect === 'function') {
+                const oR = outerEl.getBoundingClientRect()
+                const rR =
+                  targetEl && typeof targetEl.getBoundingClientRect === 'function'
+                    ? targetEl.getBoundingClientRect()
+                    : oR
+                anchorRect = { left: oR.left, right: oR.right, top: rR.top, bottom: rR.bottom }
+              }
+              const origStart = ch._origStartMin ?? ch.startMin
+              const origEnd = ch._origEndMin ?? ch.endMin
+              openBlockDetail(Object.assign({}, ch, { startMin: origStart, endMin: origEnd }), ev, anchorRect, 0)
             }
-            if (scheduleUi.showTurnBadge === true) {
-              badges.push(h('span', { key: 'turns', className: 'fm-sched-ev-turn-pill' }, `${b.turnCount}轮`))
+
+            const renderChapterRow = (ch, inlineMoreCount = 0) => {
+              const chStart = ch._origStartMin ?? ch.startMin
+              const chPt = ch.phaseType || 'none'
+              const dotCss = scheduleUi.colorMode === 'workspace' ? wsCol.barCss : `var(--fm-sched-ph-${chPt})`
+              const rowCls = `fm-sched-ch-row${ch.id === effectiveSelectedId ? ' is-active' : ''}`
+              return h(
+                'div',
+                {
+                  key: ch.id,
+                  className: rowCls,
+                  'data-fm-sched-block-id': ch.id,
+                  onMouseEnter: (ev) => {
+                    enterChapterTooltip(ch, ev)
+                    if (ch.partTotal > 1) setHoveredGroupKey(ch.groupKey)
+                  },
+                  onMouseMove: moveHoverTooltip,
+                  onMouseLeave: () => {
+                    setHoveredTip(null)
+                    if (hoveredGroupKey === ch.groupKey) setHoveredGroupKey('')
+                  },
+                  onClick: (ev) => openChapterFromCard(ch, ev),
+                },
+                h('span', { className: 'fm-sched-ch-dot', style: { background: dotCss } }),
+                hideMsgTimeInGrid ? null : h('span', { className: 'fm-sched-ch-time' }, formatMinuteHHMM(chStart)),
+                h('span', { className: 'fm-sched-ch-title' }, ch.title),
+                inlineMoreCount > 0
+                  ? h(
+                      'button',
+                      {
+                        type: 'button',
+                        className: 'fm-sched-ch-inline-more',
+                        'data-fm-sched-action': 'unlock-card-scroll',
+                        title: `点击切换到块内滚动查看其余 ${inlineMoreCount} 章`,
+                        onMouseEnter: (ev) => {
+                          if (ev && ev.stopPropagation) ev.stopPropagation()
+                          setHoveredTip(null)
+                        },
+                        onClick: (ev) => {
+                          if (ev && ev.stopPropagation) ev.stopPropagation()
+                          unlockCardScroll(entry.id)
+                        },
+                      },
+                      `+${inlineMoreCount}`,
+                    )
+                  : null,
+              )
             }
+
+            let bodyRows = []
+            if (isScrollOpen) {
+              bodyRows = chapters.map((ch) => renderChapterRow(ch, 0))
+            } else if (isShortMulti) {
+              bodyRows = [renderChapterRow(chapters[0], chapters.length - 1)]
+            } else {
+              const needMore = chapters.length > maxRows
+              const showCount = needMore ? Math.max(1, maxRows - 1) : chapters.length
+              bodyRows = chapters.slice(0, showCount).map((ch) => renderChapterRow(ch, 0))
+              if (needMore) {
+                const rest = chapters.length - showCount
+                bodyRows.push(
+                  h(
+                    'button',
+                    {
+                      key: `${entry.id}-more`,
+                      type: 'button',
+                      className: 'fm-sched-ch-more',
+                      'data-fm-sched-action': 'unlock-card-scroll',
+                      title: `点击切换到块内滚动查看全部 ${chapters.length} 个章节`,
+                      onClick: (ev) => {
+                        if (ev && ev.stopPropagation) ev.stopPropagation()
+                        unlockCardScroll(entry.id)
+                      },
+                    },
+                    h('span', null, `+ 其余 ${rest} 个章节`),
+                  ),
+                )
+              }
+            }
+
+            const compLabelPair = resolveBlockLabelPair(
+              {
+                sessionTitle: entry.sessionTitle || chapters[0].sessionTitle,
+                title: chapters[0].title,
+                workspaceName: entry.workspaceName,
+              },
+              blockLabelMode,
+            )
+            const showCountBtn = showMessageBadge || isScrollOpen
 
             return h(
               'div',
               {
-                key: b.id,
+                key: entry.id,
                 className: cardCls.join(' '),
-                'data-fm-sched-block-id': b.id,
+                'data-fm-sched-group-id': entry.id,
                 style: {
                   top: `${topPx}px`,
                   height: `${heightPx}px`,
                   left: `calc(${leftPct}% + 0.5px)`,
                   width: `calc(${colW}% - 1px)`,
-                  '--fm-sched-ev-bar': barCss,
+                  '--fm-sched-ev-bar': barSolidCss,
                   '--fm-sched-ev-bg': bgCss,
                 },
-                onClick: (ev) => {
-                  if (ev && ev.stopPropagation) ev.stopPropagation()
-                  openBlockDetail(Object.assign({}, b, { startMin: displayStart, endMin: displayEnd }), ev)
-                },
-                onMouseEnter: () => {
-                  if (b.partTotal > 1) setHoveredGroupKey(b.groupKey)
-                },
-                onMouseLeave: () => {
-                  if (hoveredGroupKey === b.groupKey) setHoveredGroupKey('')
-                },
+                onClick: (ev) => openChapterFromCard(chapters[0], ev),
               },
+              h('div', { className: 'fm-sched-ev-strip', style: { background: stripBg } }),
               h(
                 'div',
                 { className: 'fm-sched-ev-top' },
                 h(
                   'div',
                   { className: 'fm-sched-ev-meta' },
-                  b.isLive ? h('span', { className: 'fm-sched-live-dot' }) : null,
+                  entry.isLive ? h('span', { className: 'fm-sched-live-dot' }) : null,
                   h(
                     'span',
                     { className: 'fm-sched-ev-time' },
-                    formatMinuteHHMM(displayStart),
-                    h('span', { className: 'fm-sched-ev-time-end' }, `–${formatMinuteHHMM(displayEnd)}`),
+                    formatMinuteHHMM(entry.displayStart),
+                    h('span', { className: 'fm-sched-ev-time-end' }, `–${formatMinuteHHMM(entry.displayEnd)}`),
                   ),
-                  h('span', { className: 'fm-sched-ev-ws', style: { color: wsColorCss } }, b.workspaceName),
+                  renderSwapLabel(h, compLabelPair, 'fm-sched-ev-ws', { color: wsCol.textCss }),
                 ),
-                badges.length > 0 ? h('div', { className: 'fm-sched-ev-badges' }, badges) : null,
-              ),
-              h('div', { className: 'fm-sched-ev-title' }, b.title),
-              heightPx >= 64 && b.snippet ? h('div', { className: 'fm-sched-ev-snippet' }, b.snippet) : null,
-            )
-          }
-
-          // Multi-chapter composite continuous time-block (A1+ design)
-          const chapters = entry.blocks
-          const topPx = ((entry.startMin - startHour * 60) / 60) * SCHEDULE_PX_PER_HOUR
-          const rawH = ((entry.endMin - entry.startMin) / 60) * SCHEDULE_PX_PER_HOUR
-          const heightPx = Math.max(SCHEDULE_MIN_BLOCK_PX, Math.round(rawH - 2))
-          const availPx = Math.max(0, heightPx - 22)
-          const maxRows = Math.max(1, Math.floor(availPx / 19))
-          const isShortMulti = maxRows === 1
-          const isScrollOpen = Boolean(unlockedScrollIds[entry.id])
-
-          const ws = wsById.get(entry.workspaceId) || { id: entry.workspaceId, path: entry.workspacePath }
-          const wsSwatch = resolveWsSwatchKey(ws, scheduleUi.wsColorMap)
-          const wsColorCss = `var(--fm-sched-ws-${wsSwatch})`
-          const domPt = entry.dominantPhaseType || 'none'
-          const barSolidCss = scheduleUi.colorMode === 'workspace' ? wsColorCss : `var(--fm-sched-ph-${domPt})`
-          const bgCss =
-            scheduleUi.colorMode === 'workspace'
-              ? `var(--fm-sched-ws-${wsSwatch}-bg)`
-              : `var(--fm-sched-ph-${domPt}-bg)`
-          const stripBg = buildCompositeLeftStripBackground(chapters, scheduleUi.colorMode, wsColorCss)
-
-          const containsSelected = chapters.some((ch) => ch.id === effectiveSelectedId)
-          const containsSibling = Boolean(
-            hoveredGroupKey && chapters.some((ch) => ch.groupKey === hoveredGroupKey && ch.id !== effectiveSelectedId),
-          )
-          const cardCls = ['fm-sched-ev', 'is-multi']
-          if (isShortMulti) cardCls.push('is-short-multi')
-          if (isScrollOpen) cardCls.push('is-scroll-open')
-          if (containsSelected) cardCls.push('is-selected')
-          if (containsSibling) cardCls.push('is-sibling')
-          if (entry.isLive) cardCls.push('is-live')
-
-          const openChapterFromCard = (ch, ev) => {
-            if (ev && ev.stopPropagation) ev.stopPropagation()
-            setHoveredChapterTip(null)
-            const targetEl = ev && ev.currentTarget ? ev.currentTarget : null
-            const outerEl = targetEl && typeof targetEl.closest === 'function' ? targetEl.closest('.fm-sched-ev') : null
-            let anchorRect = null
-            if (outerEl && typeof outerEl.getBoundingClientRect === 'function') {
-              const oR = outerEl.getBoundingClientRect()
-              const rR =
-                targetEl && typeof targetEl.getBoundingClientRect === 'function' ? targetEl.getBoundingClientRect() : oR
-              anchorRect = { left: oR.left, right: oR.right, top: rR.top, bottom: rR.bottom }
-            }
-            const origStart = ch._origStartMin ?? ch.startMin
-            const origEnd = ch._origEndMin ?? ch.endMin
-            openBlockDetail(Object.assign({}, ch, { startMin: origStart, endMin: origEnd }), ev, anchorRect)
-          }
-
-          const renderChapterRow = (ch, inlineMoreCount = 0) => {
-            const chStart = ch._origStartMin ?? ch.startMin
-            const chPt = ch.phaseType || 'none'
-            const dotCss = scheduleUi.colorMode === 'workspace' ? wsColorCss : `var(--fm-sched-ph-${chPt})`
-            const rowCls = `fm-sched-ch-row${ch.id === effectiveSelectedId ? ' is-active' : ''}`
-            return h(
-              'div',
-              {
-                key: ch.id,
-                className: rowCls,
-                'data-fm-sched-block-id': ch.id,
-                onMouseEnter: (ev) => {
-                  enterChapterTooltip(ch, ev)
-                  if (ch.partTotal > 1) setHoveredGroupKey(ch.groupKey)
-                },
-                onMouseMove: (ev) => moveChapterTooltip(ev),
-                onMouseLeave: () => {
-                  setHoveredChapterTip(null)
-                  if (hoveredGroupKey === ch.groupKey) setHoveredGroupKey('')
-                },
-                onClick: (ev) => openChapterFromCard(ch, ev),
-              },
-              h('span', { className: 'fm-sched-ch-dot', style: { background: dotCss } }),
-              h('span', { className: 'fm-sched-ch-time' }, formatMinuteHHMM(chStart)),
-              h('span', { className: 'fm-sched-ch-title' }, ch.title),
-              inlineMoreCount > 0
-                ? h(
-                    'button',
-                    {
-                      type: 'button',
-                      className: 'fm-sched-ch-inline-more',
-                      'data-fm-sched-action': 'unlock-card-scroll',
-                      title: `点击切换到块内滚动查看其余 ${inlineMoreCount} 章`,
-                      onMouseEnter: (ev) => {
-                        if (ev && ev.stopPropagation) ev.stopPropagation()
-                        setHoveredChapterTip(null)
-                      },
-                      onMouseMove: (ev) => {
-                        if (ev && ev.stopPropagation) ev.stopPropagation()
-                      },
-                      onClick: (ev) => {
-                        if (ev && ev.stopPropagation) ev.stopPropagation()
-                        unlockCardScroll(entry.id)
-                      },
-                    },
-                    `+${inlineMoreCount}`,
-                  )
-                : null,
-            )
-          }
-
-          let bodyRows = []
-          if (isScrollOpen) {
-            bodyRows = chapters.map((ch) => renderChapterRow(ch, 0))
-          } else if (isShortMulti) {
-            bodyRows = [renderChapterRow(chapters[0], chapters.length - 1)]
-          } else {
-            const needMore = chapters.length > maxRows
-            const showCount = needMore ? Math.max(1, maxRows - 1) : chapters.length
-            bodyRows = chapters.slice(0, showCount).map((ch) => renderChapterRow(ch, 0))
-            if (needMore) {
-              const rest = chapters.length - showCount
-              bodyRows.push(
-                h(
-                  'button',
-                  {
-                    key: `${entry.id}-more`,
-                    type: 'button',
-                    className: 'fm-sched-ch-more',
-                    'data-fm-sched-action': 'unlock-card-scroll',
-                    title: `点击切换到块内滚动查看全部 ${chapters.length} 个章节`,
-                    onClick: (ev) => {
-                      if (ev && ev.stopPropagation) ev.stopPropagation()
-                      unlockCardScroll(entry.id)
-                    },
-                  },
-                  h('span', null, `+ 其余 ${rest} 个章节`),
-                ),
-              )
-            }
-          }
-
-          return h(
-            'div',
-            {
-              key: entry.id,
-              className: cardCls.join(' '),
-              'data-fm-sched-group-id': entry.id,
-              style: {
-                top: `${topPx}px`,
-                height: `${heightPx}px`,
-                left: `calc(${leftPct}% + 0.5px)`,
-                width: `calc(${colW}% - 1px)`,
-                '--fm-sched-ev-bar': barSolidCss,
-                '--fm-sched-ev-bg': bgCss,
-              },
-              onClick: (ev) => openChapterFromCard(chapters[0], ev),
-            },
-            h('div', { className: 'fm-sched-ev-strip', style: { background: stripBg } }),
-            h(
-              'div',
-              { className: 'fm-sched-ev-top' },
-              h(
-                'div',
-                { className: 'fm-sched-ev-meta' },
-                entry.isLive ? h('span', { className: 'fm-sched-live-dot' }) : null,
-                h(
-                  'span',
-                  { className: 'fm-sched-ev-time' },
-                  formatMinuteHHMM(entry.displayStart),
-                  h('span', { className: 'fm-sched-ev-time-end' }, `–${formatMinuteHHMM(entry.displayEnd)}`),
-                ),
-                h('span', { className: 'fm-sched-ev-ws', style: { color: wsColorCss } }, entry.workspaceName),
-              ),
-              h(
-                'div',
-                { className: 'fm-sched-ev-badges' },
-                scheduleUi.showTurnBadge === true
-                  ? h('span', { key: 'turns', className: 'fm-sched-ev-turn-pill' }, `${entry.totalTurns}轮`)
+                showCountBtn
+                  ? h(
+                      'div',
+                      { className: 'fm-sched-ev-badges' },
+                      h(
+                        'button',
+                        {
+                          key: 'cnt',
+                          type: 'button',
+                          className: `fm-sched-ev-count-pill${isScrollOpen ? ' is-scroll-on' : ''}`,
+                          'data-fm-sched-action': 'toggle-card-scroll',
+                          title: isScrollOpen ? '点击收起块内滚动' : '点击切换块内滚动查看全部章节',
+                          onClick: (ev) => {
+                            if (ev && ev.stopPropagation) ev.stopPropagation()
+                            toggleCardScroll(entry.id)
+                          },
+                        },
+                        isScrollOpen ? `${chapters.length}章 ↕` : `${chapters.length}章`,
+                      ),
+                    )
                   : null,
-                h(
-                  'button',
-                  {
-                    key: 'cnt',
-                    type: 'button',
-                    className: `fm-sched-ev-count-pill${isScrollOpen ? ' is-scroll-on' : ''}`,
-                    'data-fm-sched-action': 'toggle-card-scroll',
-                    title: isScrollOpen ? '点击收起块内滚动' : '点击切换块内滚动查看全部章节',
-                    onClick: (ev) => {
-                      if (ev && ev.stopPropagation) ev.stopPropagation()
-                      toggleCardScroll(entry.id)
-                    },
-                  },
-                  isScrollOpen ? `${chapters.length}章 ↕` : `${chapters.length}章`,
-                ),
               ),
-            ),
-            h(
-              'div',
-              {
-                className: `fm-sched-ch-list${isScrollOpen ? ' is-scroll' : ''}`,
-                onScroll: () => {
-                  if (hoveredChapterTip) setHoveredChapterTip(null)
+              h(
+                'div',
+                {
+                  className: `fm-sched-ch-list${isScrollOpen ? ' is-scroll' : ''}`,
+                  onScroll: () => {
+                    if (hoveredTip) setHoveredTip(null)
+                  },
                 },
-              },
-              bodyRows,
-            ),
-          )
-        }),
-      )
-    })
+                bodyRows,
+              ),
+            )
+          }),
+        )
+      })
 
-    const gridAnimCls = animToggleClass('is-slide', gridAnim)
-    const gridScrollEl = h(
-      'div',
-      {
-        ref: calScrollRef,
-        className: 'fm-sched-cal-scroll',
-        onScroll: handleGridScroll,
-      },
-      colHeadersEl,
-      h(
+      mainCanvasEl = h(
         'div',
         {
-          className: `fm-sched-grid-body${gridAnimCls ? ` ${gridAnimCls}` : ''}`,
-          style: { gridTemplateColumns: gridTemplateCols },
+          ref: calScrollRef,
+          className: 'fm-sched-cal-scroll',
+          onScroll: handleGridScroll,
         },
-        halfLines,
+        colHeadersEl,
         h(
           'div',
-          { className: 'fm-sched-gutter', style: { height: `${gridHeightPx}px` } },
-          hourLabels,
-          showNowLine
-            ? h('div', { className: 'fm-sched-now-lbl', style: { top: `${nowTopPx}px` } }, formatMinuteHHMM(nowMinutes))
-            : null,
+          {
+            className: `fm-sched-grid-body${gridAnimCls ? ` ${gridAnimCls}` : ''}`,
+            style: { gridTemplateColumns: gridTemplateCols },
+          },
+          halfLines,
+          h(
+            'div',
+            { className: 'fm-sched-gutter', style: { height: `${gridHeightPx}px` } },
+            hourLabels,
+            showNowLine
+              ? h(
+                  'div',
+                  { className: 'fm-sched-now-lbl', style: { top: `${nowTopPx}px` } },
+                  formatMinuteHHMM(nowMinutes),
+                )
+              : null,
+          ),
+          dayColumns,
         ),
-        dayColumns,
-      ),
-    )
+      )
+    }
 
     const activeDetailMatch =
       detailState.blockId &&
@@ -1892,11 +2767,33 @@ export function createWorkspaceScheduleView(deps = {}) {
       })
     }
 
+    const handleCopyFilePath = (fp, absPath) => {
+      if (
+        typeof navigator !== 'undefined' &&
+        navigator.clipboard &&
+        typeof navigator.clipboard.writeText === 'function'
+      ) {
+        navigator.clipboard.writeText(absPath).catch(() => {})
+      }
+      setCopiedFile(fp)
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current)
+      copyTimerRef.current = setTimeout(() => {
+        copyTimerRef.current = null
+        setCopiedFile((cur) => (cur === fp ? '' : cur))
+      }, 1500)
+    }
+
+    const selectedWorkspaceObj = selectedBlock ? wsById.get(selectedBlock.workspaceId) || null : null
     const popoverEl = renderSchedulePopover({
       h,
       block: selectedBlock,
+      workspace: selectedWorkspaceObj,
       pos: popoverPos,
       dragged: popoverDragged,
+      highlightMsgIndex: selectedMsgIndex,
+      popBodyRef,
+      copiedFile,
+      colorTheme,
       detail: activeDetailMatch ? detailState.data : null,
       detailLoading: activeDetailMatch && detailState.loading,
       detailError: activeDetailMatch ? detailState.error : '',
@@ -1915,44 +2812,26 @@ export function createWorkspaceScheduleView(deps = {}) {
           expandToFull: true,
         })
       },
-      onOpenPrimary: (block) => {
-        if (block.isSidechat && onOpenSidechat) {
-          onOpenSidechat({
-            sessionId: block.sessionId,
-            parentSessionId: (block.forkInfo && block.forkInfo.parentSessionId) || '',
-            workspacePath: block.workspacePath,
-            title: block.sessionTitle || block.title,
-          })
-          return
-        }
-        if (block.isSubagent && onOpenSubagent) {
-          onOpenSubagent(block.sessionId)
-          return
-        }
-        if (onJumpToSessionTurn) {
-          onJumpToSessionTurn({
-            workspacePath: block.workspacePath,
-            sessionId: block.sessionId,
-            targetTurn: block.firstTurn || 1,
-            targetSeq: block.firstSeq || block.startSeq || 0,
-            expandToFull: false,
-          })
-        }
-      },
-      onAttachRef: (block) => {
+      onOpenPrimary: openPrimarySession,
+      onAttachRef: (refObj) => {
         if (!onAttachRef) return
+        if (refObj && refObj.kind === 'file') {
+          onAttachRef(refObj)
+          return
+        }
         onAttachRef({
           kind: 'session',
-          sessionId: block.sessionId,
-          workspaceId: block.workspaceId,
-          workspacePath: block.workspacePath,
-          workspaceTitle: block.workspaceName,
-          title: block.sessionTitle || block.title,
+          sessionId: refObj.sessionId,
+          workspaceId: refObj.workspaceId,
+          workspacePath: refObj.workspacePath,
+          workspaceTitle: refObj.workspaceName,
+          title: refObj.sessionTitle || refObj.title,
         })
       },
       onArchiveSession: (sid) => {
         if (!onArchiveSession) return
         patchDetailArchived(true)
+        loadedEnvelopeRef.current = null
         Promise.resolve(onArchiveSession(sid)).finally(() => {
           setLocalRefreshSeq((n) => n + 1)
           if (onRefreshWorkspaces) onRefreshWorkspaces()
@@ -1961,12 +2840,84 @@ export function createWorkspaceScheduleView(deps = {}) {
       onUnarchiveSession: (sid) => {
         if (!onUnarchiveSession) return
         patchDetailArchived(false)
+        loadedEnvelopeRef.current = null
         Promise.resolve(onUnarchiveSession(sid)).finally(() => {
           setLocalRefreshSeq((n) => n + 1)
           if (onRefreshWorkspaces) onRefreshWorkspaces()
         })
       },
+      onOpenFile,
+      onCopyFilePath: handleCopyFilePath,
+      onFileContextMenu,
     })
+
+    // Hover Tooltip (Session-Title-First across single-message, multi-message, and chapter cards)
+    const renderHoverTooltip = () => {
+      if (!hoveredTip || !hoveredTip.block) return null
+      const tb = hoveredTip.block
+      const ws = wsById.get(tb.workspaceId) || { id: tb.workspaceId, path: tb.workspacePath }
+      const wsCol = resolveWsColorCss(ws, scheduleUi.wsColorMap, colorTheme)
+      const tipPos = hoverTipPosRef.current || hoveredTip
+      const sessionLabel = resolveBlockSessionLabel(tb)
+
+      if (hoveredTip.kind === 'msg' && hoveredTip.msg) {
+        const m = hoveredTip.msg
+        const isMulti = (tb.messages || []).length >= 2
+        const tStart = isMulti ? m.startMin : (tb._origStartMin ?? tb.startMin)
+        const tEnd = isMulti ? Math.max(m.endMin || m.startMin + 1, m.startMin + 1) : (tb._origEndMin ?? tb.endMin)
+        const tDur = Math.max(1, tEnd - tStart)
+        const metaPrefix = isMulti
+          ? `#${m.index || 1} · ${formatMinuteHHMM(tStart)}`
+          : `${formatMinuteHHMM(tStart)}–${formatMinuteHHMM(tEnd)} (${formatDurationLabel(tDur)})`
+        const schedTag = m.isScheduled ? (m.triggerKind === 'webhook' ? '[Webhook]' : '[定时]') : ''
+        return h(
+          'div',
+          {
+            ref: hoverTipRef,
+            className: 'fm-sched-ch-tip',
+            role: 'tooltip',
+            style: { left: `${tipPos.left}px`, top: `${tipPos.top}px` },
+          },
+          h(
+            'div',
+            { className: 'fm-sched-ch-tip-meta' },
+            h('span', null, `${metaPrefix} · `),
+            h('span', { style: { color: wsCol.textCss, fontWeight: 600 } }, sessionLabel),
+            schedTag ? h('span', { className: 'fm-sched-msg-sched-tag' }, ` ${schedTag}`) : null,
+            m.foldedCount > 0 ? h('span', { className: 'fm-sched-msg-wakeup-tag' }, `+${m.foldedCount}唤醒`) : null,
+          ),
+          h('div', { className: 'fm-sched-ch-tip-title' }, m.userPreview || tb.title),
+          m.replyPreview ? h('div', { className: 'fm-sched-ch-tip-snip' }, m.replyPreview) : null,
+        )
+      }
+
+      const tStart = tb._origStartMin ?? tb.startMin
+      const tEnd = tb._origEndMin ?? tb.endMin
+      const tDur = Math.max(1, tEnd - tStart)
+      const tPt = tb.phaseType || 'none'
+      const tLabel = PHASE_LABEL_MAP[tPt] || '未划章'
+      return h(
+        'div',
+        {
+          ref: hoverTipRef,
+          className: 'fm-sched-ch-tip',
+          role: 'tooltip',
+          style: { left: `${tipPos.left}px`, top: `${tipPos.top}px` },
+        },
+        h(
+          'div',
+          { className: 'fm-sched-ch-tip-meta' },
+          h(
+            'span',
+            null,
+            `${formatMinuteHHMM(tStart)}–${formatMinuteHHMM(tEnd)} (${formatDurationLabel(tDur)}) · ${tLabel} · `,
+          ),
+          h('span', { style: { color: wsCol.textCss, fontWeight: 600 } }, sessionLabel),
+        ),
+        h('div', { className: 'fm-sched-ch-tip-title' }, tb.title),
+        tb.snippet ? h('div', { className: 'fm-sched-ch-tip-snip' }, tb.snippet) : null,
+      )
+    }
 
     return h(
       'div',
@@ -1974,12 +2925,14 @@ export function createWorkspaceScheduleView(deps = {}) {
         ref: stageRef,
         className: 'fm-sched-stage',
         'data-fm-wm-schedule': '1',
+        'data-fm-sched-layout': isTransposed ? 'transposed' : 'vertical',
         onClick: () => {
           if (nowFn() < suppressStageClickUntilRef.current) return
           if (optionsOpen) setOptionsOpen(false)
           if (sortOpen) setSortOpen(false)
           if (swatchOpenFor) setSwatchOpenFor('')
           if (effectiveSelectedId) dismissDetailPopover()
+          if (Object.keys(scrubHighlights).length > 0) setScrubHighlights({})
         },
       },
       sidebarEl,
@@ -1999,6 +2952,7 @@ export function createWorkspaceScheduleView(deps = {}) {
                   className: 'fm-sched-err-retry',
                   onClick: () => {
                     setLoadError('')
+                    loadedEnvelopeRef.current = null
                     setLocalRefreshSeq((n) => n + 1)
                   },
                 },
@@ -2008,38 +2962,20 @@ export function createWorkspaceScheduleView(deps = {}) {
           : null,
         syncBannerEl,
         nightBannerEl,
-        gridScrollEl,
+        mainCanvasEl,
       ),
       popoverEl,
-      hoveredChapterTip && hoveredChapterTip.block
-        ? (() => {
-            const tb = hoveredChapterTip.block
-            const tStart = tb._origStartMin ?? tb.startMin
-            const tEnd = tb._origEndMin ?? tb.endMin
-            const tDur = Math.max(1, tEnd - tStart)
-            const tPt = tb.phaseType || 'none'
-            const tLabel = PHASE_LABEL_MAP[tPt] || '未划章'
-            const tipPos = chapterTipPosRef.current || hoveredChapterTip
-            return h(
-              'div',
-              {
-                ref: chapterTipRef,
-                className: 'fm-sched-ch-tip',
-                role: 'tooltip',
-                style: {
-                  left: `${tipPos.left}px`,
-                  top: `${tipPos.top}px`,
-                },
-              },
-              h(
-                'div',
-                { className: 'fm-sched-ch-tip-meta' },
-                `${formatMinuteHHMM(tStart)}–${formatMinuteHHMM(tEnd)} (${formatDurationLabel(tDur)}) · ${tLabel} · ${tb.turnCount || 1}轮`,
-              ),
-              h('div', { className: 'fm-sched-ch-tip-title' }, tb.title),
-              tb.snippet ? h('div', { className: 'fm-sched-ch-tip-snip' }, tb.snippet) : null,
-            )
-          })()
+      renderHoverTooltip(),
+      h('div', { ref: scrubTipRef, className: 'fm-sched-scrub-tip', role: 'tooltip' }),
+      settingsOpen
+        ? h(ScheduleSettingsModal, {
+            rpc,
+            onClose: () => setSettingsOpen(false),
+            onSettingsChanged: () => {
+              loadedEnvelopeRef.current = null
+              setLocalRefreshSeq((n) => n + 1)
+            },
+          })
         : null,
     )
   }

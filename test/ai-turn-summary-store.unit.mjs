@@ -256,11 +256,11 @@ try {
   })
 
   await run('schedule index: replace, window query, batch phases/summaries/forks, purge and reset', async () => {
-    assert.equal(SCHEDULE_INDEX_SCHEMA_VERSION, 1)
+    assert.equal(SCHEDULE_INDEX_SCHEMA_VERSION, 3)
     const dir = path.join(root, 'schedule-index')
     const store = createAiTurnSummaryStore({ getSummaryDir: async () => dir })
     try {
-      const manyFiles = Array.from({ length: 20 }, (_, i) => `src/file-${i}.js`)
+      const manyFiles = Array.from({ length: 28 }, (_, i) => `src/file-${i}.js`)
       await store.replaceScheduleSessionTurns({
         sessionId: 'sched-s1',
         workspaceKey: 'd:/proj-a',
@@ -276,7 +276,7 @@ try {
             endTs: 1700000600000,
             userPreview: '  第一轮   需求  ' + '字'.repeat(200),
             replyPreview: '  第一轮回复  ' + '答'.repeat(300),
-            fileCount: 20,
+            fileCount: 28,
             files: manyFiles.concat(['src/file-0.js']),
             isInFlight: false,
           },
@@ -323,7 +323,8 @@ try {
       assert.equal(m1.minTs, 1700000000000)
       assert.equal(m1.maxTs, 1700004200000)
       assert.equal(m1.hasInFlight, false)
-      assert.equal(m1.schemaVersion, 1)
+      assert.equal(m1.schemaVersion, 3)
+      assert.ok(m1.openingPrompt.includes('第一轮'))
       assert.equal(metas.get('sched-s2').hasInFlight, true)
 
       // Window overlaps turn 1 of sched-s1 only
@@ -335,10 +336,10 @@ try {
       assert.equal(win1.length, 1)
       assert.equal(win1[0].sessionId, 'sched-s1')
       assert.equal(win1[0].seq, 10)
-      assert.ok(Array.from(win1[0].userPreview).length <= 160)
-      assert.ok(Array.from(win1[0].replyPreview).length <= 240)
-      assert.equal(win1[0].files.length, 16)
-      assert.equal(win1[0].fileCount, 20)
+      assert.ok(Array.from(win1[0].userPreview).length <= 200)
+      assert.ok(Array.from(win1[0].replyPreview).length <= 280)
+      assert.equal(win1[0].files.length, 24)
+      assert.equal(win1[0].fileCount, 28)
 
       // Batch phases (v2 only, excludes legacy v1), summaries and forks
       await store.replacePhasesInRange({
@@ -457,10 +458,171 @@ try {
       const batchMetas = await store.getScheduleSessionMetas(['batch-1', 'batch-2'])
       assert.equal(batchMetas.get('batch-1')?.asOfSeq, 12)
       assert.equal(batchMetas.get('batch-2')?.hasInFlight, true)
+
+      // Tail batch upsert merges new turns cleanly while keeping earlier turns & opening_prompt
+      await store.upsertScheduleSessionsTailBatch([
+        {
+          sessionId: 'batch-1',
+          workspaceKey: 'd:/demo',
+          asOfSeq: 30,
+          hasInFlight: false,
+          floorStartSeq: 12,
+          turns: [
+            {
+              seq: 12,
+              startSeq: 1,
+              endSeq: 12,
+              turn: 1,
+              startTs: 1700010000000,
+              endTs: 1700010600000,
+              triggerKind: 'human',
+              userPreview: 'b1',
+              replyPreview: 'r1',
+              fileCount: 0,
+              files: [],
+            },
+            {
+              seq: 30,
+              startSeq: 20,
+              endSeq: 30,
+              turn: 2,
+              startTs: 1700011000000,
+              endTs: 1700011600000,
+              triggerKind: 'cron',
+              userPreview: '定时检查',
+              replyPreview: '已巡检',
+              fileCount: 1,
+              files: ['cron.js'],
+            },
+          ],
+        },
+      ])
+      const tailTurns = await store.getScheduleSessionTurns('batch-1')
+      assert.equal(tailTurns.length, 2)
+      assert.equal(tailTurns[1].triggerKind, 'cron')
+      const lastMap = await store.getScheduleSessionLastTurns(['batch-1'])
+      assert.equal(lastMap.get('batch-1')?.turn, 2)
+      assert.equal(lastMap.get('batch-1')?.startSeq, 20)
+
+      // resetScheduleIndex clears ONLY schedule tables and preserves phases & summaries
+      await store.replacePhasesInRange({
+        sessionId: 'keep-me',
+        fromSeq: 1,
+        toSeq: 10,
+        phases: [
+          {
+            phaseId: 'ph-keep',
+            ordinal: 1,
+            startTurn: 1,
+            endTurn: 1,
+            startSeq: 1,
+            endSeq: 10,
+            phaseType: 'design',
+            title18: '保留阶段',
+            oneLine36: '不被安全重建清除',
+            recap200: '复盘保留',
+            schemaVersion: 2,
+          },
+        ],
+      })
+      await store.upsertSummary({
+        sessionId: 'keep-me',
+        seq: 10,
+        turn: 1,
+        answerHash: 'ah-keep',
+        promptHash: 'ph-keep',
+        title22: '保留摘要',
+        summary200: '摘要保留',
+        modelId: 'flash',
+      })
+      const statsBefore = await store.getScheduleCacheStats()
+      assert.ok(statsBefore.sessionCount >= 2 && statsBefore.turnCount >= 3)
+      await store.resetScheduleIndex()
+      const statsAfter = await store.getScheduleCacheStats()
+      assert.equal(statsAfter.sessionCount, 0)
+      assert.equal(statsAfter.turnCount, 0)
+      const keptPhases = await store.getScheduleSessionsPhases(['keep-me'])
+      assert.equal(keptPhases.get('keep-me')?.length, 1)
+      const keptSums = await store.getScheduleSessionsSummaries(['keep-me'])
+      assert.equal(keptSums.get('keep-me')?.get(10)?.summary200, '摘要保留')
     } finally {
       await store.close()
     }
   })
+
+  await run(
+    'schedule index v1/v2 -> v3 selective migration upgrades healthy sessions and re-queues >30m single turns',
+    async () => {
+      const dir = path.join(root, 'schedule-v3-migration')
+      const store1 = createAiTurnSummaryStore({ getSummaryDir: async () => dir })
+      try {
+        await store1.replaceScheduleSessionsBatch([
+          {
+            sessionId: 'healthy-s',
+            workspaceKey: 'd:/proj',
+            asOfSeq: 10,
+            hasInFlight: false,
+            turns: [
+              {
+                seq: 10,
+                startSeq: 1,
+                endSeq: 10,
+                turn: 1,
+                startTs: 1700000000000,
+                endTs: 1700000300000, // 5 min -> healthy
+                userPreview: '正常五分钟任务',
+                replyPreview: '完成',
+                fileCount: 0,
+                files: [],
+              },
+            ],
+          },
+          {
+            sessionId: 'suspect-long-s',
+            workspaceKey: 'd:/proj',
+            asOfSeq: 20,
+            hasInFlight: false,
+            turns: [
+              {
+                seq: 20,
+                startSeq: 1,
+                endSeq: 20,
+                turn: 1,
+                startTs: 1700000000000,
+                endTs: 1700007200000, // 120 min -> suspect (>30m)
+                userPreview: '疑似跨夜拉长单轮',
+                replyPreview: '完成',
+                fileCount: 0,
+                files: [],
+              },
+            ],
+          },
+        ])
+      } finally {
+        await store1.close()
+      }
+
+      // Downgrade schema_version to 2 and clear opening_prompt directly in SQLite to simulate v2 DB
+      const { DatabaseSync } = await import('node:sqlite')
+      const db = new DatabaseSync(path.join(dir, 'turn-summaries.db'))
+      try {
+        db.exec(`UPDATE schedule_session_meta SET schema_version = 2, opening_prompt = ''`)
+      } finally {
+        db.close()
+      }
+
+      // Reopen store: migration should upgrade healthy-s to v3 (with opening_prompt) while keeping suspect-long-s at v2
+      const store2 = createAiTurnSummaryStore({ getSummaryDir: async () => dir })
+      try {
+        const metas = await store2.getScheduleSessionMetas(['healthy-s', 'suspect-long-s'])
+        assert.equal(metas.get('healthy-s')?.schemaVersion, 3)
+        assert.equal(metas.get('healthy-s')?.openingPrompt, '正常五分钟任务')
+        assert.equal(metas.get('suspect-long-s')?.schemaVersion, 2)
+      } finally {
+        await store2.close()
+      }
+    },
+  )
 } finally {
   await fsp.rm(root, { recursive: true, force: true })
 }

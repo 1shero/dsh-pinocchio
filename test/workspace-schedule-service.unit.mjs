@@ -663,7 +663,7 @@ try {
   )
 
   await run(
-    'Regression: ctrl.events & ctrl.list receive valid AbortSignal (throwIfAborted), overlapping calls dedupe per-session & cap global concurrency <= 2, budget stops on errors',
+    'Regression: ctrl.events & ctrl.list receive valid AbortSignal (throwIfAborted), overlapping calls dedupe per-session & cap global concurrency (default <= 4, configurable), budget stops on errors',
     async () => {
       const store = createAiTurnSummaryStore({ getSummaryDir: async () => path.join(root, 'signal-and-dedupe') })
       try {
@@ -771,7 +771,7 @@ try {
           a.blocks.length === 4 && b.blocks.length === 4 && c.blocks.length === 4,
           'all 4 sessions must produce blocks',
         )
-        assert.ok(peakActiveEvents <= 2, `global concurrent ctrl.events must stay <= 2, got ${peakActiveEvents}`)
+        assert.ok(peakActiveEvents <= 4, `global concurrent ctrl.events must stay <= 4, got ${peakActiveEvents}`)
         for (const sid of ['sig-1', 'sig-2', 'sig-3', 'sig-4']) {
           assert.equal(
             scanCounts.get(sid),
@@ -1384,6 +1384,338 @@ try {
         assert.equal(res.blocks[0].sessionId, 'sc-promoted')
         assert.equal(res.blocks[0].startSeq, 11)
         assert.ok(res.blocks[0].title.includes('转正边聊自己的新提问'))
+      } finally {
+        await store.close()
+      }
+    },
+  )
+
+  await run(
+    'v0.2.1: incremental stopAtSeq tail scan, fast-path SQLite detail read, strict workspace membership, and permanent exclusion settings/reset',
+    async () => {
+      const store = createAiTurnSummaryStore({ getSummaryDir: async () => path.join(root, 'v021-pipeline') })
+      try {
+        let savedSettings = {
+          theme: {},
+          preview: {},
+          cache: {},
+          ai: {},
+          wallpaper: {},
+          schedule: {
+            hiddenWorkspaceIds: [],
+            hiddenPathPrefixes: [],
+            hiddenTitleKeywords: [],
+            hideInternalByDefault: true,
+          },
+        }
+        let session2AsOfSeq = 10
+        const eventsCalls = []
+        const fakeCtrl = {
+          async list(_r, signal) {
+            signal.throwIfAborted()
+            return [
+              {
+                sessionId: 's-tail',
+                cwd: 'D:\\proj-keep',
+                createdAt: tsCn('2026-12-13T09:00:00'),
+                updatedAt: tsCn('2026-12-13T10:20:00'),
+                running: false,
+                projections: { asOfSeq: session2AsOfSeq, values: { title: '增量扫描会话' } },
+              },
+              {
+                sessionId: 's-orphan',
+                cwd: 'D:\\proj-keep',
+                createdAt: tsCn('2026-12-13T09:10:00'),
+                updatedAt: tsCn('2026-12-13T09:15:00'),
+                running: false,
+                projections: { asOfSeq: 5, values: { title: '未挂靠孤儿会话' } },
+              },
+              {
+                sessionId: 's-secret-kw',
+                cwd: 'D:\\proj-keep',
+                createdAt: tsCn('2026-12-13T09:20:00'),
+                updatedAt: tsCn('2026-12-13T09:25:00'),
+                running: false,
+                projections: { asOfSeq: 6, values: { title: 'Heartbeat 定时巡检' } },
+              },
+            ]
+          },
+          async events(req, signal) {
+            signal.throwIfAborted()
+            eventsCalls.push({ sid: req.address.sessionId, before: req.before })
+            if (req.address.sessionId === 's-tail') {
+              const all = [
+                {
+                  seq: 2,
+                  type: 'user/message',
+                  time: tsCn('2026-12-13T09:00:00'),
+                  data: { source: { kind: 'user' }, content: [{ type: 'text', text: '第一轮短消息' }] },
+                },
+                {
+                  seq: 10,
+                  type: 'assistant/message',
+                  time: tsCn('2026-12-13T09:05:00'),
+                  data: { turn: 1, message: { role: 'assistant', content: [{ type: 'text', text: '第一轮完成' }] } },
+                },
+              ]
+              if (session2AsOfSeq >= 20) {
+                all.push(
+                  {
+                    seq: 15,
+                    type: 'user/message',
+                    time: tsCn('2026-12-13T09:12:00'),
+                    data: { source: { kind: 'user' }, content: [{ type: 'text', text: '第二轮增量消息' }] },
+                  },
+                  {
+                    seq: 20,
+                    type: 'assistant/message',
+                    time: tsCn('2026-12-13T09:18:00'),
+                    data: { turn: 2, message: { role: 'assistant', content: [{ type: 'text', text: '第二轮完成' }] } },
+                  },
+                )
+              }
+              return { records: all, hasMore: false }
+            }
+            return {
+              records: [
+                {
+                  seq: 1,
+                  type: 'user/message',
+                  time: tsCn('2026-12-13T09:20:00'),
+                  data: { source: { kind: 'user' }, content: [{ type: 'text', text: '心跳测试' }] },
+                },
+                {
+                  seq: 6,
+                  type: 'assistant/message',
+                  time: tsCn('2026-12-13T09:22:00'),
+                  data: { turn: 1, message: { role: 'assistant', content: [{ type: 'text', text: 'OK' }] } },
+                },
+              ],
+              hasMore: false,
+            }
+          },
+        }
+
+        const svc = createWorkspaceScheduleService({
+          sessionController: () => fakeCtrl,
+          workspaceViews: () => [
+            {
+              id: 'ws-keep',
+              path: 'D:\\proj-keep',
+              title: 'proj-keep',
+              sessionIds: ['s-tail', 's-secret-kw'], // s-orphan intentionally absent!
+            },
+          ],
+          turnSummaryStore: store,
+          readSettings: async () => savedSettings,
+          saveSettings: async (patch) => {
+            savedSettings = { ...savedSettings, schedule: { ...savedSettings.schedule, ...(patch.schedule || {}) } }
+            return savedSettings
+          },
+        })
+
+        const req = {
+          rangeStartMs: tsCn('2026-12-13T00:00:00'),
+          rangeEndMs: tsCn('2026-12-13T23:59:59'),
+          monthStartMs: tsCn('2026-12-01T00:00:00'),
+          monthEndMs: tsCn('2026-12-31T23:59:59'),
+          tzOffsetMin: TZ_CN,
+        }
+
+        // 1. Strict membership: s-orphan excluded because workspaceViews has populated sessionIds
+        const r1 = await svc.getSchedule(req)
+        const sids1 = r1.blocks.map((b) => b.sessionId)
+        assert.ok(sids1.includes('s-tail'))
+        assert.ok(sids1.includes('s-secret-kw'))
+        assert.equal(sids1.includes('s-orphan'), false, 'orphan session outside workspace.sessionIds must be excluded')
+
+        // 2. Fast-path SQLite detail read: 0 ctrl.events calls for settled short previews
+        const eventsCountBeforeDetail = eventsCalls.length
+        const det = await svc.getScheduleDetail({ sessionId: 's-tail', startSeq: 2, endSeq: 10 })
+        assert.equal(det.ok, true)
+        assert.equal(det.turns.length, 1)
+        assert.equal(det.turns[0].userText, '第一轮短消息')
+        assert.equal(
+          eventsCalls.length,
+          eventsCountBeforeDetail,
+          'fast-path detail read must hit SQLite with 0 ctrl.events calls',
+        )
+
+        // 3. Incremental tail scan when s-tail advances asOfSeq 10 -> 20
+        session2AsOfSeq = 20
+        const r2 = await svc.getSchedule(req)
+        const tailBlock = r2.blocks.find((b) => b.sessionId === 's-tail')
+        assert.ok(tailBlock)
+        assert.equal(tailBlock.turnCount, 2)
+        assert.equal(tailBlock.messages.length, 2)
+
+        // 4. Permanent exclusion via saveScheduleSettings filters out s-secret-kw
+        const saved = await svc.saveScheduleSettings({
+          hiddenTitleKeywords: ['heartbeat'],
+        })
+        assert.equal(saved.ok, true)
+        assert.deepEqual(saved.settings.hiddenTitleKeywords, ['heartbeat'])
+        const r3 = await svc.getSchedule(req)
+        assert.equal(
+          r3.blocks.some((b) => b.sessionId === 's-secret-kw'),
+          false,
+          'keyword-excluded session must disappear after saving schedule settings',
+        )
+
+        // 5. Safe cache reset clears schedule index while preserving phases
+        await store.replacePhasesInRange({
+          sessionId: 's-tail',
+          fromSeq: 1,
+          toSeq: 20,
+          phases: [
+            {
+              phaseId: 'ph-safe',
+              ordinal: 1,
+              startTurn: 1,
+              endTurn: 2,
+              startSeq: 2,
+              endSeq: 20,
+              phaseType: 'implement',
+              title18: '保留章节',
+              oneLine36: '安全重建不清除章节',
+              recap200: '复盘保留',
+              schemaVersion: 2,
+            },
+          ],
+        })
+        const resetRes = await svc.resetScheduleCache()
+        assert.equal(resetRes.ok, true)
+        assert.equal(resetRes.cacheStats.sessionCount, 0)
+        const phasesAfterReset = await store.getScheduleSessionsPhases(['s-tail'])
+        assert.equal(phasesAfterReset.get('s-tail')?.length, 1)
+      } finally {
+        await store.close()
+      }
+    },
+  )
+
+  await run(
+    'Review regressions: warm cache invalidates on phase/title updates, and slow-path detail preserves canonical turn numbers & totalTurns',
+    async () => {
+      const store = createAiTurnSummaryStore({ getSummaryDir: async () => path.join(root, 'review-regressions') })
+      try {
+        let sessionTitle = '原始会话标题'
+        const longPrompt = '这是一段超过两百字符的详细需求描述，用于触发详情慢路径回读事件流：' + '详'.repeat(220)
+        const fakeCtrl = {
+          async list(_r, signal) {
+            signal.throwIfAborted()
+            return [
+              {
+                sessionId: 's-reg',
+                cwd: 'D:\\proj-reg',
+                createdAt: tsCn('2026-12-13T09:00:00'),
+                updatedAt: tsCn('2026-12-13T10:00:00'),
+                running: false,
+                projections: { asOfSeq: 30, values: { title: sessionTitle } },
+              },
+            ]
+          },
+          async events(_req, signal) {
+            signal.throwIfAborted()
+            return {
+              records: [
+                {
+                  seq: 2,
+                  type: 'user/message',
+                  time: tsCn('2026-12-13T09:00:00'),
+                  data: { source: { kind: 'user' }, content: [{ type: 'text', text: '第一轮短提问' }] },
+                },
+                {
+                  seq: 10,
+                  type: 'assistant/message',
+                  time: tsCn('2026-12-13T09:05:00'),
+                  data: { turn: 1, message: { role: 'assistant', content: [{ type: 'text', text: '第一轮回复' }] } },
+                },
+                {
+                  seq: 12,
+                  type: 'user/message',
+                  time: tsCn('2026-12-13T09:10:00'),
+                  data: { source: { kind: 'user' }, content: [{ type: 'text', text: longPrompt }] },
+                },
+                {
+                  seq: 20,
+                  type: 'assistant/message',
+                  time: tsCn('2026-12-13T09:15:00'),
+                  data: { turn: 2, message: { role: 'assistant', content: [{ type: 'text', text: '第二轮回复' }] } },
+                },
+                {
+                  seq: 22,
+                  type: 'user/message',
+                  time: tsCn('2026-12-13T09:20:00'),
+                  data: { source: { kind: 'user' }, content: [{ type: 'text', text: '第三轮短提问' }] },
+                },
+                {
+                  seq: 30,
+                  type: 'assistant/message',
+                  time: tsCn('2026-12-13T09:25:00'),
+                  data: { turn: 3, message: { role: 'assistant', content: [{ type: 'text', text: '第三轮回复' }] } },
+                },
+              ],
+              hasMore: false,
+            }
+          },
+        }
+        const svc = createWorkspaceScheduleService({
+          sessionController: () => fakeCtrl,
+          workspaceViews: () => [{ id: 'ws-reg', path: 'D:\\proj-reg', title: 'proj-reg', sessionIds: ['s-reg'] }],
+          turnSummaryStore: store,
+        })
+        const req = {
+          rangeStartMs: tsCn('2026-12-13T00:00:00'),
+          rangeEndMs: tsCn('2026-12-13T23:59:59'),
+          monthStartMs: tsCn('2026-12-01T00:00:00'),
+          monthEndMs: tsCn('2026-12-31T23:59:59'),
+          tzOffsetMin: TZ_CN,
+        }
+
+        // 1. Initial scan & warm cache population
+        const r1 = await svc.getSchedule(req)
+        assert.equal(r1.blocks.length, 1)
+        assert.equal(r1.blocks[0].kind, 'raw')
+        assert.equal(r1.blocks[0].sessionTitle, '原始会话标题')
+
+        // 2. Writing phases to store (without changing host asOfSeq/updatedAt) must invalidate warm cache
+        await store.replacePhasesInRange({
+          sessionId: 's-reg',
+          fromSeq: 1,
+          toSeq: 30,
+          phases: [
+            {
+              phaseId: 'ph-reg-1',
+              ordinal: 1,
+              startTurn: 1,
+              endTurn: 3,
+              startSeq: 2,
+              endSeq: 30,
+              phaseType: 'implement',
+              title18: '新划分章节',
+              oneLine36: '验证暖缓存即时失效',
+              recap200: '完整复盘',
+              schemaVersion: 2,
+            },
+          ],
+        })
+        const r2 = await svc.getSchedule(req)
+        assert.equal(r2.blocks[0].kind, 'phase', 'warm cache must invalidate after phase write')
+        assert.equal(r2.blocks[0].title, '新划分章节')
+
+        // 3. Renaming session title (without changing asOfSeq/updatedAt) must invalidate warm cache
+        sessionTitle = '已重命名会话标题'
+        const r3 = await svc.getSchedule(req)
+        assert.equal(r3.blocks[0].sessionTitle, '已重命名会话标题', 'warm cache must invalidate on title change')
+
+        // 4. Slow-path detail read for suffix [12, 30] must preserve canonical turns #2/#3 and totalTurns=3
+        const detail = await svc.getScheduleDetail({ sessionId: 's-reg', startSeq: 12, endSeq: 30 })
+        assert.equal(detail.ok, true)
+        assert.equal(detail.turns.length, 2)
+        assert.equal(detail.turns[0].turn, 2, 'slow-path detail must keep canonical turn #2, not reset to #1')
+        assert.equal(detail.turns[1].turn, 3, 'slow-path detail must keep canonical turn #3')
+        assert.equal(detail.session.totalTurns, 3, 'slow-path detail must preserve full session totalTurns=3')
       } finally {
         await store.close()
       }
