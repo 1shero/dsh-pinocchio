@@ -9,7 +9,7 @@
 <br />
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Version: 0.7.5](https://img.shields.io/badge/version-0.7.5-10b981.svg)](CHANGELOG.md)
+[![Version: 0.7.6](https://img.shields.io/badge/version-0.7.6-10b981.svg)](CHANGELOG.md)
 [![Windows 10/11](https://img.shields.io/badge/Platform-Windows%2010%2F11%20Only-0078d4.svg)](#1-分钟安装与使用)
 [![DeepSeek Harness 0.2.2 / 0.3.0](https://img.shields.io/badge/DeepSeek%20Harness-0.2.2--rc.5%20%7C%200.3.0--rc.2-0969da.svg)](https://github.com/deepseek-ai/deepseek-harness)
 [![CI](https://github.com/1shero/dsh-pinocchio/actions/workflows/ci.yml/badge.svg)](https://github.com/1shero/dsh-pinocchio/actions/workflows/ci.yml)
@@ -202,7 +202,7 @@ dsh plugin --profile web add github:1shero/dsh-pinocchio
 
 ### 方式二：GitHub Releases 离线压缩包安装（无网络 / 兜底方式）
 
-1. 前往 [GitHub Releases](https://github.com/1shero/dsh-pinocchio/releases) 下载最新压缩包（例如 `dsh-pinocchio-v0.7.5.zip`），将其解压到一个本地父目录（例如 `D:\Plugins\`）——压缩包内已自带顶层目录 `dsh-pinocchio-0.7.5\`，解压后即得到直接包含 `package.json` 的目录 `D:\Plugins\dsh-pinocchio-0.7.5\`（请勿先建同名文件夹再解压，以免出现双层嵌套）。
+1. 前往 [GitHub Releases](https://github.com/1shero/dsh-pinocchio/releases) 下载最新压缩包（例如 `dsh-pinocchio-v0.7.6.zip`），将其解压到一个本地父目录（例如 `D:\Plugins\`）——压缩包内已自带顶层目录 `dsh-pinocchio-0.7.6\`，解压后即得到直接包含 `package.json` 的目录 `D:\Plugins\dsh-pinocchio-0.7.6\`（请勿先建同名文件夹再解压，以免出现双层嵌套）。
 2. 将**直接包含 `package.json` 的目录路径**交给 DSH 中的 AI 助手，请它调用 `plugin_manager` 的 `install_bundle` 安装该目录；或参照解压目录内附带的 `INSTALL.md` 手动安装。
 3. **完整退出并重新启动 DSH**。
 

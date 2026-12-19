@@ -4,6 +4,26 @@
 
 ## [Unreleased]
 
+## [0.7.6] — 2026-12-19
+
+### 新增（Added）
+
+- **工作日程（Workspace Schedule）全量对齐 `dsh-session-cal` v0.2.1 新特性**（完整保留 DSH-OS Stage 1 章节与双色模式、AI 总管引用及 4 态磨玻璃体系）：
+  - **横向转置瀑布流视图（`⇄`）**：新增 `src/supervisor/workspace-schedule-transposed.js` 与 `src/supervisor/workspace-schedule-transposed-motion.js`，提供左侧可拖宽分栏表（`240–560px` / `≤55%`）+ 右侧 24h 水平时间轴（偶点紧凑刻度与顶栏红色当前时刻胶囊），支持单键「展开全部消息 / 收起全部消息」、日 → 会话块 → 逐条消息三层展开、GPU WAAPI FLIP 位移与卷帘退场动效、折叠日 20px 彩色汇总条与合并时长标签（展开自动隐藏）、多消息块展开隐藏父条并切换 `–HH:MM` 与时长胶囊、描边 `N条 ▾` 旋转徽章（联动隐藏消息数设置）、空白轨道折叠以及 Direct-DOM Hover Scrub（含「间隙归属」与点击展开高亮 `.is-scrub-hl`）。
+  - **未划章多消息卡片与系统唤醒折叠**：`src/core/ai-events.js` 新增系统唤醒折叠分类，自动将 `task-notification` 与系统唤醒归入前一条真实用户消息的 `+N唤醒` 徽章，同时独立保留 `[定时]` 与 `[Webhook]` 标签；未划章会话块在垂直时间网格中按真实用户消息展示 `N条` 列表；新增周视图「隐藏消息行时间」选项（默认开启）、卡片头部 160ms GPU 垂直悬浮切换（会话标题 ↔ 工作区名）与全卡片直写 DOM 悬浮预览提示。
+  - **周视图自定义隐藏星期、16 色与自由拾色器、双粒度清单与交互式文件芯片**：支持按需隐藏周视图任意 1–6 天（内置「5 天工作日」预设、顶栏 `N天` 胶囊、迷你月历灰显与点击就地临时展开 / `×` 收起）；工作区调色板由 8 色升级为 4×4 16 色低饱和矿物色，并支持原生拾色器、`#RRGGBB` 自由输入（深浅主题自动 WCAG 亮度钳制）与恢复默认；左栏底部清单旁新增 `32×32` 圆形粒度切换（会话块 / 逐条消息）；详情浮窗支持 `#N` 消息自动滚动高亮与交互式交付文件芯片（左键打开、内联复制路径、右键菜单）。
+  - **永久排除规则与安全缓存重建**：`settings.json` 新增第 6 个 `schedule` 分区；Host 新增 `workspaceScheduleSettings` / `workspaceScheduleSettingsSave` / `workspaceScheduleCacheReset` 三个受 `workspaceManagerActive()` 门控的 RPC（Host 注册动作总计 **193** 项），配套 `src/supervisor/workspace-schedule-settings-modal.js` 设置弹窗，支持按工作区 ID、路径前缀与标题/提示词关键词永久排除会话，并提供「仅清理日程表与元数据、保留 Stage 1 LLM 章节」的安全重建索引功能。
+  - **文档与在线试玩升级**：同步更新 README、Wiki、模块手册与独立零后端演示页 `docs/demo/workspace-schedule.html`（横向转置瀑布流与 `dsh-session-cal` 试玩 1:1 视觉与动效对齐）。
+
+### 修复与性能优化（Fixed）
+
+- **日程引擎 SQLite Schema v3 与增量聚合重构**：
+  - `lib/ai-turn-summary-store.js` 升级日程派生表至 Schema v3（含 `getWriteVersion()` 写版本号、tail-batch 增量写入与独立 `resetScheduleCache()`）。
+  - `lib/workspace-schedule-service.js` 实现基于 `stopAtSeq` 的增量尾扫、4 路轻扫 + 1 槽重扫并发调度、10 分钟损坏会话退避与孤立会话清理、基于写版本 + 标题/工作区签名自动失效的 4 槽暖缓存、SQLite 快路径详情读取（绕开冗余 JSONL 回放）以及工作区归属 `workspace.sessionIds[]` 实时对齐。
+  - `lib/ai-phase-service.js` 补齐取消/异常 `turn/end`、`turn/start` 封口以及 10 分钟连续未应答防误粘连守卫，修复旧数据尾轮时间戳漂移。
+- **主题感知、交互边界与单测回归修复**：
+  - 修复深浅外观切换检测（监听 `data-fm-appearance` 而非缺失类名）、慢路径 `stopAtSeq` 轮号偏移、单卡与消息行复合键防误双击、设置弹窗保存失败状态回滚及 Flex 纵向滚动收缩缺陷；补齐 `test/settings.smoke.mjs` 对 `schedule` 设置分区的断言覆盖（`npm run test:full` 全部 **175/175** 通过）。
+
 ## [0.7.5] — 2026-12-16
 
 ### 新增（Added）
