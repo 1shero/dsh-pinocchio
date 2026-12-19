@@ -46,7 +46,8 @@ function eq(name, actual, expected) {
   eq('default ai summary maxTokens constant', AI_SUMMARY_MAX_TOKENS, { min: 100, max: 4000, default: 400 })
   eq('default ai previewMaxLiveStreams constant', AI_PREVIEW_MAX_LIVE_STREAMS, { min: 1, max: 32, default: 10 })
   eq('default wallpaper', value.wallpaper, DEFAULT_SETTINGS.wallpaper)
-  eq('default shape', Object.keys(value).sort(), ['ai', 'cache', 'preview', 'theme', 'wallpaper'])
+  eq('default schedule', value.schedule, DEFAULT_SETTINGS.schedule)
+  eq('default shape', Object.keys(value).sort(), ['ai', 'cache', 'preview', 'schedule', 'theme', 'wallpaper'])
   eq('default theme shape', Object.keys(value.theme).length, 5)
 }
 
@@ -144,6 +145,12 @@ function eq(name, actual, expected) {
       customId: 'wp-123',
       dim: 35,
     },
+    schedule: {
+      hiddenWorkspaceIds: ['ws-1'],
+      hiddenPathPrefixes: ['D:/Archive'],
+      hiddenTitleKeywords: ['试运行'],
+      hideInternalByDefault: false,
+    },
   })
   eq('keeps every supported setting', value, {
     theme: {
@@ -179,6 +186,12 @@ function eq(name, actual, expected) {
       preset: 2,
       customId: 'wp-123',
       dim: 35,
+    },
+    schedule: {
+      hiddenWorkspaceIds: ['ws-1'],
+      hiddenPathPrefixes: ['D:/Archive'],
+      hiddenTitleKeywords: ['试运行'],
+      hideInternalByDefault: false,
     },
   })
   eq(
