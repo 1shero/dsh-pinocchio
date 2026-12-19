@@ -72,6 +72,7 @@ const TOOL_ACTIONS = Object.freeze({
   write_stdin: '写入输入',
   code: '代码',
   run_code: '运行代码',
+  cua: '操作电脑',
   cua_run_code: '运行代码',
   glob: '搜索',
   grep: '搜索',
@@ -337,7 +338,9 @@ export function toolRowModel(row) {
             ? args.objective
             : typeof args.task === 'string'
               ? args.task
-              : path || command || query
+              : name === 'cua' && typeof args.method === 'string' && args.method.trim()
+                ? args.method.trim()
+                : path || command || query
     summary = label || name
   }
   let muted = ''

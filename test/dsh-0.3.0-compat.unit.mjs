@@ -65,8 +65,15 @@ import { createAiTurnSearchService } from '../lib/ai-turn-search.js'
 import { createPrismService } from '../lib/prism-service.js'
 import { mergePendingInboxItems, readNativePendingSource } from '../src/core/pending-inbox.js'
 import { isSubagentSession as isWmSubagentSession } from '../src/supervisor/workspace-manager-model.js'
-import { toolGlyph } from '../src/ai/dsh-primitives.js'
+import { GLYPH_EXPORT_BASES, toolGlyph } from '../src/ai/dsh-primitives.js'
 import { toolRowModel } from '../src/ai/native-rows.js'
+import {
+  createInteractiveCard,
+  createNativePendingCard,
+  isCuaFirstUseQuestion,
+  matchApprovalIntentQuestion,
+} from '../src/ai/interactive-card.js'
+import { extractPendingDetail, extractPendingTitle, summarizeAiOutcome } from '../src/ai/interaction-history.js'
 import { openDirectFollow } from '../src/ai/direct.js'
 import { createPolling } from '../src/ai/polling.js'
 import { createConversationReducer } from '../src/ai/conversation.js'
@@ -1373,6 +1380,556 @@ await test('Bonus (Subagent SessionAddress): buildSessionAddress uses durable pa
     kind: 'session',
     sessionId: 's-sub-orphan',
   })
+})
+
+/* -------------------------------------------------------------------------- */
+/* DSH 0.3.0-rc.3 / rc.4: CUA approval/first-use cards, autoReject/countdown  */
+/* -------------------------------------------------------------------------- */
+
+function mountPendingMirror(pending) {
+  const slots = new Map()
+  const effects = new Map()
+  let instance = 'root'
+  let cursor = 0
+  let dirty = false
+  const React = {
+    useState(initial) {
+      const key = instance + '#s' + cursor
+      cursor += 1
+      if (!slots.has(key)) slots.set(key, typeof initial === 'function' ? initial() : initial)
+      return [
+        slots.get(key),
+        (next) => {
+          const val = typeof next === 'function' ? next(slots.get(key)) : next
+          if (Object.is(val, slots.get(key))) return
+          slots.set(key, val)
+          dirty = true
+        },
+      ]
+    },
+    useEffect(fn, deps) {
+      const key = instance + '#e' + cursor
+      cursor += 1
+      const prev = effects.get(key)
+      const changed =
+        !prev ||
+        !deps ||
+        !prev.deps ||
+        deps.length !== prev.deps.length ||
+        deps.some((d, i) => !Object.is(d, prev.deps[i]))
+      if (changed) {
+        if (prev && typeof prev.cleanup === 'function') prev.cleanup()
+        const cleanup = fn()
+        effects.set(key, { deps, cleanup })
+      }
+    },
+  }
+  const h = (type, props, ...children) => ({
+    type,
+    props: props || {},
+    children: children.flat(Infinity).filter((c) => c !== null && c !== undefined && c !== false),
+  })
+  const instantiate = (node, p) => {
+    if (node === null || node === undefined || node === false) return null
+    if (Array.isArray(node)) return node.map((c, i) => instantiate(c, p + '.' + i)).filter((c) => c !== null)
+    if (typeof node !== 'object') return node
+    if (typeof node.type === 'function') {
+      instance = p
+      cursor = 0
+      return instantiate(node.type(node.props), p + '/c')
+    }
+    return {
+      type: node.type,
+      props: node.props || {},
+      children: (node.children || []).map((c, i) => instantiate(c, p + '.' + i)).filter((c) => c !== null),
+    }
+  }
+  const tips = []
+  const InteractiveCard = createInteractiveCard({ h, React, setTip: (t) => tips.push(String(t)) })
+  const NativePendingCard = createNativePendingCard({ h, React, InteractiveCard })
+  let currentPending = pending
+  let tree = null
+  const render = () => {
+    dirty = false
+    tree = instantiate(h(NativePendingCard, { pending: currentPending }), 'root')
+  }
+  render()
+  const walkAll = (n, out = []) => {
+    if (!n || typeof n !== 'object') return out
+    out.push(n)
+    for (const c of n.children || []) walkAll(c, out)
+    return out
+  }
+  const textOf = (n) => {
+    if (typeof n === 'string' || typeof n === 'number') return String(n)
+    if (!n || typeof n !== 'object') return ''
+    return (n.children || []).map(textOf).join('')
+  }
+  return {
+    tips,
+    get tree() {
+      return tree
+    },
+    nodes: () => walkAll(tree),
+    textOf,
+    setPending(next) {
+      currentPending = next
+      render()
+    },
+    render,
+    flush() {
+      let guard = 0
+      while (dirty && guard < 8) {
+        render()
+        guard += 1
+      }
+    },
+    unmount() {
+      for (const eff of effects.values()) {
+        if (eff && typeof eff.cleanup === 'function') eff.cleanup()
+      }
+      effects.clear()
+    },
+  }
+}
+
+await test('DSH 0.3.0-rc.3: NativePendingCard subscribes to autoReject countdown and holds strictly on user interaction', async () => {
+  const listeners = new Set()
+  let unsubscribed = false
+  let holdCalls = 0
+  let snapshot = {
+    state: 'open',
+    waitState: 'counting',
+    channel: 'waterfall',
+    closed: false,
+    autoReject: {
+      remainingMs: 28400,
+      hold() {
+        holdCalls += 1
+        snapshot = { ...snapshot, autoReject: undefined }
+        for (const fn of listeners) fn()
+      },
+    },
+  }
+  const answers = []
+  const pending = {
+    key: 'question:s1:cua-app',
+    kind: 'question',
+    sessionId: 's1',
+    questions: [
+      {
+        id: 'cua-app-access',
+        question: 'Allow computer use to launch if needed, read, capture, and control Notepad?',
+        detail: 'Access stays limited to this session.',
+        options: [
+          { label: 'Allow for this session' },
+          { label: 'Deny' },
+          { label: 'Always allow' },
+          { label: 'Always deny' },
+        ],
+        intent: {
+          kind: 'approval',
+          approve: 'Allow for this session',
+          reject: 'Deny',
+          remember: { approve: 'Always allow', reject: 'Always deny' },
+          subject: { name: '记事本' },
+          display: {
+            question: { zh: '允许自动电脑操作控制记事本？', en: 'Allow computer use to control Notepad?' },
+            detail: { zh: '本次授权仅在当前会话生效，可随时停止。', en: 'Session only.' },
+            approve: { zh: '允许本次会话', en: 'Allow for this session' },
+          },
+        },
+      },
+    ],
+    subscribe(fn) {
+      listeners.add(fn)
+      return () => {
+        listeners.delete(fn)
+        unsubscribed = true
+      }
+    },
+    getSnapshot: () => snapshot,
+    answer(val) {
+      answers.push(val)
+      return Promise.resolve()
+    },
+  }
+
+  const mounted = mountPendingMirror(pending)
+  try {
+    // 1) Mount alone MUST NOT call hold()!
+    assert.equal(holdCalls, 0, 'mounting NativePendingCard must not auto-call hold()')
+    const card = mounted.nodes().find((n) => n.props['data-question-variant'] === 'approval-intent')
+    assert.ok(card, 'cua-app-access must render specialized approval-intent card')
+    assert.equal(card.props['data-auto-reject-sec'], '29')
+    assert.ok(mounted.textOf(card).includes('允许自动电脑操作控制记事本？'), 'must localize question to Chinese')
+    assert.ok(mounted.textOf(card).includes('应用：记事本'), 'must render subject name pill')
+    assert.ok(mounted.textOf(card).includes('本次授权仅在当前会话生效'), 'must localize detail to Chinese')
+
+    const rejectBtn = mounted.nodes().find((n) => n.type === 'button' && n.props['data-cua-action'] === 'reject')
+    const allowBtn = mounted.nodes().find((n) => n.type === 'button' && n.props['data-cua-action'] === 'allow')
+    const rememberBox = mounted.nodes().find((n) => n.type === 'input' && n.props['data-cua-remember'] === '1')
+    assert.equal(mounted.textOf(allowBtn), '允许本次会话')
+    assert.equal(mounted.textOf(rejectBtn), '拒绝 (29s)')
+    assert.ok(rememberBox && rememberBox.props.checked === false, 'remember checkbox must default to unchecked')
+
+    // 2) Countdown tick via pending.subscribe() updates rendered seconds reactively
+    snapshot = { ...snapshot, autoReject: { ...snapshot.autoReject, remainingMs: 26100 } }
+    for (const fn of listeners) fn()
+    mounted.flush()
+    assert.equal(
+      mounted.textOf(mounted.nodes().find((n) => n.type === 'button' && n.props['data-cua-action'] === 'reject')),
+      '拒绝 (27s)',
+    )
+    assert.equal(holdCalls, 0, 'countdown tick must not call hold()')
+
+    // 3) User interaction (mouse move) calls hold() and removes countdown from button
+    const card2 = mounted.nodes().find((n) => n.props['data-question-variant'] === 'approval-intent')
+    card2.props.onMouseMove()
+    mounted.flush()
+    assert.equal(holdCalls, 1, 'card mousemove must trigger autoReject.hold()')
+    assert.equal(
+      mounted.textOf(mounted.nodes().find((n) => n.type === 'button' && n.props['data-cua-action'] === 'reject')),
+      '拒绝',
+    )
+
+    // 4) Unchecked allow submits session-only 'Allow for this session'
+    mounted
+      .nodes()
+      .find((n) => n.type === 'button' && n.props['data-cua-action'] === 'allow')
+      .props.onClick()
+    await Promise.resolve()
+    assert.deepEqual(answers, [{ answers: [{ id: 'cua-app-access', selected: ['Allow for this session'] }] }])
+  } finally {
+    mounted.unmount()
+  }
+  assert.equal(unsubscribed, true, 'unmounting NativePendingCard must dispose pending.subscribe()')
+})
+
+await test('DSH 0.3.0-rc.3: cua-app-access remember checkbox switches submission to Always allow / Always deny; cua-system-input omits remember', async () => {
+  const makeAppPending = (key, out) => ({
+    key,
+    kind: 'question',
+    questions: [
+      {
+        id: 'cua-app-access',
+        question: 'Allow Notepad?',
+        detail: 'Session grant',
+        options: [
+          { label: 'Allow for this session' },
+          { label: 'Deny' },
+          { label: 'Always allow' },
+          { label: 'Always deny' },
+        ],
+        intent: {
+          kind: 'approval',
+          approve: 'Allow for this session',
+          reject: 'Deny',
+          remember: { approve: 'Always allow', reject: 'Always deny' },
+        },
+      },
+    ],
+    answer(val) {
+      out.push(val)
+      return Promise.resolve()
+    },
+  })
+
+  // Checked -> Allow submits 'Always allow'
+  const allowOut = []
+  const m1 = mountPendingMirror(makeAppPending('q:rem-allow', allowOut))
+  const box1 = m1.nodes().find((n) => n.type === 'input' && n.props['data-cua-remember'] === '1')
+  box1.props.onChange({ target: { checked: true } })
+  m1.flush()
+  assert.equal(
+    m1.textOf(m1.nodes().find((n) => n.type === 'button' && n.props['data-cua-action'] === 'allow')),
+    '始终允许',
+  )
+  assert.equal(
+    m1.textOf(m1.nodes().find((n) => n.type === 'button' && n.props['data-cua-action'] === 'reject')),
+    '始终拒绝',
+  )
+  m1.nodes()
+    .find((n) => n.type === 'button' && n.props['data-cua-action'] === 'allow')
+    .props.onClick()
+  await Promise.resolve()
+  assert.deepEqual(allowOut, [{ answers: [{ id: 'cua-app-access', selected: ['Always allow'] }] }])
+  m1.unmount()
+
+  // Checked -> Reject submits 'Always deny'
+  const denyOut = []
+  const m2 = mountPendingMirror(makeAppPending('q:rem-deny', denyOut))
+  m2.nodes()
+    .find((n) => n.type === 'input' && n.props['data-cua-remember'] === '1')
+    .props.onChange({ target: { checked: true } })
+  m2.flush()
+  m2.nodes()
+    .find((n) => n.type === 'button' && n.props['data-cua-action'] === 'reject')
+    .props.onClick()
+  await Promise.resolve()
+  assert.deepEqual(denyOut, [{ answers: [{ id: 'cua-app-access', selected: ['Always deny'] }] }])
+  m2.unmount()
+
+  // cua-system-input has no remember field -> renders 1-click Allow/Deny without remember checkbox
+  const sysOut = []
+  const m3 = mountPendingMirror({
+    key: 'q:sys-input',
+    kind: 'question',
+    questions: [
+      {
+        id: 'cua-system-input',
+        question: 'Allow system keyboard and mouse input?',
+        detail: 'Allows direct system input for this session.',
+        options: [{ label: 'Allow for this session' }, { label: 'Deny' }],
+        intent: {
+          kind: 'approval',
+          approve: 'Allow for this session',
+          reject: 'Deny',
+          display: {
+            question: { zh: '允许模拟系统键鼠输入？', en: 'Allow system keyboard and mouse input?' },
+            detail: { zh: '仅对当前会话生效。', en: 'Session only.' },
+            approve: { zh: '允许本次会话', en: 'Allow for this session' },
+          },
+        },
+      },
+    ],
+    answer(val) {
+      sysOut.push(val)
+      return Promise.resolve()
+    },
+  })
+  assert.equal(
+    m3.nodes().some((n) => n.props && n.props['data-cua-remember'] === '1'),
+    false,
+    'cua-system-input must not render remember checkbox',
+  )
+  assert.ok(m3.textOf(m3.tree).includes('允许模拟系统键鼠输入？'))
+  m3.nodes()
+    .find((n) => n.type === 'button' && n.props['data-cua-action'] === 'reject')
+    .props.onClick()
+  await Promise.resolve()
+  assert.deepEqual(sysOut, [{ answers: [{ id: 'cua-system-input', selected: ['Deny'] }] }])
+  m3.unmount()
+})
+
+await test('DSH 0.3.0-rc.3: cua-first-use notice renders localized 1-click Chinese card (with countdown) and rejects spoofed model questions', async () => {
+  let holdCalls = 0
+  const ackOut = []
+  const hostNotice = {
+    id: 'cua-first-use',
+    question: 'New feature: computer use',
+    detail:
+      'DeepSeek Harness can now operate desktop apps for you. You will be asked to approve any app before the agent accesses it.',
+    options: [{ label: 'Got it' }],
+  }
+  assert.equal(isCuaFirstUseQuestion(hostNotice), true)
+  assert.equal(
+    isCuaFirstUseQuestion({
+      id: 'cua-first-use',
+      question: 'New feature: computer use',
+      detail: 'Spoofed detail from model',
+      options: [{ label: 'Got it' }],
+    }),
+    false,
+    'model-supplied question without exact host detail prefix must not match first-use notice',
+  )
+
+  const m = mountPendingMirror({
+    key: 'q:first-use',
+    kind: 'question',
+    questions: [hostNotice],
+    getSnapshot: () => ({
+      state: 'open',
+      waitState: 'counting',
+      channel: 'waterfall',
+      closed: false,
+      autoReject: {
+        remainingMs: 19200,
+        hold() {
+          holdCalls += 1
+        },
+      },
+    }),
+    answer(val) {
+      ackOut.push(val)
+      return Promise.resolve()
+    },
+  })
+  try {
+    assert.equal(holdCalls, 0, 'mount alone must not hold first-use countdown')
+    assert.ok(m.textOf(m.tree).includes('新功能：自动电脑操作'))
+    assert.equal(
+      m.nodes().some((n) => n.type === 'input'),
+      false,
+      'cua-first-use must omit custom text input',
+    )
+    const ackBtn = m.nodes().find((n) => n.type === 'button' && n.props['data-cua-first-use-ack'] === '1')
+    assert.equal(m.textOf(ackBtn), '知道了 (20s)')
+    ackBtn.props.onClick()
+    await Promise.resolve()
+    assert.equal(holdCalls, 1, 'clicking acknowledge triggers attend/hold before submitting')
+    assert.deepEqual(ackOut, [{ answers: [{ id: 'cua-first-use', selected: ['Got it'] }] }])
+  } finally {
+    m.unmount()
+  }
+})
+
+await test('DSH 0.3.0-rc.3: foreground timed ask_user_question surfaces countdown & calls takeTime() on interaction; 0.2.2 carrier degrades cleanly', async () => {
+  let takeTimeCalls = 0
+  let snap = {
+    state: 'open',
+    waitState: 'counting',
+    channel: 'waterfall',
+    closed: false,
+    countdown: { remainingMs: 14500, running: true },
+  }
+  const listeners = new Set()
+  const m = mountPendingMirror({
+    key: 'q:timed-1',
+    kind: 'question',
+    questions: [{ id: 'q1', question: '选择方案？', options: [{ label: '方案 A' }, { label: '方案 B' }] }],
+    subscribe(fn) {
+      listeners.add(fn)
+      return () => listeners.delete(fn)
+    },
+    getSnapshot: () => snap,
+    takeTime() {
+      takeTimeCalls += 1
+      snap = { ...snap, countdown: { remainingMs: 14500, running: false } }
+      for (const fn of listeners) fn()
+    },
+    answer: () => Promise.resolve(),
+  })
+  try {
+    assert.equal(takeTimeCalls, 0, 'mount alone must not call takeTime()')
+    assert.ok(m.textOf(m.tree).includes('剩余 15 秒（交互后暂停）'))
+    const optA = m.nodes().find((n) => n.type === 'button' && n.props['data-option-label'] === '方案 A')
+    optA.props.onClick()
+    m.flush()
+    assert.equal(takeTimeCalls, 1, 'clicking an option calls pending.takeTime()')
+    assert.ok(m.textOf(m.tree).includes('倒计时已暂停'))
+  } finally {
+    m.unmount()
+  }
+
+  // DSH 0.2.2 legacy carrier (no subscribe, no getSnapshot)
+  const legacyOut = []
+  const legacy = mountPendingMirror({
+    key: 'q:legacy-022',
+    kind: 'question',
+    questions: [{ id: 'q1', question: '旧版宿主提问', options: [{ label: '好' }] }],
+    answer(val) {
+      legacyOut.push(val)
+      return Promise.resolve()
+    },
+  })
+  assert.ok(legacy.textOf(legacy.tree).includes('旧版宿主提问'))
+  legacy
+    .nodes()
+    .find((n) => n.type === 'button' && n.props['data-option-label'] === '好')
+    .props.onClick()
+  legacy.flush()
+  legacy
+    .nodes()
+    .find((n) => n.type === 'button' && n.props['data-action'] === 'submit')
+    .props.onClick()
+  await Promise.resolve()
+  assert.deepEqual(legacyOut, [{ answers: [{ id: 'q1', selected: ['好'] }] }])
+  legacy.unmount()
+})
+
+await test('DSH 0.3.0-rc.3/rc.4: interaction-history localizes CUA prompts/outcomes and native-rows/dsh-primitives map raw cua tool', async () => {
+  // interaction-history CUA localization
+  assert.equal(
+    extractPendingTitle({
+      kind: 'question',
+      questions: [
+        {
+          id: 'cua-first-use',
+          question: 'New feature: computer use',
+          detail: 'DeepSeek Harness can now operate desktop apps for you. Extra.',
+          options: [{ label: 'Got it' }],
+        },
+      ],
+    }),
+    '新功能：自动电脑操作',
+  )
+  const appCarrier = {
+    kind: 'question',
+    questions: [
+      {
+        id: 'cua-app-access',
+        question: 'Allow Notepad?',
+        detail: 'Session only',
+        intent: {
+          kind: 'approval',
+          approve: 'Allow for this session',
+          reject: 'Deny',
+          display: {
+            question: { zh: '允许控制记事本？', en: 'Allow Notepad?' },
+            detail: { zh: '仅限本次会话', en: 'Session only' },
+          },
+        },
+      },
+    ],
+  }
+  assert.equal(extractPendingTitle(appCarrier), '允许控制记事本？')
+  assert.equal(extractPendingDetail(appCarrier), '仅限本次会话')
+  assert.equal(
+    summarizeAiOutcome('question', { answers: [{ id: 'cua-app-access', selected: ['Allow for this session'] }] })
+      .summary,
+    '已回答：允许本次会话',
+  )
+  assert.equal(
+    summarizeAiOutcome('question', { answers: [{ id: 'cua-app-access', selected: ['Always allow'] }] }).summary,
+    '已回答：始终允许',
+  )
+  assert.equal(
+    summarizeAiOutcome('question', { answers: [{ id: 'cua-app-access', selected: ['Deny'] }] }).summary,
+    '已回答：拒绝',
+  )
+  assert.equal(
+    summarizeAiOutcome('question', { answers: [{ id: 'cua-app-access', selected: ['Always deny'] }] }).summary,
+    '已回答：始终拒绝',
+  )
+  assert.equal(
+    summarizeAiOutcome('question', { answers: [{ id: 'cua-first-use', selected: ['Got it'] }] }).summary,
+    '已回答：知道了',
+  )
+
+  // Raw `cua` tool mapping (rc.3 CUA default enabled) & omitted bash description (rc.4)
+  assert.equal(matchApprovalIntentQuestion(appCarrier.questions)?.intent.kind, 'approval')
+  const cuaModel = toolRowModel({ name: 'cua', arguments: { method: 'click' }, status: 'ok' })
+  assert.equal(cuaModel.action, '操作电脑')
+  assert.equal(cuaModel.summary, 'click')
+  assert.equal(toolGlyph(cuaModel.variant, 'cua'), 'cursor-outline')
+  assert.equal(GLYPH_EXPORT_BASES['cursor-outline'], 'IconCursorOutline')
+
+  const bashNoDesc = toolRowModel({ name: 'bash', arguments: { command: 'git status' }, status: 'ok' })
+  assert.equal(bashNoDesc.action, '运行命令')
+  assert.equal(bashNoDesc.summary, 'git status')
+
+  // Standard Host tool approval still strictly disallows always-allow (no remember checkbox)
+  const stdApproval = mountPendingMirror({
+    key: 'approval:bash-1',
+    kind: 'approval',
+    toolName: 'bash',
+    reason: 'Run rm -rf build',
+    answer: () => Promise.resolve(),
+  })
+  assert.equal(
+    stdApproval.nodes().some((n) => n.props && n.props['data-cua-remember'] === '1'),
+    false,
+    'standard approval card must never offer remember/always-allow checkbox',
+  )
+  assert.deepEqual(
+    stdApproval
+      .nodes()
+      .filter((n) => n.type === 'button')
+      .map((n) => n.props['data-decision']),
+    ['allowed-once', 'rejected'],
+  )
+  stdApproval.unmount()
 })
 
 console.log(`PASS (${passed} checks)`)

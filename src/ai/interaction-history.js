@@ -7,8 +7,18 @@
 // Respects `state.notificationSettings.storeAiInteractions`: turning it off
 // stops writing new history records while preserving existing ones.
 
+import { isCuaFirstUseQuestion, matchApprovalIntentQuestion, resolveLocalizedValue } from './interactive-card.js'
+
 export const AI_HISTORY_STORAGE_KEY = 'dsh-file-manager.ai-interaction-history.v1'
 export const MAX_AI_HISTORY_ITEMS = 200
+
+const CUA_OUTCOME_LABELS = Object.freeze({
+  'Allow for this session': '允许本次会话',
+  'Always allow': '始终允许',
+  Deny: '拒绝',
+  'Always deny': '始终拒绝',
+  'Got it': '知道了',
+})
 
 function safeStorage(getStorage) {
   try {
@@ -39,6 +49,18 @@ export function extractPendingTitle(item) {
     return String(item.title || '计划确认')
   }
   const questions = Array.isArray(carrier.questions) ? carrier.questions : []
+  if (questions.length === 1 && isCuaFirstUseQuestion(questions[0])) {
+    return '新功能：自动电脑操作'
+  }
+  const approvalMatch = matchApprovalIntentQuestion(questions)
+  if (approvalMatch) {
+    const display = approvalMatch.intent.display
+    const localized = resolveLocalizedValue(
+      display && display.question,
+      approvalMatch.question.header || approvalMatch.question.question || '授权确认',
+    )
+    return localized.slice(0, 64)
+  }
   if (questions.length > 0 && (questions[0].header || questions[0].question)) {
     return String(questions[0].header || questions[0].question).slice(0, 64)
   }
@@ -56,6 +78,17 @@ export function extractPendingDetail(item) {
     return String(item.detail || '')
   }
   const questions = Array.isArray(carrier.questions) ? carrier.questions : []
+  if (questions.length === 1 && isCuaFirstUseQuestion(questions[0])) {
+    return 'DeepSeek Harness 现可代你操作桌面应用'
+  }
+  const approvalMatch = matchApprovalIntentQuestion(questions)
+  if (approvalMatch) {
+    const display = approvalMatch.intent.display
+    return resolveLocalizedValue(
+      display && display.detail,
+      approvalMatch.question.detail || approvalMatch.question.question || '',
+    )
+  }
   if (questions.length > 0) {
     const q = questions[0]
     const primary = String(q.question || q.header || '')
@@ -99,7 +132,10 @@ export function summarizeAiOutcome(kind, outcomeOrValue) {
       if (!ans || typeof ans !== 'object') continue
       if (Array.isArray(ans.selected)) {
         for (const label of ans.selected) {
-          if (label) parts.push(String(label))
+          if (label) {
+            const rawLabel = String(label)
+            parts.push(Object.hasOwn(CUA_OUTCOME_LABELS, rawLabel) ? CUA_OUTCOME_LABELS[rawLabel] : rawLabel)
+          }
         }
       }
       if (typeof ans.custom === 'string' && ans.custom.trim()) {

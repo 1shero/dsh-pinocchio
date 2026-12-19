@@ -62,6 +62,7 @@ export const GLYPH_EXPORT_BASES = Object.freeze({
   'clock-outline': 'IconClockOutline',
   'play-outline': 'IconPlayOutline',
   'cordis-plugin-outline': 'IconCordisPluginOutline',
+  'cursor-outline': 'IconCursorOutline',
 })
 
 /** Native `PROCESS_ICONS` glyph table from ChatGroupSeat.tsx. */
@@ -215,6 +216,7 @@ export function toolGlyph(variant, toolName) {
     return 'api-outline'
   }
   if (name === 'run_code' || name === 'cua_run_code' || name === 'code') return 'code-outline'
+  if (name === 'cua') return 'cursor-outline'
   if (
     name === 'subagent' ||
     name === 'subagent_fork' ||

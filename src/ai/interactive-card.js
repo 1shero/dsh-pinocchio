@@ -11,14 +11,107 @@ import {
   approvalOutcome,
   createQuestionDraft,
   questionCardOutcome,
+  questionOutcome,
   setQuestionCustom,
   toggleQuestionOption,
 } from './interactive.js'
+
+export const CUA_FIRST_USE_QUESTION_ID = 'cua-first-use'
+export const CUA_FIRST_USE_ACK = 'Got it'
+
+const CUA_FIRST_USE_LEAD_PREFIX = 'DeepSeek Harness can now operate desktop apps for you.'
+
+const CUA_FIRST_USE_BULLETS = Object.freeze([
+  '逐个应用授权：操作任意应用前都会先征得你同意',
+  '优先后台执行：尽量不抢占你的鼠标与键盘',
+  '随时停止与开关：点击停止可立即终止，可在「插件 → 自动电脑操作」中调整',
+])
 
 const INTENT_LABELS = Object.freeze({
   'plan-review': '计划确认',
   approval: '审批确认',
 })
+
+/** Resolve a DSH localized text map (`{ zh, en }`) or plain string with Chinese priority. */
+export function resolveLocalizedValue(value, fallback = '') {
+  if (typeof value === 'string') return value.trim() || String(fallback || '')
+  if (value && typeof value === 'object') {
+    const candidates = [value.zh, value['zh-CN'], value['zh-Hans'], value.en]
+    for (const item of candidates) {
+      if (typeof item === 'string' && item.trim()) return item.trim()
+    }
+    for (const key of Object.keys(value)) {
+      if (typeof value[key] === 'string' && value[key].trim()) return value[key].trim()
+    }
+  }
+  return String(fallback || '')
+}
+
+/** Exact discriminator matching `@deepseek-ai/dsh-cua` Host-emitted first-use notice. */
+export function isCuaFirstUseQuestion(question) {
+  if (!question || typeof question !== 'object') return false
+  return (
+    question.id === CUA_FIRST_USE_QUESTION_ID &&
+    question.intent === undefined &&
+    question.multiSelect !== true &&
+    question.question === 'New feature: computer use' &&
+    typeof question.detail === 'string' &&
+    question.detail.startsWith(CUA_FIRST_USE_LEAD_PREFIX) &&
+    Array.isArray(question.options) &&
+    question.options.length === 1 &&
+    question.options[0] &&
+    question.options[0].label === CUA_FIRST_USE_ACK
+  )
+}
+
+/** Match single-question approval-intent cards (e.g. `cua-app-access`, `cua-system-input`). */
+export function matchApprovalIntentQuestion(questions) {
+  if (!Array.isArray(questions) || questions.length !== 1) return null
+  const question = questions[0]
+  const intent = question && typeof question === 'object' ? question.intent : null
+  if (!intent || typeof intent !== 'object' || intent.kind !== 'approval') return null
+  const approve = typeof intent.approve === 'string' ? intent.approve.trim() : ''
+  const reject = typeof intent.reject === 'string' ? intent.reject.trim() : ''
+  if (!approve || !reject) return null
+  return { question, intent }
+}
+
+/** Read blocking `autoReject` and foreground `countdown` from a native pending carrier snapshot. */
+export function readPendingCountdown(pending) {
+  if (!pending || typeof pending !== 'object') return { autoReject: null, countdown: null, closed: false }
+  let snap = null
+  try {
+    if (typeof pending.getSnapshot === 'function') snap = pending.getSnapshot()
+    else if (typeof pending.snapshot === 'function') snap = pending.snapshot()
+  } catch {
+    snap = null
+  }
+  if (!snap || typeof snap !== 'object') return { autoReject: null, countdown: null, closed: false }
+  const autoRejectRaw = snap.autoReject && typeof snap.autoReject === 'object' ? snap.autoReject : null
+  const autoReject = autoRejectRaw
+    ? {
+        remainingMs: Math.max(0, Number(autoRejectRaw.remainingMs) || 0),
+        hold: typeof autoRejectRaw.hold === 'function' ? autoRejectRaw.hold : null,
+      }
+    : null
+  const countdownRaw = snap.countdown && typeof snap.countdown === 'object' ? snap.countdown : null
+  const countdown = countdownRaw
+    ? {
+        remainingMs: Math.max(0, Number(countdownRaw.remainingMs) || 0),
+        running: countdownRaw.running !== false,
+      }
+    : null
+  return { autoReject, countdown, closed: snap.closed === true }
+}
+
+function formatCountdownSec(remainingMs) {
+  return Math.max(0, Math.ceil((Number(remainingMs) || 0) / 1000))
+}
+
+function defaultAllowLabel(rawApprove) {
+  if (rawApprove === 'Allow for this session') return '允许本次会话'
+  return rawApprove || '允许'
+}
 
 // Selected options keep their theme border/color even though `.fm-dialog-btn`
 // has no `.active` rule of its own; the state is also exposed as
@@ -73,13 +166,37 @@ export function createInteractiveCard(deps) {
   function InteractiveCard(props) {
     const entry = props.entry
     const respond = props.respond
+    const autoReject = props.autoReject && typeof props.autoReject === 'object' ? props.autoReject : null
+    const countdown = props.countdown && typeof props.countdown === 'object' ? props.countdown : null
+    const onAttend = typeof props.onAttend === 'function' ? props.onAttend : null
     // Draft transitions are pure functions from interactive.js, so the option,
     // custom-text and submit paths are covered by Node tests without React.
     const [draft, setDraft] = React.useState(() => createQuestionDraft(entry && entry.request))
+    const [rememberState, setRememberState] = React.useState(() => ({ key: entry && entry.eventId, checked: false }))
+    const rememberChecked =
+      rememberState && rememberState.key === (entry && entry.eventId) ? Boolean(rememberState.checked) : false
+    const setRememberChecked = (checked) => setRememberState({ key: entry && entry.eventId, checked: Boolean(checked) })
     const busy = entry.status === 'submitting'
     const status = busy ? '发送中…' : entry.status === 'failed' ? entry.error || '上一次应答失败，可重试' : ''
+    const attend = () => {
+      if (busy || !onAttend) return
+      try {
+        onAttend()
+      } catch {
+        /* ignore attend callback errors */
+      }
+    }
+    const attendProps = onAttend
+      ? {
+          onMouseMove: attend,
+          onFocusCapture: attend,
+          onKeyDownCapture: attend,
+          onPointerDown: attend,
+        }
+      : {}
     const send = (outcome) => {
       if (busy) return
+      attend()
       if (typeof respond !== 'function') {
         showTip('审批/提问通道不可用：没有应答函数')
         return
@@ -107,15 +224,20 @@ export function createInteractiveCard(deps) {
       // there is deliberately no always-allow button.
       const allow = approvalOutcome('allowed-once')
       const reject = approvalOutcome('rejected')
+      const rejectLabel = autoReject ? '拒绝 (' + formatCountdownSec(autoReject.remainingMs) + 's)' : '拒绝'
       return h(
         'div',
-        {
-          className: 'fm-ai-card fm-ai-approval',
-          'data-event-id': entry.eventId,
-          'data-interactive-kind': 'approval',
-          'data-interactive-status': entry.status,
-          'aria-busy': busy ? 'true' : 'false',
-        },
+        Object.assign(
+          {
+            className: 'fm-ai-card fm-ai-approval',
+            'data-event-id': entry.eventId,
+            'data-interactive-kind': 'approval',
+            'data-interactive-status': entry.status,
+            'data-auto-reject-sec': autoReject ? String(formatCountdownSec(autoReject.remainingMs)) : undefined,
+            'aria-busy': busy ? 'true' : 'false',
+          },
+          attendProps,
+        ),
         h('div', { className: 'fm-ai-card-title' }, entry.title || '审批请求'),
         entry.detail ? h('pre', { className: 'fm-ai-pre' }, entry.detail) : null,
         status ? h('div', { className: 'fm-ai-meta', role: 'status' }, status) : null,
@@ -142,13 +264,196 @@ export function createInteractiveCard(deps) {
               disabled: busy || !reject.ok,
               onClick: () => send(reject.outcome),
             },
-            '拒绝',
+            rejectLabel,
           ),
         ),
       )
     }
 
     const questions = Array.isArray(entry.request && entry.request.questions) ? entry.request.questions : []
+
+    // 1) CUA / Host approval-intent question card (`cua-app-access`, `cua-system-input`, etc.)
+    const approvalMatch = matchApprovalIntentQuestion(questions)
+    if (approvalMatch) {
+      const { question, intent: qIntent } = approvalMatch
+      const display = qIntent.display && typeof qIntent.display === 'object' ? qIntent.display : null
+      const titleText = resolveLocalizedValue(
+        display && display.question,
+        question.question || entry.title || '授权确认',
+      )
+      const detailText = resolveLocalizedValue(display && display.detail, question.detail || '')
+      const allowLabel = resolveLocalizedValue(display && display.approve, defaultAllowLabel(qIntent.approve))
+      const subjectName =
+        qIntent.subject && typeof qIntent.subject === 'object' && typeof qIntent.subject.name === 'string'
+          ? qIntent.subject.name.trim()
+          : ''
+      const remember =
+        qIntent.remember &&
+        typeof qIntent.remember === 'object' &&
+        typeof qIntent.remember.approve === 'string' &&
+        qIntent.remember.approve.trim() &&
+        typeof qIntent.remember.reject === 'string' &&
+        qIntent.remember.reject.trim()
+          ? { approve: qIntent.remember.approve.trim(), reject: qIntent.remember.reject.trim() }
+          : null
+      const submitApprovalChoice = (label) => {
+        const mapped = questionOutcome([{ id: question.id, selected: [label] }])
+        if (!mapped.ok) {
+          showTip(mapped.reason || mapped.code || '应答格式不正确')
+          return
+        }
+        send(mapped.outcome)
+      }
+      const allowChoice = remember && rememberChecked ? remember.approve : qIntent.approve
+      const rejectChoice = remember && rememberChecked ? remember.reject : qIntent.reject
+      const rejectBaseLabel = remember && rememberChecked ? '始终拒绝' : '拒绝'
+      const rejectLabel = autoReject
+        ? rejectBaseLabel + ' (' + formatCountdownSec(autoReject.remainingMs) + 's)'
+        : rejectBaseLabel
+      const allowBtnLabel = remember && rememberChecked ? '始终允许' : allowLabel
+      return h(
+        'div',
+        Object.assign(
+          {
+            className: 'fm-ai-card fm-ai-question fm-ai-intent-approval',
+            'data-event-id': entry.eventId,
+            'data-interactive-kind': 'question',
+            'data-question-variant': 'approval-intent',
+            'data-question-id': question.id,
+            'data-interactive-status': entry.status,
+            'data-intent': 'approval',
+            'data-auto-reject-sec': autoReject ? String(formatCountdownSec(autoReject.remainingMs)) : undefined,
+            'aria-busy': busy ? 'true' : 'false',
+          },
+          attendProps,
+        ),
+        h('div', { className: 'fm-ai-card-title' }, titleText),
+        subjectName ? h('div', { className: 'fm-ai-card-subject' }, '应用：' + subjectName) : null,
+        detailText ? h('div', { className: 'fm-ai-card-detail' }, detailText) : null,
+        remember
+          ? h(
+              'label',
+              { className: 'fm-ai-card-remember' },
+              h('input', {
+                type: 'checkbox',
+                'data-cua-remember': '1',
+                checked: rememberChecked,
+                disabled: busy,
+                onChange: (event) => {
+                  attend()
+                  setRememberChecked(Boolean(event && event.target && event.target.checked))
+                },
+              }),
+              h('span', null, '记住此应用选择'),
+            )
+          : null,
+        status
+          ? h(
+              'div',
+              {
+                className: 'fm-ai-meta',
+                role: 'status',
+                'data-interactive-error': entry.error || undefined,
+              },
+              status,
+            )
+          : null,
+        h(
+          'div',
+          { className: 'fm-ai-card-actions' },
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'fm-dialog-btn',
+              'data-decision': 'allowed-once',
+              'data-cua-action': 'allow',
+              disabled: busy,
+              onClick: () => submitApprovalChoice(allowChoice),
+            },
+            allowBtnLabel,
+          ),
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'fm-dialog-btn',
+              'data-decision': 'rejected',
+              'data-cua-action': 'reject',
+              disabled: busy,
+              onClick: () => submitApprovalChoice(rejectChoice),
+            },
+            rejectLabel,
+          ),
+        ),
+      )
+    }
+
+    // 2) CUA one-time first-use notice card (`cua-first-use`)
+    if (questions.length === 1 && isCuaFirstUseQuestion(questions[0])) {
+      const firstUseQuestion = questions[0]
+      const ackLabel = autoReject ? '知道了 (' + formatCountdownSec(autoReject.remainingMs) + 's)' : '知道了'
+      const submitAck = () => {
+        const mapped = questionOutcome([{ id: firstUseQuestion.id, selected: [CUA_FIRST_USE_ACK] }])
+        if (!mapped.ok) {
+          showTip(mapped.reason || mapped.code || '应答格式不正确')
+          return
+        }
+        send(mapped.outcome)
+      }
+      return h(
+        'div',
+        Object.assign(
+          {
+            className: 'fm-ai-card fm-ai-question fm-ai-cua-first-use',
+            'data-event-id': entry.eventId,
+            'data-interactive-kind': 'question',
+            'data-question-variant': 'cua-first-use',
+            'data-question-id': firstUseQuestion.id,
+            'data-interactive-status': entry.status,
+            'data-auto-reject-sec': autoReject ? String(formatCountdownSec(autoReject.remainingMs)) : undefined,
+            'aria-busy': busy ? 'true' : 'false',
+          },
+          attendProps,
+        ),
+        h('div', { className: 'fm-ai-card-title' }, '新功能：自动电脑操作'),
+        h('div', { className: 'fm-ai-card-detail' }, 'DeepSeek Harness 现可代你操作桌面应用：'),
+        h(
+          'ul',
+          { className: 'fm-ai-cua-notice-list' },
+          CUA_FIRST_USE_BULLETS.map((text, idx) => h('li', { key: 'b-' + idx }, text)),
+        ),
+        status
+          ? h(
+              'div',
+              {
+                className: 'fm-ai-meta',
+                role: 'status',
+                'data-interactive-error': entry.error || undefined,
+              },
+              status,
+            )
+          : null,
+        h(
+          'div',
+          { className: 'fm-ai-card-actions' },
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'fm-dialog-btn',
+              'data-action': 'submit',
+              'data-cua-first-use-ack': '1',
+              disabled: busy,
+              onClick: submitAck,
+            },
+            ackLabel,
+          ),
+        ),
+      )
+    }
+
+    // 3) Standard / timed user-question card
     // The submit payload is built by the pure reducer in interactive.js. Empty
     // selection is a legal answer (`selected: []`), blank custom text is
     // omitted, and an invalid draft is surfaced as a tip instead of a result.
@@ -161,19 +466,32 @@ export function createInteractiveCard(deps) {
       send(mapped.outcome)
     }
     const intent = intentOf(entry)
+    const countdownNotice = autoReject
+      ? '剩余 ' + formatCountdownSec(autoReject.remainingMs) + ' 秒后自动关闭（交互后暂停）'
+      : countdown
+        ? countdown.running
+          ? '剩余 ' + formatCountdownSec(countdown.remainingMs) + ' 秒（交互后暂停）'
+          : '倒计时已暂停'
+        : ''
     return h(
       'div',
-      {
-        className: 'fm-ai-card fm-ai-question' + (intent ? ' fm-ai-intent-' + intentClass(intent) : ''),
-        'data-event-id': entry.eventId,
-        'data-interactive-kind': 'question',
-        'data-interactive-status': entry.status,
-        'data-intent': intent || undefined,
-        'data-question-count': questions.length,
-        'aria-busy': busy ? 'true' : 'false',
-      },
+      Object.assign(
+        {
+          className: 'fm-ai-card fm-ai-question' + (intent ? ' fm-ai-intent-' + intentClass(intent) : ''),
+          'data-event-id': entry.eventId,
+          'data-interactive-kind': 'question',
+          'data-interactive-status': entry.status,
+          'data-intent': intent || undefined,
+          'data-question-count': questions.length,
+          'data-auto-reject-sec': autoReject ? String(formatCountdownSec(autoReject.remainingMs)) : undefined,
+          'data-countdown-sec': countdown ? String(formatCountdownSec(countdown.remainingMs)) : undefined,
+          'aria-busy': busy ? 'true' : 'false',
+        },
+        attendProps,
+      ),
       h('div', { className: 'fm-ai-card-title' }, entry.title || '提问'),
       intent ? h('div', { className: 'fm-ai-card-intent' }, intentLabel(intent)) : null,
+      countdownNotice ? h('div', { className: 'fm-ai-card-countdown' }, countdownNotice) : null,
       questions.map((question, index) => {
         const current = draft[question.id] || { selected: [], custom: '' }
         const options = Array.isArray(question.options) ? question.options : []
@@ -219,7 +537,10 @@ export function createInteractiveCard(deps) {
                       'data-option-description': option.description || undefined,
                       style: selected ? SELECTED_OPTION_STYLE : undefined,
                       disabled: busy,
-                      onClick: () => setDraft((previous) => toggleQuestionOption(previous, question, option.label)),
+                      onClick: () => {
+                        attend()
+                        setDraft((previous) => toggleQuestionOption(previous, question, option.label))
+                      },
                     },
                     option.label,
                   )
@@ -234,7 +555,11 @@ export function createInteractiveCard(deps) {
             value: current.custom,
             placeholder: options.length > 0 ? '自定义答案（可选）' : '自定义答案',
             disabled: busy,
-            onChange: (event) => setDraft((previous) => setQuestionCustom(previous, question.id, event.target.value)),
+            onFocus: attend,
+            onChange: (event) => {
+              attend()
+              setDraft((previous) => setQuestionCustom(previous, question.id, event.target.value))
+            },
           }),
         )
       }),
@@ -298,9 +623,16 @@ export function createNativePendingCard(deps) {
     const pendingKey = (pending && pending.key) || 'native-pending'
     const [status, setStatus] = React.useState({ key: pendingKey, status: 'pending', error: '' })
     const [submitLock] = React.useState({ key: pendingKey, active: false })
+    const [, setSnapTick] = React.useState(0)
     if (submitLock.key !== pendingKey) {
       submitLock.key = pendingKey
       submitLock.active = false
+    }
+    if (typeof React.useEffect === 'function') {
+      React.useEffect(() => {
+        if (!pending || typeof pending.subscribe !== 'function') return undefined
+        return pending.subscribe(() => setSnapTick((tick) => tick + 1))
+      }, [pending])
     }
     const effectiveStatus =
       status && status.key === pendingKey ? status : { key: pendingKey, status: 'pending', error: '' }
@@ -309,6 +641,28 @@ export function createNativePendingCard(deps) {
     }
     const questions = Array.isArray(pending && pending.questions) ? pending.questions : []
     const busy = effectiveStatus.status === 'submitting'
+    const { autoReject, countdown } = readPendingCountdown(pending)
+    const onAttend =
+      autoReject || (countdown && countdown.running)
+        ? () => {
+            if (busy) return
+            const live = readPendingCountdown(pending)
+            if (live.autoReject && typeof live.autoReject.hold === 'function') {
+              try {
+                live.autoReject.hold()
+              } catch {
+                /* best-effort hold */
+              }
+            }
+            if (live.countdown && live.countdown.running && typeof pending.takeTime === 'function') {
+              try {
+                pending.takeTime()
+              } catch {
+                /* best-effort takeTime */
+              }
+            }
+          }
+        : undefined
     const respond = (eventId, outcome) => {
       if (submitLock.active || busy) return Promise.resolve({ ok: false, code: 'BUSY', reason: '正在提交' })
       submitLock.active = true
@@ -355,7 +709,11 @@ export function createNativePendingCard(deps) {
       request: { questions },
       mirror: true,
     }
-    return h('div', { className: 'fm-ai-native-pending' }, h(InteractiveCard, { entry, respond, mirror: true }))
+    return h(
+      'div',
+      { className: 'fm-ai-native-pending' },
+      h(InteractiveCard, { entry, respond, mirror: true, autoReject, countdown, onAttend }),
+    )
   }
 
   return NativePendingCard

@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+### 新增与优化（Added / Changed）
+
+- **DeepSeek Harness `0.3.0-rc.3` / `0.3.0-rc.4` CUA 桌面自动化审批卡、阻塞倒计时与工具映射适配（保留 `0.2.2` 无缝回退）**：
+  - **阻塞倒计时实时订阅与交互式暂停（`src/ai/interactive-card.js`）**：`NativePendingCard` 实时订阅原生 `PendingQuestion.subscribe()` 并通过 `getSnapshot()` / `snapshot()` 读取阻塞倒计时 `autoReject`（30s 超时自动拒批）与前台倒计时 `countdown`；仅在用户实际交互（指针移动、点击、聚焦、按键或勾选）时触发 `autoReject.hold()` / `pending.takeTime()`，挂载即冻结永不触发，确保通知中心、工作区总管待处理收件箱、AI 面板与 Toaster 四处表面语义完全一致，同时无缝兼容无 `subscribe`/`getSnapshot` 的 `0.2.2` 载体。
+  - **CUA 单点授权卡与首次使用说明卡（`src/ai/interactive-card.js`、`src/ui/styles/ai.js`、`src/ui/styles-light.js`）**：识别单题 `intent.kind === 'approval'` 提问（如 `cua-app-access`、`cua-system-input`），优先按 `{ zh, en }` 本地化呈现标题、主语、说明与按钮文案；`cua-app-access` 提供默认未勾选的「记住此应用选择」复选框（未勾选提交 `Allow for this session` / `Deny`，勾选提交 `Always allow` / `Always deny`），标准 `kind === 'approval'` 审批卡（`bash`/`fs`）严格保持禁止 `always-allow` 铁律；识别并防伪校验 `cua-first-use` 首次使用说明卡，内置精简中文说明与一键「知道了」确认按钮（隐藏自由输入框）。
+  - **CUA 交互历史与工具行映射（`src/ai/interaction-history.js`、`src/ai/native-rows.js`、`src/ai/dsh-primitives.js`）**：`extractPendingTitle` / `extractPendingDetail` / `summarizeAiOutcome` 补齐 CUA 本地化摘要与决策文案（`允许本次会话`、`始终允许`、`拒绝`、`始终拒绝`、`知道了`）；`native-rows.js` 与 `dsh-primitives.js` 新增原始 `cua` 工具映射（`操作电脑`、`args.method` 摘要与 `IconCursorOutline` 图标）；`test/dsh-0.3.0-compat.unit.mjs` 扩充至 **21** 项回归校验（含 `0.3.0-rc.4` `bash` 省略 `description` 渲染守卫）。
+
 ## [0.7.6] — 2026-12-19
 
 ### 新增（Added）
