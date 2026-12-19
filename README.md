@@ -13,8 +13,10 @@
 [![Windows 10/11](https://img.shields.io/badge/Platform-Windows%2010%2F11%20Only-0078d4.svg)](#1-分钟安装与使用)
 [![DeepSeek Harness 0.2.2 / 0.3.0](https://img.shields.io/badge/DeepSeek%20Harness-0.2.2--rc.5%20%7C%200.3.0--rc.2-0969da.svg)](https://github.com/deepseek-ai/deepseek-harness)
 [![CI](https://github.com/1shero/dsh-pinocchio/actions/workflows/ci.yml/badge.svg)](https://github.com/1shero/dsh-pinocchio/actions/workflows/ci.yml)
+[![Bilibili 宣传视频](https://img.shields.io/badge/Bilibili-%E5%AE%A3%E4%BC%A0%E8%A7%86%E9%A2%91-fb7299?logo=bilibili&logoColor=white)](https://www.bilibili.com/video/BV1jQUvzNEJ5)
 
 <p>
+  <a href="https://www.bilibili.com/video/BV1jQUvzNEJ5"><b>B 站宣传视频</b></a> ·
   <a href="https://1shero.github.io/dsh-pinocchio/demo/"><b>在线交互试玩馆</b></a> ·
   <a href="#设计理念">设计理念</a> ·
   <a href="#五大核心能力">五大核心能力</a> ·
@@ -48,9 +50,10 @@
 
 </details>
 
-> **零后端交互式试玩馆（无需安装即可点击体验）**
-> - 在线体验(开启 GitHub Pages 后直接访问)：**[https://1shero.github.io/dsh-pinocchio/demo/](https://1shero.github.io/dsh-pinocchio/demo/)**
-> - 本地离线体验：克隆仓库后直接用浏览器打开 [`docs/demo/index.html`](docs/demo/index.html)(全部 7 个演示页均为单文件零外链静态 HTML)。
+> **快速体验：B 站实机宣传视频 & 零后端交互式试玩馆（无需安装即可体验）**
+> - **B 站 4 分钟实机演示视频**：**[点击观看完整功能介绍（BV1jQUvzNEJ5）](https://www.bilibili.com/video/BV1jQUvzNEJ5)**
+> - **在线交互试玩馆**（开启 GitHub Pages 后直接访问）：**[https://1shero.github.io/dsh-pinocchio/demo/](https://1shero.github.io/dsh-pinocchio/demo/)**
+> - **本地离线试玩**：克隆仓库后直接用浏览器打开 [`docs/demo/index.html`](docs/demo/index.html)（全部 7 个演示页均为单文件零外链静态 HTML）。
 
 <p align="center">
   <img src="docs/assets/demo-desktop.png" alt="匹诺曹桌面全貌：原生桌面与叠放、浮动工作区面板、多标签文件浏览器与多格式即时预览" width="100%" />
