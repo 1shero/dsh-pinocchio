@@ -91,7 +91,7 @@
 
 ## 4. 5 个 Host RPC（[lib/action-catalog.js](../../../lib/action-catalog.js) & [index.js](../../../index.js)）
 
-全宿主 **190** 个注册动作中 Prism 独占 **5** 个顶层 RPC（`!prismActive()` 时 `index.js` 直接拒绝并隐藏前端入口）：
+全宿主 **193** 个注册动作中 Prism 独占 **5** 个顶层 RPC（`!prismActive()` 时 `index.js` 直接拒绝并隐藏前端入口）：
 
 1. **`prismState`**：读取目录简报分层缓存 / Gazette 近期期数、Git 提交与树采样状态、配置覆盖，以及全量 `appliedLensesByPathKey`、`autoEnterPathKeys`、`autoEnterDisabledPathKeys` 与 `gazette.activeRun`；
 2. **`prismPreflight`**：执行有界目录扫描与 4 级白名单分类，计算推荐勾选集合与估算 Token 预算；

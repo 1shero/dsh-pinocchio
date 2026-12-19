@@ -35,9 +35,9 @@
 
 | 模块 | 主要导出与常数 | 用途与双端共用方 |
 | :--- | :--- | :--- |
-| `core/settings-schema.js` | `AI_MAX_CONCURRENT_UNITS`（1–8，默认 4）、`AI_SUMMARY_MAX_TOKENS`（100–4000，默认 400）、`AI_PREVIEW_MAX_LIVE_STREAMS`（1–32，默认 10）、`WALLPAPER_PRESET_COUNT`（3）、`WALLPAPER_DIM`（0–60，默认 0）、`DEFAULT_CARD_SUMMARY_PROMPT`、`SETTINGS_SECTIONS`（`['theme','preview','cache','ai','wallpaper']`）、`DEFAULT_SETTINGS`、`sanitizeSettings`、`mergeSettingsPatch`、`sanitizeManagerBackground`、各数值 clamp 与 `sanitizeWallpaper*` | 被 Host `lib/settings.js` 与 Client `src/app.js` 共享。`ai` 段除模型与并发外，完整定义 8 个面板体验开关：`showInternalWorkspaces`（false）、`panelCompactDefault`（true）、`panelAutoPrecompress`（true）、`panelPhaseChaptersEnabled`（true）、`panelTimelineBookmarkDrawer`（true）、`panelAiSearchEnabled`（true）、`panelFoldLongUserMessages`（true）、`panelCompressLongUserMessages`（false）、`panelDoubleClickCompact`（true）及 `phaseModel`。`sanitizeSettings` 会丢弃任何白名单外的字段并将异常 hex/单位/超界值安全回退默认。 |
+| `core/settings-schema.js` | `AI_MAX_CONCURRENT_UNITS`（1–8，默认 4）、`AI_SUMMARY_MAX_TOKENS`（100–4000，默认 400）、`AI_PREVIEW_MAX_LIVE_STREAMS`（1–32，默认 10）、`WALLPAPER_PRESET_COUNT`（3）、`WALLPAPER_DIM`（0–60，默认 0）、`DEFAULT_CARD_SUMMARY_PROMPT`、`SETTINGS_SECTIONS`（`['theme','preview','cache','ai','wallpaper','schedule']`）、`DEFAULT_SETTINGS`、`sanitizeSettings`、`sanitizeScheduleSettings`、`isWorkspacePermanentlyExcluded`、`matchesHiddenTitleKeyword`、`mergeSettingsPatch`、`sanitizeManagerBackground`、各数值 clamp 与 `sanitizeWallpaper*` | 被 Host `lib/settings.js` 与 Client `src/app.js` 共享。`ai` 段除模型与并发外，完整定义 8 个面板体验开关及 `phaseModel`；`schedule` 段定义 Host 级永久排除规则（`hiddenWorkspaceIds`、`hiddenPathPrefixes`、`hiddenTitleKeywords`、`hideInternalByDefault`）。`sanitizeSettings` 会丢弃任何白名单外的字段并将异常 hex/单位/超界值安全回退默认。 |
 | `core/ai-text-diff.js` | `DEFAULT_MAX_LCS_CELLS`（160000）、`splitDiffLines`、`computeLineDiffCounts`、`computeUnifiedEditLines`、`parseApplyPatchSections` | 被 Host `lib/ai-turn-diff.js` 与 Client `ai/rows.js`、`ai/native-rows.js` 共用。基于前后缀裁剪与 `O(n)` 滚动数组 LCS 计算统一增量/删除行数（超过 `160000` 格则回退整块替换计数）及解析 `*** (Update\|Add\|Delete) File:` 补丁。 |
-| `core/ai-events.js` | `SILENT_USER_MESSAGE_KINDS`、`isSilentUserMessageKind`、`isCompactionMetaEventType`、`isToolResultEvent`、`createCompactionPruneTracker` | 被 Host `lib/ai-phase-service.js`、`lib/ai-turn-diff.js` 与 Client `ai/conversation.js` 共用。精确过滤 7 类静默系统注入消息（`compact-checkpoint`、`runtime-context`、`skill-catalog`、`time-context`、`user-approval`、`repeat-tool-reminder`、`skill-invocation`）及在遇到 `compaction/prune` 时精准跳过对应数量的历史重放 `tool/result`。 |
+| `core/ai-events.js` | `SILENT_USER_MESSAGE_KINDS`、`SILENT_WAKEUP_FOLD_KINDS`、`LABELED_SCHEDULE_TRIGGER_KINDS`、`isSilentUserMessageKind`、`isSilentWakeupKind`、`isLabeledScheduleKind`、`isCompactionMetaEventType`、`isToolResultEvent`、`createCompactionPruneTracker` | 被 Host `lib/ai-phase-service.js`、`lib/ai-turn-diff.js`、`lib/workspace-schedule.js` 与 Client `ai/conversation.js` 共用。精确过滤 7 类静默系统注入消息、折叠日程静默唤醒（`subagent-settled` / `tool-jobs-settled`）并标识 `[定时]`/`[Webhook]` 触发源，以及在遇到 `compaction/prune` 时精准跳过对应数量的历史重放 `tool/result`。 |
 
 ### 2.4 外观偏好、分块加载器、待办整合与工作区格式化
 
@@ -57,11 +57,11 @@
 
 - `src/chunks/shiki.js` → `client-shiki.js`（**2030.0 KB**）：JavaScript 正则引擎 + 常用语言包 + Shiki 高亮核心（空闲预热）；
 - `src/chunks/katex.js` → `client-katex.js`（**262.7 KB**）：KaTeX 公式渲染器（空闲预热）；
-- `src/chunks/workspace-manager.js` → `client-workspace-manager.js`（**707.9 KB**）：导出全画布工作区总管视图（`SupervisorView`）、工作日程 V1、AI 总管（`SupervisorPanel`）及 `SUPERVISOR_CSS`；
-- `src/chunks/ui-overlays.js` → `client-ui-overlays.js`（**549.7 KB**）：导出 `OVERLAYS_CSS` 以及重型按需交互浮窗与弹窗工厂（`createControlCenter`、`createWallpaperPanel`、`createNotificationCenterDrawer`、`createBalanceWidget`、`createTrashBody`、`createBatchRenameDialog`、`createPropertiesDialog`、`createHeldPopover`、`createTimelineView`、`createTurnSearchBar`、`createPhaseOverlayHost`、`createPhaseOrganizeModal`、`createSidechatFloatLayer`、`createSidechatBubble`、`createAiUsageLedgerModal`、`createUpstreamBoardFloatLayer`、`createUpstreamDiagModal`）；
+- `src/chunks/workspace-manager.js` → `client-workspace-manager.js`（**804.5 KB**）：导出全画布工作区总管视图（`SupervisorView`）、工作日程（竖向网格 + 横向转置瀑布流 + 永久排除设置弹窗）、AI 总管（`SupervisorPanel`）及 `SUPERVISOR_CSS`；
+- `src/chunks/ui-overlays.js` → `client-ui-overlays.js`（**549.9 KB**）：导出 `OVERLAYS_CSS` 以及重型按需交互浮窗与弹窗工厂（`createControlCenter`、`createWallpaperPanel`、`createNotificationCenterDrawer`、`createBalanceWidget`、`createTrashBody`、`createBatchRenameDialog`、`createPropertiesDialog`、`createHeldPopover`、`createTimelineView`、`createTurnSearchBar`、`createPhaseOverlayHost`、`createPhaseOrganizeModal`、`createSidechatFloatLayer`、`createSidechatBubble`、`createAiUsageLedgerModal`、`createUpstreamBoardFloatLayer`、`createUpstreamDiagModal`）；
 - `src/chunks/prism.js` → `client-prism.js`（**339.0 KB**）：导出文件夹棱镜视图、Preflight/Settings/Progress 弹窗、Gazette 透镜及 `PRISM_CSS`；
 - `src/chunks/toaster.js` → `client-toaster.js`（**291.7 KB**）：导出面包机右栏/顶栏胶囊/Morph A 流窗/管理台/向导/武器轮及 `TOASTER_CSS`；
-- `src/chunks/theme-light.js` → `client-theme-light.js`（**172.9 KB**）：仅在有效外观解析为 `light` 时注入 `LIGHT_THEME_CSS`。
+- `src/chunks/theme-light.js` → `client-theme-light.js`（**174.1 KB**）：仅在有效外观解析为 `light` 时注入 `LIGHT_THEME_CSS`。
 
 ---
 

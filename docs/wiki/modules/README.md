@@ -10,8 +10,8 @@
 
 当前仓库（`dsh-pinocchio` v`0.7.5`）模块分布如下：
 
-- **Client 源码（`src/`）**：共 **261** 个 `.js` 模块（横跨 16 个目录组，全部由 `npm run check:imports` 与 `npm run check:state` 检查），打包产出首屏 `client.js`（**2058.7 KB**）及 `src/chunks/` 下 **7** 个按需懒加载分块（`shiki`、`katex`、`prism`、`toaster`、`workspace-manager`、`theme-light`、`ui-overlays`）；
-- **Host 源码（`index.js` + `lib/`）**：`lib/` **84** 个文件（83 个 `.js` 与 [lib/shell-icon.ps1](../../../lib/shell-icon.ps1)），连同 `index.js` 共 **85** 个文件，支撑 [lib/action-catalog.js](../../../lib/action-catalog.js) 中的 **190** 个注册 RPC 动作；
+- **Client 源码（`src/`）**：共 **264** 个 `.js` 模块（横跨 16 个目录组，全部由 `npm run check:imports` 与 `npm run check:state` 检查），打包产出首屏 `client.js`（**2059.8 KB**）及 `src/chunks/` 下 **7** 个按需懒加载分块（`shiki`、`katex`、`prism`、`toaster`、`workspace-manager`、`theme-light`、`ui-overlays`）；
+- **Host 源码（`index.js` + `lib/`）**：`lib/` **84** 个文件（83 个 `.js` 与 [lib/shell-icon.ps1](../../../lib/shell-icon.ps1)），连同 `index.js` 共 **85** 个文件，支撑 [lib/action-catalog.js](../../../lib/action-catalog.js) 中的 **193** 个注册 RPC 动作；
 - **测试体系（`test/`）**：`test/run.mjs` 编排 **4** 项静态架构守卫 + **136** 项快速套件（`npm test` 共 **140** 项）与全量 **175** 项矩阵（`npm run test:full`：4 守卫 + 101 legacy + 68 AI + 2 磁盘集成）。
 
 ---
@@ -57,12 +57,12 @@
 | `markdown/`（12 文件） | 流式语法修复、micromark/mdast 解析渲染、大代码块虚拟滚动布局（`virtual-code-layout.js`）、Node/浏览器双端垫片及全应用统一 `markdownProvider` | 上游：`app.js` 创建全局唯一 provider 实例；下游：`ai`、`preview`、`supervisor`、`toaster`、`ui` | [markdown](markdown.md) |
 | `ai/`（62 文件） | 窗口内 AI 会话列、多并发单元、`remote.session.follow` / `/api/remote.mux` / Host pump 三级跟随、QueueDock 与输入栏（含待发消息 Held Messages）、`@`/`/` 补全、原生审批/提问载体镜像、Wave 1 摘要/Diff/搜索/Token 账本、Wave 1.5 v2 `seq` 锚定阶段章节与时间线、Wave 2 Sidechat 多开浮窗 | 上游：`app.js`、`windows/frame`；下游：直连流、Host RPC 与 `uiSession` | [ai](ai.md) |
 | `desktop/`（18 文件） | 桌面画布、32px 精简顶栏、控制中心、壁纸与亮度自适应、桌面叠放 Stacks、状态缓存与持久化、工作区浮窗、通知中心抽屉及工作区文件夹迁徙前端客户端 | 上游：`app.js` 注册至 `main` 与 `sidebar.panellist`；下游：聚合所有悬浮与全画布组件 | [desktop](desktop.md) |
-| `supervisor/`（27 文件） | 全画布工作区总管（Grid/List/卡片三视图、M9.3-sum 摘要、M9.4 右栏预览面板）、**工作日程 V1（全工作区日/三天/周时间网格、三端联动清单侧栏、多章复合时间块与定向锚定详情浮窗）**及可收起左栏 AI 总管（简报、分层记忆、Chat 会话、工作区清理/整理与孤儿会话巡查） | 上游：`app.js` 通过 `client-workspace-manager.js` 按需挂载并注册 `pinocchio.workspace-manager(.ai)`；下游：消费 `workspaceMetrics*`、`workspaceSchedule*`、`supervisor*` 与 `orphanSessionPatrol*` RPC | [workspace-manager](workspace-manager.md) |
+| `supervisor/`（30 文件） | 全画布工作区总管（Grid/List/卡片三视图、M9.3-sum 摘要、M9.4 右栏预览面板）、**工作日程（竖向时间网格 + 横向转置瀑布流、自定义隐藏星期、16 色与自定义拾色器、双粒度清单、多消息/多章复合卡、定向详情浮窗与永久排除设置弹窗）**及可收起左栏 AI 总管（简报、分层记忆、Chat 会话、工作区清理/整理与孤儿会话巡查） | 上游：`app.js` 通过 `client-workspace-manager.js` 按需挂载并注册 `pinocchio.workspace-manager(.ai)`；下游：消费 `workspaceMetrics*`、`workspaceSchedule*`、`supervisor*` 与 `orphanSessionPatrol*` RPC | [workspace-manager](workspace-manager.md) |
 | `desktop/balance-*` & `lib/balance-*` | 可选顶栏 DeepSeek 余额查询、峰谷时段倒计时、实时记账与预算阈值弹窗 | 上游：`app.js` 装配、`ui-overlays` 按需挂载 `BalanceWidget`；下游：7 个 `balance*` RPC 与 `pinocchio-balance` 组件 | [balance](balance.md) |
 | `toaster/`（13 文件）& `lib/toaster-*` | 可选面包机 v5 批处理（独立配置库、模板向导、Morph A 3 行实时流式浮窗、Shift 8 扇区武器轮、文件夹监听与 5 跳防环）及全局文件停放区 | 上游：`client-toaster.js` 分块、顶部菜单栏胶囊与文件窗口侧边栏；下游：9 个 `toaster*` 与 `pickDirectory` RPC | [toaster](toaster.md) |
 | `prism/`（15 文件）& `lib/prism-*` | 可选文件夹棱镜（WASM SQLite 双库、4 级扫描与 Git 嗅探、SpecGuard、Layout B 纵流画布、Gazette 专属报道与富媒体信息图透镜） | 上游：`client-prism.js` 分块、文件面板工具栏与右键入口；下游：5 个 `prism*` RPC 与 `pinocchio-prism` | [prism](prism.md) |
 | `upstream/`（10 文件）& `lib/upstream-*` | 可选溯流 · 证据墙（严格只读 Agent 逻辑溯源图谱、WASM SQLite 与同步隐藏会话索引、划词浮条、双视图证据板与全量诊断台） | 上游：`client-ui-overlays.js` 懒加载视图、全局划词与预览/右键入口；下游：14 个 `upstream*` RPC 与 `pinocchio-upstream` | [upstream](upstream.md) |
-| `index.js` & `lib/`（84+1 文件） | Host 侧 `/api/pinocchio/*` 7 类 / 13 条路由、190 个动作校验与分发、DSH `0.2.2 ↔ 0.3.0` 双版本适配（`host-compat.js`）、内核 fs 边界与全部宿主/WASM SQLite 持久化引擎 | 上游：`cordis.patch.yml` 启动；下游：`node:fs`/`original-fs`、sharp、`@hyzyla/pdfium`、`sql.js`（及离线 `vendor/` 回退）、LibreOfficeKit、系统工具与 DSH 宿主服务 | [host](host.md) |
+| `index.js` & `lib/`（84+1 文件） | Host 侧 `/api/pinocchio/*` 7 类 / 13 条路由、193 个动作校验与分发、DSH `0.2.2 ↔ 0.3.0` 双版本适配（`host-compat.js`）、内核 fs 边界与全部宿主/WASM SQLite 持久化引擎 | 上游：`cordis.patch.yml` 启动；下游：`node:fs`/`original-fs`、sharp、`@hyzyla/pdfium`、`sql.js`（及离线 `vendor/` 回退）、LibreOfficeKit、系统工具与 DSH 宿主服务 | [host](host.md) |
 
 ---
 

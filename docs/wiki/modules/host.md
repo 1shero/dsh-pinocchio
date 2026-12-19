@@ -20,7 +20,7 @@
 | Cordis 入口与 9 个组件 | [index.js](../../../index.js)、[cordis.patch.yml](../../../cordis.patch.yml)、[package.json](../../../package.json)、[lib/*-component.js](../../../lib/thumbs-component.js) | `index.js` 顶层仅硬声明 `export const inject = ['webServer']`，业务能力经 `ctx.get(...)` 动态获取；`cordis.patch.yml` 注册 `pinocchio` 及 8 个可选组件 |
 | HTTP 传输层（7 类 / 13 条精确路由） | [lib/http-routes.js](../../../lib/http-routes.js) | 以 `kind: 'exact', auth: 'required'` 向 `ctx.webServer` 注册 `/api/pinocchio/{rpc,pdf,wallpaper,upload,held-blob,session-upload}` 与 7 条 `/api/pinocchio/bundle/<name>.js` 分块路由，支持 0.3.0 owner-only `peer` 校验与 0.2.2 `requestRejection` 回退（参见 [host-and-transport](../host-and-transport.md)） |
 | 宿主双版本兼容层 | [lib/host-compat.js](../../../lib/host-compat.js) | 隔离 DSH `0.2.2-rc.5` 与 `0.3.0-rc.2` 宿主接口差异：`readHostModelCatalog` / `hasHostModelCatalog`、`openPathViaHost`、`resolveDebugWebUrl`、`normalizeSessionOrigin`、`buildSessionAddress` |
-| 动作目录与分发校验 | [lib/action-catalog.js](../../../lib/action-catalog.js)、[index.js](../../../index.js) | `ACTION_NAMES` 冻结 **190** 个动作；`dispatch` 先校验 `hasAction(action)`，执行后记脱敏 `opLog` 并按 `mutationScope` 失效工作区缓存 |
+| 动作目录与分发校验 | [lib/action-catalog.js](../../../lib/action-catalog.js)、[index.js](../../../index.js) | `ACTION_NAMES` 冻结 **193** 个动作；`dispatch` 先校验 `hasAction(action)`，执行后记脱敏 `opLog` 并按 `mutationScope` 失效工作区缓存 |
 | 持久化数据目录 | `%LOCALAPPDATA%\dsh-pinocchio\`（非 Windows 回退 `~/.local/share/dsh-pinocchio/`） | 存放 `log.jsonl`、`settings.json`、`trash/`、`wallpapers/`、`notifications/notifications.db`、`ai-usage-ledger.db`、`ai-panel/sidechat-sessions.json`、`balance-usage*.json`、`internal-workspace/`、`supervisor/`、`toaster/`（`toasters/<cardDir>/toaster.json`、`runtime-state.json`、`placements.json`、`dock.json`、`ledger.json`、`batches.json`）、`prism/prism.db`、`upstream/` |
 | 可清理缓存根目录 | [lib/cache.js](../../../lib/cache.js)（默认 `<packageRoot>/cache/`，可配 `settings.cache.dir` 或 `FM_CACHE_DIR`） | 存放 `pic/`、`pdf/`、`ico/`、`thumb/`、`summary/`（含 `turn-summaries.db`）、`briefing/`、`prism/`（`prism-cache.db`）；`cacheClear` 同步调用 `aiTurnSummaryStore.reset()`（删除 `turn-summaries.db`）与 `cardSummaryService` / `supervisorBriefingService` / `replySummaryService` / `aiTurnSearchService` 的 `clear()`，不影响用户配置与 `ai-usage-ledger.db` |
 
@@ -32,7 +32,7 @@
 | `pinocchio-thumbs` | `dsh-pinocchio/thumbs` | [lib/thumbs-component.js](../../../lib/thumbs-component.js) | 仅退化为字形图标，停用 Sharp 缩略图与内存探针 |
 | `pinocchio-preview` | `dsh-pinocchio/preview` | [lib/preview-component.js](../../../lib/preview-component.js) | 移除预览列与 `▤` 开关，拒绝 `preview` 等动作 |
 | `pinocchio-ai` | `dsh-pinocchio/ai` | [lib/ai-component.js](../../../lib/ai-component.js) | 移除嵌入式 AI 面板、标签栏与会话交互，并由 `aiActive()` 门控 `aiTurn*` / `aiSidechat*` 专属 RPC（`aiPhase*` 与 `aiUsageLogs` 需 `aiActive()` 或 `workspaceManagerActive()` 其一启用） |
-| `pinocchio-workspace-manager` | `dsh-pinocchio/workspace-manager` | [lib/workspace-manager-component.js](../../../lib/workspace-manager-component.js) | 移除桌面「工作区总管」入口与全画布控制台（含工作日程 V1），并由 `workspaceManagerActive()` 门控工作区总管 / 工作日程 / AI 总管 / 迁徙 / 孤儿巡查专属 RPC（`aiUsageLogs` 与全套 `aiPhase*` 需 `aiActive()` 或 `workspaceManagerActive()` 其一启用） |
+| `pinocchio-workspace-manager` | `dsh-pinocchio/workspace-manager` | [lib/workspace-manager-component.js](../../../lib/workspace-manager-component.js) | 移除桌面「工作区总管」入口与全画布控制台（含工作日程），并由 `workspaceManagerActive()` 门控工作区总管 / 工作日程 / AI 总管 / 迁徙 / 孤儿巡查专属 RPC（`aiUsageLogs` 与全套 `aiPhase*` 需 `aiActive()` 或 `workspaceManagerActive()` 其一启用） |
 | `pinocchio-balance` | `dsh-pinocchio/balance` | [lib/balance-component.js](../../../lib/balance-component.js) | 隐藏顶栏余额胶囊，停止 DeepSeek 余额轮询与后台记账 |
 | `pinocchio-toaster` | `dsh-pinocchio/toaster` | [lib/toaster-component.js](../../../lib/toaster-component.js) | 隐藏面包机右轨、悬浮停放区与目录监听器 |
 | `pinocchio-prism` | `dsh-pinocchio/prism` | [lib/prism-component.js](../../../lib/prism-component.js) | 隐藏棱镜页签与角标，停用双 WASM SQLite 与扫描 |
@@ -59,7 +59,7 @@
   - `normalizeSessionOrigin`：完整保留 `'subagent' | 'side' | 'rewind'`，防止原生 `'side'`/`'rewind'` 被抹为 `null` 后误判为子智能体或孤儿清理；
   - `buildSessionAddress`：对子智能体构造 `{ kind: 'subagent', parentSessionId, childSessionId, mode: 'unknown' }`，满足 `0.3.0-rc.2` 读取子智能体 `events()` 的持久父地址约束。
 - **[lib/action-catalog.js](../../../lib/action-catalog.js)**：
-  - `ACTION_NAMES` 冻结 **190** 个 RPC 动作，由 `scripts/check-action-catalog.mjs` 与 `index.js` 唯一 `switch (action)` 双向比对；
+  - `ACTION_NAMES` 冻结 **193** 个 RPC 动作，由 `scripts/check-action-catalog.mjs` 与 `index.js` 唯一 `switch (action)` 双向比对；
   - `FILE_MUTATION_SCOPE` / `mutationScope(action)` 登记 **17** 个文件变更动作的缓存失效粒度：8 项局部路径失效 `'paths'`（`newFolder`、`newFile`、`rename`、`batchRename`、`paste`、`trash`、`copy`、`archive`）与 9 项全量失效 `'all'`（`trashRestore`、`trashDelete`、`trashEmpty`、`undo`、`redo`、`supervisorOrganizeFiles`、`supervisorChatWithdraw`、`toasterOutputs`、`workspaceRelocateStart`）；
   - `summarizeAction(action, body)` 对日志记录统一脱敏，不将上传 Base64、AI 正文、搜索词、API Key（`balanceKeySave` 仅记 `{ remove, hasValue }`）、Prism/Upstream Prompt 或选区原文写入 `log.jsonl`。
 
@@ -77,11 +77,11 @@
 ### 3.3 日志、缓存、配置与公共基础设施
 
 - **[lib/host-log.js](../../../lib/host-log.js)**：异步串行 JSONL 日志器（默认仅落盘 `host-apply` 与含 `error/rejected/failed/crash` 事件；设置 `DSH_FM_DEBUG_LOG=1` 或创建 `<DATA_DIR>/debug-log` 开启全量日志）；单文件上限 `16 MB` 自动轮转为 `log.jsonl.1`。
-- **[lib/settings.js](../../../lib/settings.js)**：读写 `<DATA_DIR>/settings.json`，与前端 [src/core/settings-schema.js](../../../src/core/settings-schema.js) 共用 `sanitizeSettings` 与 `mergeSettingsPatch`；通过 `writeChain` 串行“读取-局部合并-临时文件原子写”，防止并发局部保存相互覆盖。
+- **[lib/settings.js](../../../lib/settings.js)**：读写 `<DATA_DIR>/settings.json`，与前端 [src/core/settings-schema.js](../../../src/core/settings-schema.js) 共用 `sanitizeSettings`、`mergeSettingsPatch` 与 `schedule` 永久排除辅助函数（`sanitizeScheduleSettings` / `isWorkspacePermanentlyExcluded` / `matchesHiddenTitleKeyword`）；通过 `writeChain` 串行“读取-局部合并-临时文件原子写”，防止并发局部保存相互覆盖。
 - **[lib/bounded-map.js](../../../lib/bounded-map.js)**：全 Host 复用的无依赖 `touchMapLru` 与 `pruneMapByTtl` 工具，驱动缓存淘汰且跳过 `shouldKeep` 指定的在途活跃槽位。
 - **[lib/session-cancel.js](../../../lib/session-cancel.js)**：`cancelSessionSafe(controller, sessionId, timeoutMs)` 统一以 `Promise.resolve(...)` 包装 `sessionController.cancel`，兼容宿主同步返回 `undefined` 的实现（复用于 `index.js`、`prism-service.js`、`upstream-service.js` 与 `ai-sidechat-store.js`）。
 - **[lib/shared-session-list.js](../../../lib/shared-session-list.js)**：Host 侧共享 `sessionController.list` 缓存（`800ms` TTL + 在途请求去重；`force: true` 递增 `generation` 并接管 `inFlight`，防止陈旧请求回写覆盖），`createSharedSessionProxy` 仅拦截 `list()` 方法并保留宿主对象原生私有字段与 getter 绑定。
-- **[lib/internal-workspaces.js](../../../lib/internal-workspaces.js)**：管理统一嵌套内部工作区树 `<DATA_DIR>/internal-workspace`（根工作区 **「匹诺曹桌面（内部）」**，根目录写入 `.pinocchio-internal-workspace.json` 标记文件；下挂子工作区 `supervisor`「AI 总管」、`toaster`「面包机」、`prism`「棱镜」、`temp`「临时与试运行」，同时兼容历史 `supervisor-router` 与 `toaster-runs`）；提供纯多信号分类器 `classifyInternalWorkspaces`（标记文件祖先链 + 已注册 ID + 结构路径段 + 父工作区继承，与路径命名脱钩且防深路径负缓存污染）及冷启动 `getKnownWorkspaceIds()`；默认从公开工作区列表、会话统计与工作日程隐藏（工作区总管受 `settings.ai.showInternalWorkspaces` 控制，工作日程独立受 `includeInternal` 开关控制），并提供 `disposeDisposableSession`（区分 `rootDeleted` 与 `physicalDeleted`）与 `archiveAndTrimSessions` 清理临时目录并标记 `purged-sessions.json` 避免进入用户回收站。
+- **[lib/internal-workspaces.js](../../../lib/internal-workspaces.js)**：管理统一嵌套内部工作区树 `<DATA_DIR>/internal-workspace`（根工作区 **「匹诺曹桌面（内部）」**，根目录写入 `.pinocchio-internal-workspace.json` 标记文件；下挂子工作区 `supervisor`「AI 总管」、`toaster`「面包机」、`prism`「棱镜」、`temp`「临时与试运行」，同时兼容历史 `supervisor-router` 与 `toaster-runs`）；提供纯多信号分类器 `classifyInternalWorkspaces`（标记文件祖先链 + 已注册 ID + 结构路径段 + 父工作区继承，与路径命名脱钩且防深路径负缓存污染）及冷启动 `getKnownWorkspaceIds()`；默认从公开工作区列表、会话统计与工作日程隐藏（工作区总管受 `settings.ai.showInternalWorkspaces` 控制，工作日程独立受 `includeInternal` 开关与 `settings.schedule.hideInternalByDefault` 控制），并提供 `disposeDisposableSession`（区分 `rootDeleted` 与 `physicalDeleted`）与 `archiveAndTrimSessions` 清理临时目录并标记 `purged-sessions.json` 避免进入用户回收站。
 - **[lib/folder-picker.js](../../../lib/folder-picker.js)**：按需启动的原生 OS 目录选择器（`pickDirectory`）：Windows 通过 PowerShell `-STA` 调用现代资源管理器 `IFileOpenDialog`（`FOS_PICKFOLDERS`）并回退 WinForms，macOS 使用 `osascript`，Linux 回退 `zenity` / `kdialog`；无常驻进程。
 
 ### 3.4 媒体预览、图标与缩略图管线

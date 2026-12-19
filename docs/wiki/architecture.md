@@ -77,11 +77,11 @@ dsh-pinocchio/
   cordis.patch.yml   插入 9 个 Cordis 条目（pinocchio + 8 个可选开关子组件）
   build.mjs          esbuild 构建器：输出首屏 client.js 与 7 个 client-<chunk>.js 懒加载分块；
                      通过 browserRuntimeShimPlugin 把 shiki-runtime / katex-runtime 切换为浏览器代理分块实现
-  index.js           Host 入口与 composition root：DATA_DIR 初始化、190 个 RPC case 分发、宿主生命周期、日志与路由挂载
+  index.js           Host 入口与 composition root：DATA_DIR 初始化、193 个 RPC case 分发、宿主生命周期、日志与路由挂载
   lib/               84 个文件（83 个 .js + lib/shell-icon.ps1）：双版本宿主适配（host-compat.js）、内核 fs、压缩归档、异步目录统计、路由、
                      动作目录、依赖解析（vendor-resolve.js）、缩略图/图标/PDF/Office 渲染、缓存、设置、工作区统计/日程/迁移、总管/余额/面包机/棱镜/溯流、
                      AI 摘要/待发消息/阶段章节/Diff/搜索/Sidechat/巡查、通知中心与 9 个 *-component.js 门控入口
-  src/               261 个客户端 ESM 模块（按 16 个子域组织）：
+  src/               264 个客户端 ESM 模块（按 16 个子域组织）：
     app.js           唯一装配根：创建 store、bridge、chunkLoader、lazyChunkShell、服务、快捷键，注入 4 个 slots
     index.js         导出 factory
     nav-history.js   纯净前进/后退导航栈与缺失路径自动跳过算法
@@ -97,13 +97,13 @@ dsh-pinocchio/
     ai/ (62)         会话还原器、三级流式直连/轮询桥接、队列输入栏与待发消息（Held Messages）、原生控件映射、Wave 1 摘要/Diff/搜索、Wave 1.5 v2 章节/时间线、
                      Wave 2 Sidechat、交互通知历史与未读回复提醒
     desktop/ (18)    桌面画布、控制中心、壁纸面板与亮度采样、Stacks 叠放、状态缓存与恢复、工作区浮窗、通知抽屉、余额控件
-    supervisor/ (27) 全画布工作区总管三视图与列宽/未读/实时模型、工作区预览、AI 总管面板（Chat/简报/记忆/整理）及工作日程 V1（日/三天/周网格、联动清单、多章复合卡与定向浮窗）
+    supervisor/ (30) 全画布工作区总管三视图与列宽/未读/实时模型、工作区预览、AI 总管面板（Chat/简报/记忆/整理）及工作日程（竖向网格、横向转置瀑布流、自定义隐藏星期、双粒度清单、多消息/多章卡、16 色+自定义色、定向浮窗与永久排除设置弹窗）
     toaster/ (13)    面包机状态机、模板预设、右侧栏、顶栏胶囊、Morph A 实时流窗、管理台、向导、扇区武器轮与文件夹角标
     prism/ (15)      棱镜画布、状态、RPC 客户端、预检/进度/设置弹窗、Gazette 富媒/信息图/排版/选材征稿透镜
     upstream/ (10)   溯流 · 证据墙客户端、DAG 布局与聚焦、划词捕捉浮条、可拖放双视图证据画板与全量诊断台
     diagnostics/ (1) workspace-snapshot 读模型（`__FM_TEST__.workspaceSnapshot` 数据来源）
     plugin/ (1)      diagnostics 启动/会话探针（默认仅在显式调试开关开启时发送上报）
-  client.js          esbuild 首屏核心包产物（2058.7 KB）
+  client.js          esbuild 首屏核心包产物（2059.8 KB）
   client-*.js        7 个按需懒加载分块产物（经 `/api/pinocchio/bundle/<name>.js` 分发）
   locale/            宿主读取的插件描述本地化字典（en.json / zh.json）
   scripts/           架构守卫脚本、构建发布脚本、产物大小基线检查与包内修复脚本
@@ -114,7 +114,7 @@ dsh-pinocchio/
 ### 静态架构守卫规则
 
 1. **分层依赖规则（`npm run check:imports`）**：
-   - `scripts/check-imports.mjs` 通过 `LAYERS` 映射校验 `src/` 下全部 261 个 `.js` 文件的静态 `import` 与 `export ... from` 再导出边，严禁**循环依赖**和**低层引用高层**：
+   - `scripts/check-imports.mjs` 通过 `LAYERS` 映射校验 `src/` 下全部 264 个 `.js` 文件的静态 `import` 与 `export ... from` 再导出边，严禁**循环依赖**和**低层引用高层**：
      - **Layer 0**：`core/`，以及未显式列入高层映射的基础纯模块（`markdown/`、`diagnostics/`、`plugin/` 与根级辅助模块 `nav-history.js`、`window-geometry.js`；按 `layerOf()` 默认归为 `0`，因此这些模块同样禁止反向依赖 Layer 1/2/3）；
      - **Layer 1**：`ui/`（共享状态容器与展示原语）；
      - **Layer 2**：`windows/`、`files/`、`preview/`、`ai/`、`desktop/`、`supervisor/`、`toaster/`、`prism/`、`upstream/`；
@@ -122,7 +122,7 @@ dsh-pinocchio/
 2. **零模块级可变状态（`npm run check:state`）**：
    - 除 `src/app.js`、`src/index.js` 以及只减不增的 `scripts/state-allowlist.json`（仅豁免测试桩 `src/ai/test-mux.js`）外，全 `src/` 禁止顶层 `let` / `var` 或顶层实例化可变容器，状态必须放入工厂闭包。
 3. **清单零 BOM 与动作目录一致（`npm run check:manifests` 与 `node scripts/check-action-catalog.mjs`）**：
-   - 保证 `package.json`、`cordis.patch.yml` 及发行清单无 UTF-8 BOM；确保 `index.js` 的 `switch (action)` 与 `lib/action-catalog.js` 中的 190 个 `ACTION_NAMES` 严格一一对应。
+   - 保证 `package.json`、`cordis.patch.yml` 及发行清单无 UTF-8 BOM；确保 `index.js` 的 `switch (action)` 与 `lib/action-catalog.js` 中的 193 个 `ACTION_NAMES` 严格一一对应。
 
 ### 7 个按需懒加载分块（`src/chunks/`）
 
@@ -130,11 +130,11 @@ dsh-pinocchio/
 | :--- | :--- | :--- | :--- |
 | `shiki` | `client-shiki.js` | **2030.0 KB** | 桌面激活后在浏览器空闲期通过 `chunkLoader.scheduleIdlePrefetch(['shiki', 'katex'])` 静默预热（页面隐藏时暂停），承载语法高亮引擎 |
 | `katex` | `client-katex.js` | **262.7 KB** | 与 `shiki` 同步空闲预热，承载 LaTeX 数学公式渲染引擎 |
-| `workspace-manager` | `client-workspace-manager.js` | **707.9 KB** | 首次打开工作区总管时加载，含三视图、工作区预览、工作日程 V1、AI 总管面板及 `SUPERVISOR_CSS` |
-| `ui-overlays` | `client-ui-overlays.js` | **549.7 KB** | 首次打开对应浮窗时加载，承载 `OVERLAYS_CSS` 与重型交互界面工厂（控制中心、壁纸面板、通知中心抽屉、余额控件、回收站体、批量重命名弹窗、属性 Pro、待发消息浮层、Timeline、TurnSearch、Phase 浮层/整理窗、Sidechat 浮层与气泡、AI 用量账本、Upstream 证据墙与诊断台） |
+| `workspace-manager` | `client-workspace-manager.js` | **804.5 KB** | 首次打开工作区总管时加载，含三视图、工作区预览、工作日程（时间网格 + 横向转置瀑布流 + 永久排除设置）、AI 总管面板及 `SUPERVISOR_CSS` |
+| `ui-overlays` | `client-ui-overlays.js` | **549.9 KB** | 首次打开对应浮窗时加载，承载 `OVERLAYS_CSS` 与重型交互界面工厂（控制中心、壁纸面板、通知中心抽屉、余额控件、回收站体、批量重命名弹窗、属性 Pro、待发消息浮层、Timeline、TurnSearch、Phase 浮层/整理窗、Sidechat 浮层与气泡、AI 用量账本、Upstream 证据墙与诊断台） |
 | `prism` | `client-prism.js` | **339.0 KB** | 首次打开文件夹棱镜视图或预览弹窗时加载，含 Prism 画布、Gazette 透镜及 `PRISM_CSS` |
 | `toaster` | `client-toaster.js` | **291.7 KB** | 首次启用/展开面包机交互面板、武器轮或向导时加载，含全套 Toaster UI 与 `TOASTER_CSS` |
-| `theme-light` | `client-theme-light.js` | **172.9 KB** | 仅当解析外观 `effectiveAppearance === 'light'` 时挂载，注入 `LIGHT_THEME_CSS` 覆盖浅色表面样式（含工作日程浅色双主题） |
+| `theme-light` | `client-theme-light.js` | **174.1 KB** | 仅当解析外观 `effectiveAppearance === 'light'` 时挂载，注入 `LIGHT_THEME_CSS` 覆盖浅色表面样式（含工作日程浅色双主题与转置视图） |
 
 ---
 

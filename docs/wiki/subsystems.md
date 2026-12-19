@@ -57,7 +57,7 @@
   thumb\                           64px 图片缩略图磁盘缓存（上限 200 项）
   pic\                             Office 文档首页渲染 PNG 缓存（上限 50 项）
   pdf\                             Office 转 PDF 磁盘缓存（上限 15 个文件）
-  summary\turn-summaries.db        Wave 1 单轮摘要、Fork 血缘（最大深度 32）、搜索历史、Wave 1.5 v2 session_phases 及工作日程派生缓存表（schedule_session_meta / schedule_turn_index）
+  summary\turn-summaries.db        Wave 1 单轮摘要、Fork 血缘（最大深度 32）、搜索历史、Wave 1.5 v2 session_phases 及工作日程 Schema v3 派生缓存表（schedule_session_meta / schedule_turn_index，支持安全独立重置）
   briefing\                        M9.5-S1 工作区 3 轮简报与子智能体 3 行诊断缓存
   prism\prism-cache.db             M9.8 棱镜一次性简报 SQLite 缓存
 ```
@@ -118,9 +118,9 @@ window.__FM_THEME__.get()
 window.__FM_THEME__.reset()
 ```
 
-### 持久化配置结构：`settings.json`（5 个严格校验段）
+### 持久化配置结构：`settings.json`（6 个严格校验段）
 
-`src/core/settings-schema.js` 定义了 Host（`lib/settings.js`）与 Client 共同使用的 5 个白名单字段组（原子 `.tmp` + `rename` 写盘，未知段或非法数值自动清理/回退）：
+`src/core/settings-schema.js` 定义了 Host（`lib/settings.js`）与 Client 共同使用的 6 个白名单字段组（原子 `.tmp` + `rename` 写盘，未知段或非法数值自动清理/回退）：
 
 ```json
 {
@@ -157,6 +157,12 @@ window.__FM_THEME__.reset()
     "preset": 0,
     "customId": "",
     "dim": 0
+  },
+  "schedule": {
+    "hiddenWorkspaceIds": [],
+    "hiddenPathPrefixes": [],
+    "hiddenTitleKeywords": [],
+    "hideInternalByDefault": true
   }
 }
 ```
