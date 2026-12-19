@@ -32,6 +32,15 @@ async function run(name, fn) {
   }
 }
 
+async function waitFor(predicate, timeoutMs = 2000, stepMs = 10) {
+  const deadline = Date.now() + timeoutMs
+  while (!predicate()) {
+    if (Date.now() >= deadline) return false
+    await new Promise((r) => setTimeout(r, stepMs))
+  }
+  return true
+}
+
 const FAKE_CATALOG = {
   groups: [
     {
@@ -169,7 +178,8 @@ try {
       const longBody = 'INTERACTIVE-'.padEnd(500, '文')
       const p1 = service.requestSummary({ sessionId: 's1', seq: 9, turn: 1, text: longBody, force: false })
       const p2 = service.requestSummary({ sessionId: 's1', seq: 9, turn: 1, text: longBody, force: false })
-      // Wait a microtask tick for llm.stream to be entered.
+      // Wait deterministically for SQLite init + llm.stream entry, then a settle tick to confirm p2 deduped.
+      assert.equal(await waitFor(() => gates.length >= 1), true, 'expected llm.stream to be entered')
       await new Promise((r) => setTimeout(r, 20))
       assert.equal(llmCalls, 1)
       gates.shift()()
@@ -226,20 +236,25 @@ try {
       assert.equal(started.ok, true)
       assert.equal(started.total, 6)
 
-      await new Promise((r) => setTimeout(r, 30))
+      assert.equal(await waitFor(() => resolvers.length >= 2), true, 'expected 2 concurrent batch calls')
+      await new Promise((r) => setTimeout(r, 20))
       assert.ok(maxActive <= 2, `expected maxActive <= 2, got ${maxActive}`)
       assert.equal(maxActive, 2)
 
       // Let first 2 finish, then cancel remaining 4.
       resolvers.shift()()
       resolvers.shift()()
-      await new Promise((r) => setTimeout(r, 40))
+      assert.equal(
+        await waitFor(() => service.getBatchStatus('sb').done >= 2),
+        true,
+        'expected first 2 batch items done',
+      )
 
       const cancelled = service.cancelBatch('sb')
       assert.equal(cancelled.ok, true)
       assert.equal(cancelled.cancelled, true)
       while (resolvers.length > 0) resolvers.shift()()
-      await new Promise((r) => setTimeout(r, 40))
+      assert.equal(await waitFor(() => !service.getBatchStatus('sb').running), true, 'expected cancelled batch to stop')
 
       const status = service.getBatchStatus('sb')
       assert.equal(status.running, false)
