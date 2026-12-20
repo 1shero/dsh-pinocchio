@@ -256,6 +256,7 @@ export function createPhaseClient(deps = {}) {
           schedulePoll(sid, null, pollIntervalMs)
           return
         }
+        const prevJob = bucket.organizeJob
         bucket.organizeJob = null
         if (job && job.status === 'done') {
           if (job.includePhases !== false) {
@@ -277,6 +278,14 @@ export function createPhaseClient(deps = {}) {
           settleTaskNotice(sid, 'cancelled', '已停止章节分块', '原有章节保持未改动', job)
         } else if (job && job.status === 'error') {
           settleTaskNotice(sid, 'error', '章节分块失败', job.error || '已保留原有章节未改动', job)
+        } else {
+          settleTaskNotice(
+            sid,
+            'error',
+            '章节分块已中断',
+            '后台服务已重载或任务状态丢失，原有章节未改动',
+            job || prevJob,
+          )
         }
         emit(sid)
       } catch {
@@ -392,6 +401,12 @@ export function createPhaseClient(deps = {}) {
           res.job.message || '未发现新话题切换，暂未切分',
           res.job,
         )
+        emit(sid)
+      } else if (res.job.status === 'cancelled') {
+        settleTaskNotice(sid, 'cancelled', '已停止章节分块', '原有章节保持未改动', res.job)
+        emit(sid)
+      } else if (res.job.status === 'error') {
+        settleTaskNotice(sid, 'error', '章节分块失败', res.job.error || '已保留原有章节未改动', res.job)
         emit(sid)
       }
     }

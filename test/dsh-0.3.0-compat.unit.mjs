@@ -35,6 +35,7 @@ import {
   openPathViaHost,
   readHostModelCatalog,
   resolveDebugWebUrl,
+  selectSessionLocalModel,
 } from '../lib/host-compat.js'
 import {
   BUNDLE_ROUTE_PREFIX,
@@ -1930,6 +1931,149 @@ await test('DSH 0.3.0-rc.3/rc.4: interaction-history localizes CUA prompts/outco
     ['allowed-once', 'rejected'],
   )
   stdApproval.unmount()
+})
+
+await test('selectSessionLocalModel sets model on live Agent without calling global sessionController.selectModel (avoids cordis.patch.yml rewrite / HMR reload)', async () => {
+  const localSelectCalls = []
+  const resolveConfigCalls = []
+  const globalSelectCalls = []
+
+  // 1. Live agent via agents.get(sessionId)
+  const agents = new Map([
+    [
+      's-bg-1',
+      {
+        id: 's-bg-1',
+        model: {
+          select(sel) {
+            localSelectCalls.push(sel)
+          },
+        },
+      },
+    ],
+  ])
+  const llm = {
+    async resolveCallConfig(cfg) {
+      resolveConfigCalls.push(cfg)
+      return cfg
+    },
+  }
+  const sc = {
+    async resolveAgent() {
+      throw new Error('should not need resolveAgent when agents.get hits')
+    },
+    async selectModel(req) {
+      globalSelectCalls.push(req)
+    },
+  }
+  const r1 = await selectSessionLocalModel({
+    sessionId: 's-bg-1',
+    provider: 'deepseek-official',
+    model: 'deepseek-flash',
+    reasoningEffort: 'high',
+    agents,
+    sessionController: sc,
+    llm,
+  })
+  assert.equal(r1.ok, true)
+  assert.equal(r1.via, 'agent.model.select')
+  assert.deepEqual(localSelectCalls, [
+    { provider: 'deepseek-official', model: 'deepseek-flash', reasoningEffort: 'high' },
+  ])
+  assert.deepEqual(resolveConfigCalls, [
+    { provider: 'deepseek-official', model: 'deepseek-flash', reasoningEffort: 'high' },
+  ])
+  assert.equal(
+    globalSelectCalls.length,
+    0,
+    'MUST NOT call sessionController.selectModel when agent.model.select exists',
+  )
+
+  // 2. Live agent via sessionController.resolveAgent(sessionId) when agents.get misses
+  const r2Calls = []
+  const r2 = await selectSessionLocalModel({
+    sessionId: 's-bg-2',
+    provider: 'deepseek-official',
+    model: 'deepseek-flash',
+    agents: new Map(),
+    sessionController: {
+      async resolveAgent(sid) {
+        return {
+          agent: {
+            id: sid,
+            model: {
+              select(sel) {
+                r2Calls.push(sel)
+              },
+            },
+          },
+        }
+      },
+      async selectModel(req) {
+        globalSelectCalls.push(req)
+      },
+    },
+  })
+  assert.equal(r2.ok, true)
+  assert.equal(r2.via, 'agent.model.select')
+  assert.deepEqual(r2Calls, [{ provider: 'deepseek-official', model: 'deepseek-flash' }])
+  assert.equal(globalSelectCalls.length, 0)
+
+  // 3. resolveAgent returning { error } propagates error without falling back to global selectModel
+  await assert.rejects(
+    () =>
+      selectSessionLocalModel({
+        sessionId: 's-missing',
+        provider: 'deepseek-official',
+        model: 'deepseek-flash',
+        sessionController: {
+          async resolveAgent() {
+            return { error: new Error('session-not-found') }
+          },
+          async selectModel(req) {
+            globalSelectCalls.push(req)
+          },
+        },
+      }),
+    /session-not-found/,
+  )
+  assert.equal(globalSelectCalls.length, 0)
+
+  // 4. Legacy fallback (DSH 0.2.2 or unit-test mock without agents/resolveAgent)
+  const r4 = await selectSessionLocalModel({
+    sessionId: 's-legacy',
+    provider: 'deepseek-official',
+    model: 'deepseek-flash',
+    reasoningEffort: 'low',
+    sessionController: {
+      async selectModel(req) {
+        globalSelectCalls.push(req)
+      },
+    },
+  })
+  assert.equal(r4.ok, true)
+  assert.equal(r4.via, 'sessionController.selectModel')
+  assert.deepEqual(globalSelectCalls, [
+    { sessionId: 's-legacy', provider: 'deepseek-official', model: 'deepseek-flash', reasoningEffort: 'low' },
+  ])
+
+  // 5. Host index.js wires `agents: () => hostGet('agents')` into all 5 background/sidechat services
+  const indexSrc = await readFile(new URL('../index.js', import.meta.url), 'utf8')
+  for (const ctor of [
+    'createToasterService({',
+    'createPrismService({',
+    'createUpstreamService({',
+    'createAiPhaseService({',
+    'createAiSidechatService({',
+  ]) {
+    const start = indexSrc.indexOf(ctor)
+    assert.ok(start >= 0, `index.js must construct ${ctor}`)
+    const block = indexSrc.slice(start, start + 1500)
+    assert.ok(
+      block.includes("agents: () => hostGet('agents')"),
+      `${ctor} in index.js must receive agents: () => hostGet('agents') so background sessions stay session-local`,
+    )
+  }
 })
 
 console.log(`PASS (${passed} checks)`)

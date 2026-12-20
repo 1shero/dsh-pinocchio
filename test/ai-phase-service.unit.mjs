@@ -1546,6 +1546,142 @@ try {
       }
     },
   )
+
+  await run(
+    'session-local agent.model.select avoids global sessionController.selectModel, and aborted turn/end surfaces explicit abort error',
+    async () => {
+      const dir = path.join(root, 'session-local-model-and-abort')
+      const store = createAiTurnSummaryStore({ getSummaryDir: async () => dir })
+      const baseTs = 1797806100000
+      const sourceEvents = [
+        {
+          seq: 10,
+          type: 'user/message',
+          time: baseTs,
+          data: { source: { kind: 'user' }, content: [{ type: 'text', text: '设计第一个模块' }] },
+        },
+        {
+          seq: 11,
+          type: 'assistant/message',
+          time: baseTs + 1000,
+          data: { turn: 1, message: { role: 'assistant', content: [{ type: 'text', text: '模块设计完成。' }] } },
+        },
+        {
+          seq: 20,
+          type: 'user/message',
+          time: baseTs + 2000,
+          data: { source: { kind: 'user' }, content: [{ type: 'text', text: '排查另一个渲染问题' }] },
+        },
+        {
+          seq: 21,
+          type: 'assistant/message',
+          time: baseTs + 3000,
+          data: { turn: 2, message: { role: 'assistant', content: [{ type: 'text', text: '正在排查渲染问题。' }] } },
+        },
+      ]
+
+      const localModelSelections = []
+      const globalSelectModelCalls = []
+      const liveAgents = new Map()
+      let agentSeq = 0
+      const fakeCtrl = {
+        async events(req) {
+          const sid = req.address && req.address.sessionId
+          if (sid === 's-abort-src') return { records: sourceEvents, hasMore: false }
+          // Simulate an externally aborted phase agent (identical to session-0af4c5cd)
+          return {
+            records: [
+              {
+                seq: 18,
+                type: 'tool/call',
+                data: { name: 'read', arguments: JSON.stringify({ file_path: 'runs/phase-x/session-turns.json' }) },
+              },
+              {
+                seq: 30,
+                type: 'turn/end',
+                data: { turn: 1, reason: { kind: 'aborted', reason: { kind: 'user' } } },
+              },
+            ],
+            hasMore: false,
+          }
+        },
+        async create() {
+          agentSeq += 1
+          const sid = `agent-local-${agentSeq}`
+          liveAgents.set(sid, {
+            id: sid,
+            model: {
+              select(sel) {
+                localModelSelections.push({ sid, sel })
+              },
+            },
+          })
+          return { sessionId: sid }
+        },
+        async selectModel(req) {
+          globalSelectModelCalls.push(req)
+        },
+        async prompt() {
+          return { ok: true }
+        },
+        async state() {
+          return { running: false }
+        },
+        cancel() {
+          return undefined
+        },
+      }
+
+      const svc = createAiPhaseService({
+        store,
+        dataDir: dir,
+        agents: () => liveAgents,
+        sessionController: fakeCtrl,
+        modelController: {
+          async catalog() {
+            return {
+              default: { provider: 'deepseek-official', model: 'deepseek-chat' },
+              groups: [
+                {
+                  id: 'deepseek-official',
+                  models: [
+                    { id: 'deepseek-flash', name: 'DeepSeek-V4.1-Flash', reasoning: { efforts: ['low', 'high'] } },
+                  ],
+                },
+              ],
+            }
+          },
+        },
+        requireReadonlySandbox: false,
+        agentPollMs: 5,
+        agentIdleStartMaxTicks: 2,
+      })
+
+      try {
+        await svc.startOrganizeHistory({ sessionId: 's-abort-src', scope: 'all' })
+        const job = await waitJobDone(svc, 's-abort-src')
+        assert.equal(
+          globalSelectModelCalls.length,
+          0,
+          'background phase agent MUST NOT call sessionController.selectModel (which rewrites cordis.patch.yml)',
+        )
+        assert.equal(localModelSelections.length, 1, 'must apply model via live agent.model.select')
+        assert.deepEqual(localModelSelections[0].sel, {
+          provider: 'deepseek-official',
+          model: 'deepseek-flash',
+          reasoningEffort: 'high',
+        })
+        assert.equal(job.status, 'error')
+        assert.ok(
+          job.error.includes('中断') || job.error.includes('停止'),
+          `aborted turn/end must surface explicit abort message instead of empty-output: ${job.error}`,
+        )
+      } finally {
+        svc.dispose()
+        await store.close()
+      }
+    },
+  )
 } finally {
   await fsp.rm(root, { recursive: true, force: true }).catch(() => {})
 }

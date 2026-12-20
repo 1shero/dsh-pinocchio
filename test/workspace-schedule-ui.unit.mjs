@@ -1418,6 +1418,81 @@ await run(
     )
     fakeReact1.dispose()
 
+    // 1b. Host returning job: null during scheduleOrganizePoll must clear running state into an error notice
+    const origSetTimeout = globalThis.setTimeout
+    const scheduledPollCallbacks = []
+    globalThis.setTimeout = (fn, ms) => {
+      if (ms === 800) {
+        scheduledPollCallbacks.push(fn)
+        return scheduledPollCallbacks.length
+      }
+      return origSetTimeout(fn, ms)
+    }
+    const fakeReactNull = createFakeReact()
+    try {
+      let statusCallCount = 0
+      const viewNull = createWorkspaceScheduleView({
+        h,
+        React: fakeReactNull.api,
+        rpc: async (action) => {
+          if (action === 'workspaceScheduleDetail') {
+            return { ok: true, session: { id: 's2', archived: true, totalTurns: 5 }, phase: null, turns: [], files: [] }
+          }
+          if (action === 'aiPhaseOrganizeStatus') {
+            statusCallCount += 1
+            if (statusCallCount === 1) return { ok: true, job: { status: 'running', stageLabel: '分析中…' } }
+            return { ok: true, job: null }
+          }
+          return { ok: true }
+        },
+        now: () => localTs('2026-12-13T16:30:00'),
+      })
+      const renderNull = () => {
+        fakeReactNull.reset()
+        return expandTree(
+          viewNull.WorkspaceScheduleView({
+            snapshot: { scheduleFixture: sampleFixture },
+            theme: 'dark',
+            scheduleUi: DEFAULT_WORKSPACE_SCHEDULE_UI,
+            onUpdateScheduleUi: () => {},
+          }),
+          new Map(),
+        )
+      }
+      let treeNull = renderNull()
+      walk(treeNull)
+        .find((n) => n.props['data-fm-sched-block-id'] === 'b-overlap-arch')
+        .props.onClick({
+          stopPropagation: () => {},
+          clientX: 300,
+          currentTarget: { getBoundingClientRect: () => ({ left: 200, right: 360, top: 150, bottom: 200 }) },
+        })
+      await Promise.resolve()
+      await Promise.resolve()
+      treeNull = renderNull()
+      assert.ok(
+        walk(treeNull).some((n) => n.props['data-fm-sched-action'] === 'cancel-organize'),
+        'initial running status must mount cancel-organize button',
+      )
+      assert.ok(scheduledPollCallbacks.length >= 1, 'must schedule follow-up poll')
+      scheduledPollCallbacks.shift()()
+      await Promise.resolve()
+      await Promise.resolve()
+      treeNull = renderNull()
+      assert.equal(
+        walk(treeNull).some((n) => n.props['data-fm-sched-action'] === 'cancel-organize'),
+        false,
+        'job: null on poll must exit running state instead of staying stuck forever',
+      )
+      assert.ok(
+        walk(treeNull).some((n) => hasClass(n, 'fm-sched-pop-org-err')),
+        'job: null on poll must render an explicit interruption error',
+      )
+    } finally {
+      globalThis.setTimeout = origSetTimeout
+      fakeReactNull.dispose()
+    }
+
     // 2. Verify high-frequency onMouseMove executes ZERO React setState calls (pitfalls.md #17)
     let setStateCount = 0
     const rawReact = createFakeReact()

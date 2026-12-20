@@ -361,6 +361,75 @@ await run(
   },
 )
 
+await run(
+  'schedulePoll settles Notification Center task when Host returns job: null mid-run (e.g. Host plugin reload)',
+  async () => {
+    const upsertedTasks = []
+    const settledTasks = []
+    let pollStep = 0
+
+    const client = createPhaseClient({
+      pollIntervalMs: 10,
+      notificationCenter: {
+        upsertTask(job, opts) {
+          upsertedTasks.push({ job, opts })
+        },
+        settleTask(jobId, spec) {
+          settledTasks.push({ jobId, spec })
+        },
+      },
+      async rpc(action, payload) {
+        if (action === 'aiPhaseOrganizeHistory') {
+          return {
+            ok: true,
+            job: {
+              sessionId: payload.sessionId,
+              scope: 'all',
+              status: 'running',
+              stage: 'thinking',
+              stageLabel: 'Agent 深度思考分块中…',
+              modelLabel: 'DeepSeek-V4.1-Flash',
+              fromTurn: 1,
+              toTurn: 12,
+              startedAt: Date.now() - 2000,
+            },
+          }
+        }
+        if (action === 'aiPhaseOrganizeStatus') {
+          pollStep += 1
+          // Host reloaded/disposed -> organizeJobs map reset -> returns job: null
+          return { ok: true, job: null }
+        }
+        return { ok: true }
+      },
+    })
+
+    try {
+      await client.startOrganize('s-reload', { workspaceId: 'w1' })
+      assert.equal(upsertedTasks.length, 1)
+      assert.equal(upsertedTasks[0].job.status, 'running')
+
+      for (let i = 0; i < 30; i += 1) {
+        if (pollStep >= 1 && !client.getSessionState('s-reload').organizeJob) break
+        await new Promise((r) => setTimeout(r, 10))
+      }
+
+      const st = client.getSessionState('s-reload')
+      assert.equal(st.organizeJob, null, 'organizeJob must be cleared when Host returns job: null')
+      assert.equal(
+        settledTasks.length,
+        1,
+        'Notification Center task MUST be settled when Host returns job: null instead of staying stuck in running',
+      )
+      assert.equal(settledTasks[0].jobId, 'phase-org:s-reload')
+      assert.equal(settledTasks[0].spec.status, 'error')
+      assert.ok(settledTasks[0].spec.currentName.includes('DeepSeek-V4.1-Flash'))
+    } finally {
+      client.dispose()
+    }
+  },
+)
+
 if (failures.length > 0) {
   console.error(`ai-phase-client.unit.mjs FAILED (${passed} passed, ${failures.length} failed):`)
   for (const f of failures) console.error(' -', f)

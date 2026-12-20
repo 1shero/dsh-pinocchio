@@ -987,7 +987,16 @@ export function createWorkspaceScheduleView(deps = {}) {
             if (orgSeq !== orgReqSeqRef.current) return
             consecutiveErrors = 0
             const j = st && st.job ? st.job : null
-            if (!j) return
+            if (!j) {
+              setOrganizeJob({
+                status: 'error',
+                cancelling: false,
+                stageLabel: '',
+                message: '',
+                error: '章节划分已中断（后台服务已重载或任务状态丢失），原有章节未改动',
+              })
+              return
+            }
             setOrganizeJob((prev) =>
               Object.assign({}, j, {
                 cancelling: false,
