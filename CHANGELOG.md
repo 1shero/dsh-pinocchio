@@ -4,6 +4,14 @@
 
 ## [Unreleased]
 
+## [0.7.8] — 2026-12-21
+
+### 修复（Fixed）
+
+- **修复后台只读 Agent 分章节中途被强杀且进度条永久卡死在「划分中」的缺陷**：
+  - **消除后台会话切模型改写全局默认模型与触发 HMR 热重载（`lib/host-compat.js`、`index.js`、`lib/ai-phase-service.js`、`lib/prism-service.js`、`lib/toaster-service.js`、`lib/upstream-service.js`、`lib/ai-sidechat-store.js`）**：新增 `selectSessionLocalModel`，优先经 `agents.get(sessionId)` / `sessionController.resolveAgent(sessionId)` 校验 `llm.resolveCallConfig()` 后直接调用单会话级 `agent.model.select()`，避免 DSH `0.3.0+` `sessionController.selectModel()` 后台改写 `cordis.patch.yml` 的 `agent-default-model` 导致覆盖用户默认模型并触发 HMR 热重载强杀在途后台会话（旧版宿主无会话级接口时无缝回退）；同时增强 `ai-phase-service` 对异常中止 `turn/end`（`aborted` / `interrupted` / `max-tokens` 等）的明确错误上报。
+  - **客户端轮询 `job: null` 防永久挂死（`src/ai/phase-client.js`、`src/supervisor/workspace-schedule-view.js`）**：当 Host 重载/重启导致 `aiPhaseOrganizeStatus` 返回 `job: null` 时，通知中心任务卡立即原地结算为「章节分块已中断」错误态，工作日程详情浮窗同步退出 `running` 态并给出明确提示，不再无限旋转卡死；同步补充 `test/dsh-0.3.0-compat.unit.mjs`（22 项）、`test/ai-phase-service.unit.mjs`、`test/ai-phase-client.unit.mjs` 与 `test/workspace-schedule-ui.unit.mjs` 回归守卫。
+
 ## [0.7.7] — 2026-12-19
 
 ### 新增与优化（Added / Changed）
