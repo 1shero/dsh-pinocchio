@@ -6,7 +6,7 @@
 
 核心设计目标：
 
-1. **安全边界收敛**：浏览器只发送白名单内的具名 RPC `action` 或命中精确 HTTP 路由，经 `auth: 'required'` + DSH `0.3.0+` owner-only `peer`（`0.2.2` 回退 `ctx.connection.requestRejection`）鉴权与 `resolveUploadTarget` / `resolvePdfPath` 校验后才接触磁盘；
+1. **安全边界收敛**：浏览器只发送白名单内的具名 RPC `action` 或命中精确 HTTP 路由，经 `auth: 'required'` + DSH `0.4.0+` owner-only `peer`（缺失 `401` / 非 owner `403`）鉴权与 `resolveUploadTarget` / `resolvePdfPath` 校验后才接触磁盘；
 2. **原生包体与 Electron 兼容**：通过 [lib/raw-fs.js](../../../lib/raw-fs.js) 在 Electron 进程内透明加载 `original-fs`（不篡改全局 `process.noAsar`），确保把包含 `.asar` 文件的目录当作普通不透明文件进行列举、复制、移动与回收，避免 `Invalid package app.asar` 错误；
 3. **可选能力插拔**：除主插件 `pinocchio`（`dsh-pinocchio`）外，其余 9 个子功能均作为独立 Cordis 组件声明于 [cordis.patch.yml](../../../cordis.patch.yml) 与 [package.json](../../../package.json) `exports`，按开关独立启用或 fail-closed 降级；
 4. **有界内存与进程回收**：所有长生命周期内存表使用 [lib/bounded-map.js](../../../lib/bounded-map.js) 施加 LRU/TTL 硬上限；PDFium（6 页后重建 / 60s 空闲销毁）、LibreOfficeKit（90s 空闲销毁）与 PowerShell Shell 图标工作进程（120s 空闲销毁）按需拉起并自动回收。
@@ -19,7 +19,7 @@
 | :--- | :--- | :--- |
 | Cordis 入口与 9 个组件 | [index.js](../../../index.js)、[cordis.patch.yml](../../../cordis.patch.yml)、[package.json](../../../package.json)、[lib/*-component.js](../../../lib/thumbs-component.js) | `index.js` 顶层仅硬声明 `export const inject = ['webServer']`，业务能力经 `ctx.get(...)` 动态获取；`cordis.patch.yml` 注册 `pinocchio` 及 8 个可选组件 |
 | HTTP 传输层（7 类 / 13 条精确路由） | [lib/http-routes.js](../../../lib/http-routes.js) | 以 `kind: 'exact', auth: 'required'` 向 `ctx.webServer` 注册 `/api/pinocchio/{rpc,pdf,wallpaper,upload,held-blob,session-upload}` 与 7 条 `/api/pinocchio/bundle/<name>.js` 分块路由，严格执行 DSH `0.4.0+` owner-only `peer` 鉴权（缺失 401 / 非 owner 403，参见 [host-and-transport](../host-and-transport.md)） |
-| 宿主服务适配层 | [lib/host-compat.js](../../../lib/host-compat.js) | 面向 DSH `0.4.0+` 的统一宿主适配：`readWorkspacePath`、`readHostModelCatalog` / `hasHostModelCatalog`、`openPathViaHost`、`resolveDebugWebUrl`、`normalizeSessionOrigin`、`buildSessionAddress`、`selectSessionLocalModel` |
+| 宿主服务适配层 | [lib/host-compat.js](../../../lib/host-compat.js) | 面向 DSH `0.4.0+` 的统一宿主适配：`readWorkspacePath`、`extractEnvironmentMainDir`、`attachSessionExclusive`、`readHostModelCatalog` / `hasHostModelCatalog`、`openPathViaHost`、`resolveDebugWebUrl`、`normalizeSessionOrigin`、`buildSessionAddress`、`selectSessionLocalModel` |
 | 动作目录与分发校验 | [lib/action-catalog.js](../../../lib/action-catalog.js)、[index.js](../../../index.js) | `ACTION_NAMES` 冻结 **193** 个动作；`dispatch` 先校验 `hasAction(action)`，执行后记脱敏 `opLog` 并按 `mutationScope` 失效工作区缓存 |
 | 持久化数据目录 | `%LOCALAPPDATA%\dsh-pinocchio\`（非 Windows 回退 `~/.local/share/dsh-pinocchio/`） | 存放 `log.jsonl`、`settings.json`、`trash/`、`wallpapers/`、`notifications/notifications.db`、`ai-usage-ledger.db`、`ai-panel/sidechat-sessions.json`、`balance-usage*.json`、`internal-workspace/`、`supervisor/`、`toaster/`（`toasters/<cardDir>/toaster.json`、`runtime-state.json`、`placements.json`、`dock.json`、`ledger.json`、`batches.json`）、`prism/prism.db`、`upstream/` |
 | 可清理缓存根目录 | [lib/cache.js](../../../lib/cache.js)（默认 `<packageRoot>/cache/`，可配 `settings.cache.dir` 或 `FM_CACHE_DIR`） | 存放 `pic/`、`pdf/`、`ico/`、`thumb/`、`summary/`（含 `turn-summaries.db`）、`briefing/`、`prism/`（`prism-cache.db`）；`cacheClear` 同步调用 `aiTurnSummaryStore.reset()`（删除 `turn-summaries.db`）与 `cardSummaryService` / `supervisorBriefingService` / `replySummaryService` / `aiTurnSearchService` 的 `clear()`，不影响用户配置与 `ai-usage-ledger.db` |
@@ -53,7 +53,8 @@
   - `/api/pinocchio/session-upload`（`POST`）：浏览器 `File`/`Blob` 直通宿主 `fileUploads.uploadImageStream`/`uploadStream` 的流式附件通道（绕过 64 MiB JSON RPC 限制）；
   - `/api/pinocchio/bundle/<name>.js`（`GET`/`HEAD`）：严格白名单分发 `CHUNK_NAMES`（`shiki`、`katex`、`prism`、`toaster`、`workspace-manager`、`theme-light`、`ui-overlays`）产出文件 `client-<name>.js`，附 Weak ETag 与 `304 Not Modified` 支持。
 - **[lib/host-compat.js](../../../lib/host-compat.js)**：面向 DSH `0.4.0+` 的统一宿主适配层：
-  - `readWorkspacePath(workspace, registry)`：经 `registry.environments.mainDirectory(ws.defaultEnvironmentId)` 解析 `WorkspaceEntity` 主目录（兼容 `workspace/follow` 投影的 `WorkspaceView.path`）；
+  - `readWorkspacePath(workspace, registry)` & `extractEnvironmentMainDir(env)`：经 `registry.environments.mainDirectory(ws.defaultEnvironmentId)` 解析 `WorkspaceEntity` 主目录（兼容 `workspace/follow` 投影的 `WorkspaceView.path` 及 `environment` 增量帧 `env.resources[0].path`）；
+  - `attachSessionExclusive(targetWorkspace, sessionId, registry)`：事务型单归属挂载，适配 DSH `0.4.0+` `WORKSPACE_SESSION_OWNED` 约束——挂载前先发现并解绑全部非目标所有者，目标挂载失败时原子回滚至原工作区（统一覆写 `internal-workspaces`、`session-trash`、`workspace-relocate`、`session-transfer`、`toaster-service` 与 `index.js`）；
   - `readHostModelCatalog` / `hasHostModelCatalog`：调用 `ctx.modelController.catalog()`，集中供 `index.js` 与全部 9 个后台 AI 服务及 `prism-service` 诊断探针复用；
   - `openPathViaHost`：调用 `ctx.desktopFiles.open({ path, action }, signal)`（不传 `sessionId`），失败时交由插件 shell 回退；
   - `resolveDebugWebUrl`：按 `remoteConnection.loginUrl()` → 主动 `emit('webserver/entry-url')` → 裸 origin 解析，并在 `loader.await()` 后复写一次；

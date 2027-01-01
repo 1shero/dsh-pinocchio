@@ -71,14 +71,14 @@ useSyncExternalStore 重渲染              handle(action, payload) → lib/acti
 
 ```text
 dsh-pinocchio/
-  package.json       包名 dsh-pinocchio (v0.7.8)，exports 导出主入口、./client、./icon、./package.json、./locale/*.json 与 9 个可选组件；
+  package.json       包名 dsh-pinocchio (v0.7.9)，exports 导出主入口、./client、./icon、./package.json、./locale/*.json 与 9 个可选组件；
                      devDependencies（esbuild / shiki / katex / micromark / mdast / prettier）不打入运行期依赖；
                      dependencies 仅保留 @hyzyla/pdfium 与 sql.js（零原生 C++ 插件；离线 Release 包打入 vendor/）
   cordis.patch.yml   插入 9 个 Cordis 条目（pinocchio + 8 个可选开关子组件）
   build.mjs          esbuild 构建器：输出首屏 client.js 与 7 个 client-<chunk>.js 懒加载分块；
                      通过 browserRuntimeShimPlugin 把 shiki-runtime / katex-runtime 切换为浏览器代理分块实现
   index.js           Host 入口与 composition root：DATA_DIR 初始化、193 个 RPC case 分发、宿主生命周期、日志与路由挂载
-  lib/               84 个文件（83 个 .js + lib/shell-icon.ps1）：双版本宿主适配（host-compat.js）、内核 fs、压缩归档、异步目录统计、路由、
+  lib/               84 个文件（83 个 .js + lib/shell-icon.ps1）：DSH 0.4.0+ 宿主适配（host-compat.js）、内核 fs、压缩归档、异步目录统计、路由、
                      动作目录、依赖解析（vendor-resolve.js）、缩略图/图标/PDF/Office 渲染、缓存、设置、工作区统计/日程/迁移、总管/余额/面包机/棱镜/溯流、
                      AI 摘要/待发消息/阶段章节/Diff/搜索/Sidechat/巡查、通知中心与 9 个 *-component.js 门控入口
   src/               264 个客户端 ESM 模块（按 16 个子域组织）：
@@ -129,12 +129,12 @@ dsh-pinocchio/
 | 分块名 | 文件 (`client-<name>.js`) | 磁盘大小 | 加载时机与职责 |
 | :--- | :--- | :--- | :--- |
 | `shiki` | `client-shiki.js` | **2030.0 KB** | 桌面激活后在浏览器空闲期通过 `chunkLoader.scheduleIdlePrefetch(['shiki', 'katex'])` 静默预热（页面隐藏时暂停），承载语法高亮引擎 |
-| `katex` | `client-katex.js` | **262.7 KB** | 与 `shiki` 同步空闲预热，承载 LaTeX 数学公式渲染引擎 |
-| `workspace-manager` | `client-workspace-manager.js` | **804.5 KB** | 首次打开工作区总管时加载，含三视图、工作区预览、工作日程（时间网格 + 横向转置瀑布流 + 永久排除设置）、AI 总管面板及 `SUPERVISOR_CSS` |
-| `ui-overlays` | `client-ui-overlays.js` | **549.9 KB** | 首次打开对应浮窗时加载，承载 `OVERLAYS_CSS` 与重型交互界面工厂（控制中心、壁纸面板、通知中心抽屉、余额控件、回收站体、批量重命名弹窗、属性 Pro、待发消息浮层、Timeline、TurnSearch、Phase 浮层/整理窗、Sidechat 浮层与气泡、AI 用量账本、Upstream 证据墙与诊断台） |
+| `katex` | `client-katex.js` | **262.6 KB** | 与 `shiki` 同步空闲预热，承载 LaTeX 数学公式渲染引擎 |
+| `workspace-manager` | `client-workspace-manager.js` | **812.0 KB** | 首次打开工作区总管时加载，含三视图、工作区预览、工作日程（时间网格 + 横向转置瀑布流 + 永久排除设置）、AI 总管面板及 `SUPERVISOR_CSS` |
+| `ui-overlays` | `client-ui-overlays.js` | **556.8 KB** | 首次打开对应浮窗时加载，承载 `OVERLAYS_CSS` 与重型交互界面工厂（控制中心、壁纸面板、通知中心抽屉、余额控件、回收站体、批量重命名弹窗、属性 Pro、待发消息浮层、Timeline、TurnSearch、Phase 浮层/整理窗、Sidechat 浮层与气泡、AI 用量账本、Upstream 证据墙与诊断台） |
 | `prism` | `client-prism.js` | **339.0 KB** | 首次打开文件夹棱镜视图或预览弹窗时加载，含 Prism 画布、Gazette 透镜及 `PRISM_CSS` |
-| `toaster` | `client-toaster.js` | **291.7 KB** | 首次启用/展开面包机交互面板、武器轮或向导时加载，含全套 Toaster UI 与 `TOASTER_CSS` |
-| `theme-light` | `client-theme-light.js` | **174.1 KB** | 仅当解析外观 `effectiveAppearance === 'light'` 时挂载，注入 `LIGHT_THEME_CSS` 覆盖浅色表面样式（含工作日程浅色双主题与转置视图） |
+| `toaster` | `client-toaster.js` | **298.7 KB** | 首次启用/展开面包机交互面板、武器轮或向导时加载，含全套 Toaster UI 与 `TOASTER_CSS` |
+| `theme-light` | `client-theme-light.js` | **174.3 KB** | 仅当解析外观 `effectiveAppearance === 'light'` 时挂载，注入 `LIGHT_THEME_CSS` 覆盖浅色表面样式（含工作日程浅色双主题与转置视图） |
 
 ---
 
