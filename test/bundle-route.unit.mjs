@@ -61,13 +61,15 @@ function fakeRequest({ method = 'GET', url = BUNDLE_ROUTE_PREFIX + 'shiki.js', h
   return { method, url, headers }
 }
 
-async function dispatchBundle(route, req) {
+const OWNER_PEER = { principal: { kind: 'owner' } }
+
+async function dispatchBundle(route, req, peer = OWNER_PEER) {
   const res = fakeResponse()
   const done = new Promise((resolve) => {
     res.once('finish', resolve)
     res.once('close', resolve)
   })
-  await route.handler(req, res)
+  await route.handler(req, res, peer)
   if (!res.ended) await done
   return res
 }
@@ -134,9 +136,9 @@ try {
     h.routes.map((r) => [r.kind, r.path]),
   )
 
-  // Auth rejection
-  const unauth = makeHarness({ connection: { requestRejection: () => 401 } })
-  const res401 = await dispatchBundle(unauth.bundleRoute, fakeRequest())
+  // Auth rejection (DSH 0.4.0+ missing peer -> 401)
+  const unauth = makeHarness()
+  const res401 = await dispatchBundle(unauth.bundleRoute, fakeRequest(), null)
   check('bundle-auth-401', res401.status === 401, res401.status)
   check(
     'bundle-auth-logged',

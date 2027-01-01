@@ -206,6 +206,7 @@ try {
     now: () => nowTick,
     onLog: (ev) => diagServiceLogs.push(ev),
     internalWorkspaces: fakeInternalWs,
+    modelController: () => ({ catalog: () => fakeController.modelCatalog() }),
     sessionController: () => fakeController,
     sessionPersistence: () => fakePersistence,
     agentPollMs: 5,
@@ -455,6 +456,7 @@ try {
     agentPollMs: 5,
     agentIdleStartMaxTicks: 12,
     internalWorkspaces: fakeInternalWs,
+    modelController: () => ({ catalog: () => raceController.modelCatalog() }),
     sessionController: () => raceController,
     sessionPersistence: () => fakePersistence,
     permissionPresets: {
@@ -526,6 +528,7 @@ try {
     getCacheDir: async () => cacheDir,
     isActive: () => true,
     now: () => nowTick,
+    modelController: () => ({ catalog: () => raceController.modelCatalog() }),
     sessionController: () => raceController,
     llm: () => ({
       async stream(req) {
@@ -648,6 +651,7 @@ try {
     dataDir: path.join(tmpRoot, 'data-progress'),
     getCacheDir: async () => path.join(tmpRoot, 'cache-progress'),
     isActive: () => true,
+    modelController: () => ({ catalog: () => fakeController.modelCatalog() }),
     sessionController: () => fakeController,
     llm: () => ({
       async stream() {
@@ -731,10 +735,12 @@ try {
     agentPollMs: 12,
     internalWorkspaces: fakeInternalWs,
     sessionPersistence: () => fakePersistence,
-    sessionController: () => ({
-      async modelCatalog() {
+    modelController: () => ({
+      async catalog() {
         return { default: { provider: 'deepseek', model: 'deepseek-chat' }, groups: [] }
       },
+    }),
+    sessionController: () => ({
       async create() {
         return { sessionId: 'sess-agent-prog' }
       },
@@ -853,8 +859,8 @@ try {
       if (args[0] === 'log') return { stdout: tenCommitsStdout }
       return { stdout: '' }
     },
-    sessionController: () => ({
-      async modelCatalog() {
+    modelController: () => ({
+      async catalog() {
         return {
           default: { provider: 'deepseek', model: 'deepseek-chat' },
           groups: [
@@ -1190,6 +1196,7 @@ try {
     isActive: () => true,
     agentPollMs: 5,
     internalWorkspaces: trimInternalWs,
+    modelController: () => ({ catalog: () => trimController.modelCatalog() }),
     sessionController: () => trimController,
     sessionPersistence: () => ({ async flush() {} }),
   })
@@ -1331,6 +1338,7 @@ try {
     dataDir: path.join(tmpRoot, 'router-data'),
     getCacheDir: async () => path.join(tmpRoot, 'router-cache'),
     isActive: () => true,
+    modelController: () => ({ catalog: () => fakeController.modelCatalog() }),
     sessionController: () => fakeController,
     llm: () => ({
       async stream(req) {
@@ -1493,6 +1501,7 @@ try {
     isActive: () => true,
     agentPollMs: 10,
     agentIdleStartMaxTicks: 4,
+    modelController: () => ({ catalog: () => v3Controller.modelCatalog() }),
     sessionController: () => v3Controller,
     extraHostLenses: [v3ExtraLens],
     llm: () => ({

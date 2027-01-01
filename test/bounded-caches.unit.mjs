@@ -241,8 +241,8 @@ for (const [rel, capRe, helperRe] of EXPECTED_BOUNDS) {
         yield { type: 'text-delta', delta: 'Active summary text' }
       },
     }),
-    sessionController: () => ({
-      async modelCatalog() {
+    modelController: () => ({
+      async catalog() {
         return fakeCatalog
       },
     }),
@@ -322,10 +322,12 @@ for (const [rel, capRe, helperRe] of EXPECTED_BOUNDS) {
         yield { type: 'text-delta', delta: 'Active briefing done' }
       },
     }),
-    sessionController: () => ({
-      async modelCatalog() {
+    modelController: () => ({
+      async catalog() {
         return fakeCatalog
       },
+    }),
+    sessionController: () => ({
       async events() {
         return {
           records: [

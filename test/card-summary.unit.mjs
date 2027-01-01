@@ -560,13 +560,16 @@ try {
     },
   }
 
+  const mockModelController = {
+    catalog: async () => catalog,
+  }
   const mockSessionController = {
-    modelCatalog: async () => catalog,
     events: async ({ address }) => ({ records: sessionEventsMap.get(address.sessionId) || [] }),
   }
 
   const service = createCardSummaryService({
     llm: mockLlm,
+    modelController: mockModelController,
     sessionController: mockSessionController,
     readSettings: async () => settingsSnapshot,
     resolveWorkspace: (id) => workspaces.get(id) || null,
@@ -629,6 +632,7 @@ try {
   // Offline restart: LLM is null! `start()` preloads disk cache and `getCardSummary` returns ready immediately.
   const offlineService = createCardSummaryService({
     llm: null,
+    modelController: mockModelController,
     sessionController: mockSessionController,
     readSettings: async () => settingsSnapshot,
     resolveWorkspace: (id) => workspaces.get(id) || null,

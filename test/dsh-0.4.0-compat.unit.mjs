@@ -1,27 +1,21 @@
 /**
- * Dual-version compatibility unit suite for DeepSeek Harness 0.2.2-rc.5 <-> 0.3.0-rc.2.
+ * Contract & compatibility unit suite for DeepSeek Harness 0.4.0+.
  *
- * Covers every verified breaking & behavioral change without requiring a live DSH Host:
- * 1. P0 `ctx.modelController.catalog()` vs legacy `ctx.sessionController.modelCatalog()`,
- *    including real Host service wiring (`card-summary`, `reply-summary`,
- *    `supervisor-briefing`, `ai-turn-summary-service`, `ai-turn-search`,
- *    `ai-phase-service`, `prism-service`, `toaster-service`, `supervisor-chat`).
- * 2. P1 WebServer routes: all 13 registrations declare `auth: 'required'`;
- *    DSH 0.3.0 `(req, res, peer)` enforces owner-only (`peer.principal.kind === 'owner'`,
- *    rejecting non-owner peers with 403 across all 7 route groups); DSH 0.2.2
- *    (`peer === undefined`) preserves `connection.requestRejection`.
- * 3. P1 `debug-web-url` resolver: `connection.authenticatedUrl` (0.2.2) ->
- *    `remoteConnection.loginUrl()` -> `webserver/entry-url` emit -> bare origin.
- * 4. P1 Client `uiSession.sessionStatus` split (`readNativePendingSource`):
- *    `ctx.get('uiSession.sessionStatus')` (0.3.0) + throwing `ui.sessionStatus` getter
- *    safety -> `ui.sessionStatus` (0.2.2) -> `ui.pendingInteractions` fallback.
- * 5. P2 `openPathViaHost`: `desktopFiles.open({ path, action }, signal)` (without
- *    `sessionId`) -> `sessionController.openWorkspacePath` -> `{ handled: false }`.
- * 6. P2 `SessionSummary.origin` (`'subagent' | 'side' | 'rewind'`): normalization,
- *    `isSubagentSession`, `scopeSessionRows`, `workspace-manager-model`,
- *    `pending-inbox`, and `orphan-session-patrol`.
- * 7. P2 Renamed native tools (`document_render`, `document_convert`,
- *    `document_recalculate`, `enter_worktree`, `cordis_inspect`).
+ * Covers every verified Host/Client contract without requiring a live DSH Host:
+ * 1. P0 Workspace Environment model (`readWorkspacePath` via `registry.environments.mainDirectory`,
+ *    no `Workspace.path` on `WorkspaceEntity`) + `WORKSPACE_SESSION_OWNED` exclusive-owner
+ *    detachment/rollback in `internal-workspaces.js`.
+ * 2. P0 Sidechat 方案 A: optional official `ctx.sidechat.fork`, core DSH 0.4.0
+ *    `sessionController.forkSession` (`origin: 'side'`, `latest-started`, inbox/todos/plan/goal
+ *    cleanup, no `temp` isolation), and branch-promote via `sessionController.fork`.
+ * 3. P0 `ctx.modelController.catalog()` (strict DSH 0.4.0+ without legacy `modelCatalog` fallback).
+ * 4. P1 WebServer routes: all 13 registrations declare `auth: 'required'` and enforce
+ *    DSH 0.4.0+ owner-only `peer` (401 on missing peer, 403 on non-owner peer).
+ * 5. P1 `debug-web-url` resolver (`remoteConnection.loginUrl()` -> `webserver/entry-url` -> bare origin).
+ * 6. P1 Client Cordis colon service keys (`uiSession:sessionStatus`, `remote:session`).
+ * 7. P2 `openPathViaHost` (`desktopFiles.open({ path, action }, signal)` only),
+ *    `SessionSummary.origin`, CUA pending cards / `autoReject` / `countdown` / `cua-first-use`,
+ *    and renamed/added native tools.
  */
 import assert from 'node:assert/strict'
 import { mkdtemp, rm } from 'node:fs/promises'
@@ -34,9 +28,12 @@ import {
   normalizeSessionOrigin,
   openPathViaHost,
   readHostModelCatalog,
+  readWorkspacePath,
   resolveDebugWebUrl,
   selectSessionLocalModel,
 } from '../lib/host-compat.js'
+import { createInternalWorkspaceManager } from '../lib/internal-workspaces.js'
+import { createAiSidechatStore, createAiSidechatService } from '../lib/ai-sidechat-store.js'
 import {
   BUNDLE_ROUTE_PREFIX,
   CHUNK_NAMES,
@@ -150,13 +147,13 @@ function fakeStreamLlm(replyText) {
   }
 }
 
-console.log('test/dsh-0.3.0-compat.unit.mjs')
+console.log('test/dsh-0.4.0-compat.unit.mjs')
 
 // ---------------------------------------------------------------------------
-// 1. P0: Model catalog (`modelController.catalog` vs `sessionController.modelCatalog`)
+// 1. P0: Model catalog (DSH 0.4.0+ `modelController.catalog()` only)
 // ---------------------------------------------------------------------------
 
-await test('readHostModelCatalog prefers modelController.catalog() on DSH 0.3.0', async () => {
+await test('readHostModelCatalog reads modelController.catalog() and ignores legacy sessionController.modelCatalog()', async () => {
   let mcCalls = 0
   let scCalls = 0
   const mc = {
@@ -165,31 +162,22 @@ await test('readHostModelCatalog prefers modelController.catalog() on DSH 0.3.0'
       return SAMPLE_CATALOG
     },
   }
-  const sc = {
+  const scLegacy = {
     async modelCatalog() {
       scCalls += 1
       return { groups: [] }
     },
   }
-  assert.equal(hasHostModelCatalog({ modelController: () => mc, sessionController: () => ({}) }), true)
-  const cat = await readHostModelCatalog({ modelController: () => mc, sessionController: () => sc })
+  assert.equal(hasHostModelCatalog({ modelController: () => mc }), true)
+  const cat = await readHostModelCatalog({ modelController: () => mc, sessionController: () => scLegacy })
   assert.deepEqual(cat, SAMPLE_CATALOG)
   assert.equal(mcCalls, 1)
   assert.equal(scCalls, 0)
-})
 
-await test('readHostModelCatalog falls back to sessionController.modelCatalog() on DSH 0.2.2', async () => {
-  let scCalls = 0
-  const sc = {
-    async modelCatalog() {
-      scCalls += 1
-      return SAMPLE_CATALOG
-    },
-  }
-  assert.equal(hasHostModelCatalog({ modelController: null, sessionController: () => sc }), true)
-  const cat = await readHostModelCatalog({ modelController: null, sessionController: () => sc })
-  assert.deepEqual(cat, SAMPLE_CATALOG)
-  assert.equal(scCalls, 1)
+  // Legacy sessionController.modelCatalog alone is no longer consulted on DSH 0.4.0+.
+  assert.equal(hasHostModelCatalog({ modelController: null, sessionController: () => scLegacy }), false)
+  assert.equal(await readHostModelCatalog({ modelController: null, sessionController: () => scLegacy }), null)
+  assert.equal(scCalls, 0)
 })
 
 await test('readHostModelCatalog returns null when neither service exists and propagates errors', async () => {
@@ -483,10 +471,10 @@ await test('http-routes declares auth:"required" on all 13 routes and enforces o
       await tc.route.handler(tc.req(), resGuest, guestPeer)
       assert.equal(resGuest.status, 403, `guest peer must be rejected on ${tc.route.path}`)
 
-      // Null peer (explicit non-owner) MUST also be rejected with 403.
+      // Null peer (unauthenticated) MUST be rejected with 401.
       const resNull = fakeResponse()
       await tc.route.handler(tc.req(), resNull, null)
-      assert.equal(resNull.status, 403, `null peer must be rejected on ${tc.route.path}`)
+      assert.equal(resNull.status, 401, `null peer must be rejected with 401 on ${tc.route.path}`)
 
       // Owner peer passes auth and reaches normal handler logic.
       const resOwner = fakeResponse()
@@ -498,15 +486,23 @@ await test('http-routes declares auth:"required" on all 13 routes and enforces o
   }
 })
 
-await test('http-routes retains DSH 0.2.2 connection.requestRejection fallback when peer is undefined', async () => {
+await test('http-routes strictly rejects missing peer with 401 on DSH 0.4.0+ without calling legacy connection.requestRejection', async () => {
   const registered = []
+  let legacyCalled = false
   const http = createHttpRoutes({
     appendLog: () => {},
     handle: async () => ({ ok: true }),
   })
   const ctx = {
     get(name) {
-      if (name === 'connection') return { requestRejection: () => 401 }
+      if (name === 'connection') {
+        return {
+          requestRejection() {
+            legacyCalled = true
+            return null
+          },
+        }
+      }
       return null
     },
     webServer: {
@@ -522,35 +518,24 @@ await test('http-routes retains DSH 0.2.2 connection.requestRejection fallback w
     const res = fakeResponse()
     await rpc.handler(fakeRequest({ method: 'POST', url: RPC_ROUTE, chunks: ['{"action":"ping"}'] }), res)
     assert.equal(res.status, 401)
+    assert.equal(legacyCalled, false)
   } finally {
     dispose()
   }
 })
 
 // ---------------------------------------------------------------------------
-// 3. P1: `debug-web-url` resolver across 0.2.2 and 0.3.0
+// 3. P1: `debug-web-url` resolver on DSH 0.4.0+
 // ---------------------------------------------------------------------------
 
-await test('resolveDebugWebUrl resolves 0.2.2 authenticatedUrl, 0.3.0 loginUrl, entry-url emit, and bare origin', async () => {
+await test('resolveDebugWebUrl resolves remoteConnection.loginUrl, webserver/entry-url emit, and bare origin (ignoring legacy authenticatedUrl)', async () => {
   const webServer = { getOrigin: () => 'http://127.0.0.1:4123' }
 
-  // 1) DSH 0.2.2 connection.authenticatedUrl
-  const r022 = resolveDebugWebUrl({
-    webServer,
-    get(name) {
-      if (name === 'connection') return { authenticatedUrl: (o) => `${o}/?token=legacy-tok` }
-      return null
-    },
-  })
-  assert.equal(r022.url, 'http://127.0.0.1:4123/?token=legacy-tok')
-  assert.equal(r022.source, 'connection.authenticatedUrl')
-  assert.equal(r022.hasToken, true)
-
-  // 2) DSH 0.3.0 remoteConnection.loginUrl
+  // 1) DSH 0.4.0+ remoteConnection.loginUrl (ignores legacy connection.authenticatedUrl)
   const rLogin = resolveDebugWebUrl({
     webServer,
     get(name) {
-      if (name === 'connection') return {}
+      if (name === 'connection') return { authenticatedUrl: (o) => `${o}/?token=legacy-tok` }
       if (name === 'remoteConnection') return { loginUrl: () => 'http://127.0.0.1:4123/?token=rc-tok' }
       return null
     },
@@ -559,7 +544,7 @@ await test('resolveDebugWebUrl resolves 0.2.2 authenticatedUrl, 0.3.0 loginUrl, 
   assert.equal(rLogin.source, 'remoteConnection.loginUrl')
   assert.equal(rLogin.hasToken, true)
 
-  // 3) DSH 0.3.0 webserver/entry-url synchronous emit (prefers open: true)
+  // 2) DSH 0.4.0+ webserver/entry-url synchronous emit (prefers open: true)
   let emittedSubject = null
   const rEntry = resolveDebugWebUrl({
     webServer,
@@ -586,7 +571,7 @@ await test('resolveDebugWebUrl resolves 0.2.2 authenticatedUrl, 0.3.0 loginUrl, 
   assert.equal(rEntry.source, 'webserver/entry-url')
   assert.equal(rEntry.hasToken, true)
 
-  // 4) Desktop IPC auth fallback -> bare origin / webApp.getAdvertisedUrl
+  // 3) Desktop IPC auth fallback -> bare origin / webApp.getAdvertisedUrl
   const rOrigin = resolveDebugWebUrl({
     webServer,
     get(name) {
@@ -601,50 +586,39 @@ await test('resolveDebugWebUrl resolves 0.2.2 authenticatedUrl, 0.3.0 loginUrl, 
 })
 
 // ---------------------------------------------------------------------------
-// 4. P1: Client `uiSession.sessionStatus` split (`readNativePendingSource`)
+// 4. P1: Client `uiSession:sessionStatus` colon service key (`readNativePendingSource`)
 // ---------------------------------------------------------------------------
 
-await test('readNativePendingSource works across 0.3.0 sub-service, 0.2.2 property, and 0.3.0 pendingInteractions', async () => {
+await test('readNativePendingSource uses Cordis 0.4.0 colon key uiSession:sessionStatus and falls back to ui.pendingInteractions', async () => {
   const carrier = { kind: 'approval', key: 'appr-1', answerable: true, getSnapshot: () => ({ closed: false }) }
   const wrappedMap = new Map([['s-1', { running: true, pendingInteraction: carrier }]])
   const directMap = new Map([['s-1', carrier]])
 
-  // 1) DSH 0.3.0: `clientCtx.get('uiSession.sessionStatus')` succeeds while `ui.sessionStatus` throws
-  const ctx030 = {
+  // 1) DSH 0.4.0+: `clientCtx.get('uiSession:sessionStatus')` succeeds while `ui.sessionStatus` throws
+  const ctx040 = {
     get(name) {
-      if (name === 'uiSession.sessionStatus') return { getSnapshot: () => wrappedMap }
+      if (name === 'uiSession:sessionStatus') return { getSnapshot: () => wrappedMap }
       if (name === 'uiSession') {
         return {
           get sessionStatus() {
-            throw new Error('cannot get property "uiSession.sessionStatus" without inject')
+            throw new Error('cannot get property "uiSession:sessionStatus" without inject')
           },
         }
       }
       return undefined
     },
   }
-  const src030 = readNativePendingSource(ctx030)
-  assert.equal(src030.source, 'uiSession.sessionStatus')
-  assert.equal(src030.extractPending(src030.map.get('s-1')), carrier)
+  const src040 = readNativePendingSource(ctx040)
+  assert.equal(src040.source, 'uiSession:sessionStatus')
+  assert.equal(src040.extractPending(src040.map.get('s-1')), carrier)
 
-  // 2) DSH 0.2.2: `ui.sessionStatus` directly on `uiSession`
-  const ctx022 = {
-    get(name) {
-      if (name === 'uiSession') return { sessionStatus: { getSnapshot: () => wrappedMap } }
-      return undefined
-    },
-  }
-  const src022 = readNativePendingSource(ctx022)
-  assert.equal(src022.source, 'ui.sessionStatus')
-  assert.equal(src022.extractPending(src022.map.get('s-1')), carrier)
-
-  // 3) DSH 0.3.0 without ui-session-status: `ui.sessionStatus` throws, falls back to `ui.pendingInteractions`
+  // 2) Without ui-session-status: falls back to `ui.pendingInteractions`
   const ctxPendingOnly = {
     get(name) {
       if (name === 'uiSession') {
         return {
           get sessionStatus() {
-            throw new Error('cannot get property "uiSession.sessionStatus" without inject')
+            throw new Error('cannot get property "uiSession:sessionStatus" without inject')
           },
           pendingInteractions: { getSnapshot: () => directMap },
         }
@@ -656,7 +630,7 @@ await test('readNativePendingSource works across 0.3.0 sub-service, 0.2.2 proper
   assert.equal(srcPending.source, 'ui.pendingInteractions')
   assert.equal(srcPending.extractPending(srcPending.map.get('s-1')), carrier)
 
-  // 4) Broken context never throws
+  // 3) Broken context never throws
   assert.equal(readNativePendingSource(null), null)
   assert.equal(
     readNativePendingSource({
@@ -669,15 +643,14 @@ await test('readNativePendingSource works across 0.3.0 sub-service, 0.2.2 proper
 })
 
 // ---------------------------------------------------------------------------
-// 5. P2: `openPathViaHost` (`desktopFiles.open` -> `openWorkspacePath` -> shell)
+// 5. P2: `openPathViaHost` (DSH 0.4.0+ `desktopFiles.open` -> shell fallback)
 // ---------------------------------------------------------------------------
 
-await test('openPathViaHost prefers desktopFiles.open without sessionId and falls back cleanly', async () => {
+await test('openPathViaHost uses desktopFiles.open without sessionId and returns handled:false on failure', async () => {
   const dfCalls = []
-  const scCalls = []
   const logs = []
 
-  // 1) DSH 0.3.0 desktopFiles.open preferred (no sessionId, valid AbortSignal)
+  // 1) DSH 0.4.0+ desktopFiles.open (no sessionId, valid AbortSignal)
   const r1 = await openPathViaHost({
     desktopFiles: {
       async open(params, signal) {
@@ -685,50 +658,32 @@ await test('openPathViaHost prefers desktopFiles.open without sessionId and fall
         return { opened: true }
       },
     },
-    sessionController: {
-      async openWorkspacePath(params, signal) {
-        scCalls.push({ params, signal })
-        return { opened: true }
-      },
-    },
     target: 'D:\\repo\\readme.md',
     action: 'reveal',
-    sessionId: 'session-1',
     appendLog: (r) => logs.push(r),
   })
   assert.equal(r1.handled, true)
   assert.deepEqual(dfCalls[0].params, { path: 'D:\\repo\\readme.md', action: 'reveal' })
   assert.equal('sessionId' in dfCalls[0].params, false)
   assert.equal(dfCalls[0].signal.aborted, false)
-  assert.equal(scCalls.length, 0)
   assert.equal(logs[0].via, 'desktopFiles')
 
-  // 2) Fallback from failing desktopFiles to DSH 0.2.2 openWorkspacePath
+  // 2) Failing desktopFiles returns `{ handled: false }` (caller falls back to shell; no legacy openWorkspacePath)
   const r2 = await openPathViaHost({
     desktopFiles: {
       async open() {
         throw new Error('unverified host path')
       },
     },
-    sessionController: {
-      async openWorkspacePath(params, signal) {
-        scCalls.push({ params, signal })
-        return { opened: true }
-      },
-    },
     target: 'D:\\repo\\doc.pdf',
     action: 'open',
-    sessionId: 'session-2',
     appendLog: (r) => logs.push(r),
   })
-  assert.equal(r2.handled, true)
-  assert.equal(scCalls.length, 1)
-  assert.deepEqual(scCalls[0].params, { sessionId: 'session-2', path: 'D:\\repo\\doc.pdf' })
+  assert.equal(r2.handled, false)
 
-  // 3) Neither available -> `{ handled: false }` (caller falls back to shell)
+  // 3) Missing desktopFiles -> `{ handled: false }`
   const r3 = await openPathViaHost({
     desktopFiles: null,
-    sessionController: {},
     target: 'D:\\repo\\doc.pdf',
   })
   assert.equal(r3.handled, false)
@@ -1154,7 +1109,7 @@ await test('Bug 2 (Summary cache): tolerates cold catalog startup race and auto-
   }
 })
 
-await test('Bug 3a (Direct transport): openDirectFollow prefers native remote.session.follow on Electron file:// origin', async () => {
+await test('Bug 3a (Direct transport): openDirectFollow prefers native remote:session follow on Electron file:// origin', async () => {
   const prevLocation = globalThis.location
   globalThis.location = { protocol: 'file:', host: '' }
   const receivedFrames = []
@@ -1164,7 +1119,7 @@ await test('Bug 3a (Direct transport): openDirectFollow prefers native remote.se
   let pushNext = null
   const fakeClientCtx = {
     get(key) {
-      if (key !== 'remote.session') return null
+      if (key !== 'remote:session') return null
       return {
         follow(req, signal) {
           assert.equal(req.address.sessionId, 'sess-electron')
@@ -2073,6 +2028,312 @@ await test('selectSessionLocalModel sets model on live Agent without calling glo
       block.includes("agents: () => hostGet('agents')"),
       `${ctor} in index.js must receive agents: () => hostGet('agents') so background sessions stay session-local`,
     )
+  }
+})
+
+// ---------------------------------------------------------------------------
+// 9. DSH 0.4.0 Workspace Environment model (`readWorkspacePath`, `WORKSPACE_SESSION_OWNED`)
+// ---------------------------------------------------------------------------
+
+await test('DSH 0.4.0 WorkspaceEntity (no .path) resolves main directory via environments.mainDirectory and handles WORKSPACE_SESSION_OWNED', async () => {
+  const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'fm-dsh040-ws-'))
+  try {
+    const envDirs = new Map([['env-user', 'D:\\UserProj']])
+    const entities = new Map()
+    let envSeq = 0
+
+    const makeEntity = (id, envId, title, initialSessions = []) => {
+      const state = { id, defaultEnvironmentId: envId, title, sessionIds: [...initialSessions] }
+      // Strict DSH 0.4.0 WorkspaceEntity: NO `.path` property!
+      return {
+        get id() {
+          return state.id
+        },
+        get defaultEnvironmentId() {
+          return state.defaultEnvironmentId
+        },
+        get title() {
+          return state.title
+        },
+        get sessionIds() {
+          return state.sessionIds.slice()
+        },
+        async attachSession(sid) {
+          if (state.sessionIds.includes(sid)) return
+          for (const other of entities.values()) {
+            if (other.id !== state.id && other.sessionIds.includes(sid)) {
+              const err = new Error(`cannot attach session '${sid}': workspace '${other.id}' already accounts it`)
+              err.code = 'WORKSPACE_SESSION_OWNED'
+              throw err
+            }
+          }
+          state.sessionIds.unshift(sid)
+        },
+        async detachSession(sid) {
+          state.sessionIds = state.sessionIds.filter((x) => x !== sid)
+        },
+      }
+    }
+
+    const userWs = makeEntity('ws-user', 'env-user', 'UserProj', ['sess-owned-1'])
+    entities.set('ws-user', userWs)
+
+    const registry = {
+      environments: {
+        mainDirectory(envId) {
+          return envDirs.get(envId) || ''
+        },
+      },
+      list() {
+        return Array.from(entities.values())
+      },
+      get(id) {
+        return entities.get(id)
+      },
+      resolveBySession(sid) {
+        for (const ws of entities.values()) {
+          if (ws.sessionIds.includes(sid)) return ws
+        }
+        return undefined
+      },
+      async resolveByPath(dirPath) {
+        const norm = String(dirPath)
+          .replace(/[\\/]+/g, '/')
+          .replace(/\/+$/, '')
+          .toLowerCase()
+        for (const ws of entities.values()) {
+          const d = envDirs.get(ws.defaultEnvironmentId) || ''
+          if (
+            d
+              .replace(/[\\/]+/g, '/')
+              .replace(/\/+$/, '')
+              .toLowerCase() === norm
+          )
+            return ws
+        }
+        return undefined
+      },
+      async create(dirPath, title) {
+        const id = `ws-int-${++envSeq}`
+        const envId = `env-int-${envSeq}`
+        envDirs.set(envId, dirPath)
+        const ws = makeEntity(id, envId, title || '')
+        entities.set(id, ws)
+        return ws
+      },
+    }
+
+    assert.equal('path' in userWs, false)
+    assert.equal(readWorkspacePath(userWs, registry), 'D:\\UserProj')
+    assert.equal(readWorkspacePath({ workspaceId: 'v1', path: 'D:\\WireView' }, null), 'D:\\WireView')
+
+    const mgr = createInternalWorkspaceManager({
+      dataDir: tmpDir,
+      workspaceRegistry: () => registry,
+    })
+
+    // Isolating a session owned by `ws-user` MUST pre-detach from `ws-user` before attaching to `temp`,
+    // avoiding WORKSPACE_SESSION_OWNED and moving ownership cleanly.
+    const iso = await mgr.isolateSessionToInternal('sess-owned-1', 'temp', { workspacePath: 'D:\\UserProj' })
+    assert.equal(iso.attached, true)
+    assert.equal(userWs.sessionIds.includes('sess-owned-1'), false)
+    const tempWs = entities.get(iso.workspaceId)
+    assert.ok(tempWs && tempWs.sessionIds.includes('sess-owned-1'))
+    assert.ok(mgr.getKnownWorkspaceIds().includes(iso.workspaceId))
+
+    // Rollback check: if target attach throws after detaching previous owner, previous owner is restored.
+    await userWs.attachSession('sess-rollback')
+    const origAttach = tempWs.attachSession
+    tempWs.attachSession = async () => {
+      throw new Error('simulated target attach failure')
+    }
+    const isoFail = await mgr.isolateSessionToInternal('sess-rollback', 'temp')
+    tempWs.attachSession = origAttach
+    assert.equal(isoFail.attached, false)
+    assert.equal(userWs.sessionIds.includes('sess-rollback'), true, 'failed isolate must roll back to previous owner')
+  } finally {
+    await rm(tmpDir, { recursive: true, force: true })
+  }
+})
+
+// ---------------------------------------------------------------------------
+// 10. DSH 0.4.0 Sidechat 方案 A: `ctx.sidechat`, `forkSession`, and branch-promote
+// ---------------------------------------------------------------------------
+
+await test('DSH 0.4.0 Sidechat uses built-in sessionController.forkSession (origin:side, latest-started, state cleanup) and branch-promotes via fork', async () => {
+  const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'fm-dsh040-sidechat-'))
+  try {
+    const store = createAiSidechatStore({ dataDir: tmpDir })
+    await store.load()
+
+    const appended = []
+    let inboxCleared = false
+    let renamedTitle = ''
+    let isolateCalls = 0
+    const archivedIds = []
+    const renamedSessions = []
+    const summaryForks = []
+    const prompts = []
+
+    const fakeSessionController = {
+      async forkSession(parentId, planner) {
+        assert.equal(parentId, 'main-1')
+        const plan = await planner({ header: { id: parentId, origin: undefined }, cursor: 42 })
+        assert.deepEqual(plan.cut, { kind: 'latest-started' })
+        assert.deepEqual(plan.meta, { origin: 'side', parentSession: 'main-1' })
+
+        const fakeSession = {
+          id: 'side-native-1',
+          inheritedEventCount: 1,
+          async readEvents() {
+            return [{ type: 'todo/write', data: { todos: [{ id: 't1', status: 'in_progress' }] } }]
+          },
+          append(type, data) {
+            appended.push({ type, data })
+          },
+        }
+        const fakeAgent = {
+          session: fakeSession,
+          inbox: {
+            clear() {
+              inboxCleared = true
+            },
+          },
+        }
+        const fakeAgentCtx = {
+          get(key) {
+            if (key === 'sessionTitle') {
+              return {
+                rename(_sess, title) {
+                  renamedTitle = title
+                },
+              }
+            }
+            if (key === 'sessionProjections') {
+              return {
+                getProjections() {
+                  return {
+                    values: {
+                      todos: [{ id: 't1', status: 'in_progress' }],
+                      plan: { active: true },
+                      goal: { goal: { id: 'g1', revision: 2 }, updatedAt: 1000 },
+                    },
+                  }
+                },
+              }
+            }
+            return null
+          },
+        }
+        await plan.beforePresetMount(fakeAgentCtx, fakeAgent)
+        await plan.afterPresetMount(fakeAgentCtx, fakeAgent)
+        return { sessionId: 'side-native-1' }
+      },
+      async fork(req) {
+        assert.deepEqual(req, { sessionId: 'side-native-1' })
+        return { sessionId: 'promoted-ord-1' }
+      },
+      async rename(req) {
+        renamedSessions.push(req)
+      },
+      async prompt(req) {
+        prompts.push(req)
+        return { accepted: true }
+      },
+    }
+
+    const svc = createAiSidechatService({
+      store,
+      sessionController: () => fakeSessionController,
+      turnSummaryStore: () => ({
+        async recordFork(rec) {
+          summaryForks.push(rec)
+        },
+      }),
+      archiveSessionById: async (sid) => {
+        archivedIds.push(sid)
+        return { archived: true }
+      },
+      isolateSessionToInternal: async () => {
+        isolateCalls += 1
+        return { ok: true, attached: true }
+      },
+    })
+
+    const created = await svc.forkAndSend({
+      parentSessionId: 'main-1',
+      prompt: '这个架构为什么这样设计？',
+      workspacePath: 'D:\\Repo',
+    })
+    assert.equal(created.ok, true)
+    assert.equal(created.sessionId, 'side-native-1')
+    assert.equal(created.sidechat.nativeOrigin, 'side')
+    assert.equal(created.sidechat.forkAtSeq, 42)
+    assert.equal(inboxCleared, true)
+    assert.equal(renamedTitle, '这个架构为什么这样设计？')
+    assert.equal(isolateCalls, 0, 'native origin:side session must NOT trigger temp workspace isolation')
+    assert.equal(
+      appended.some((e) => e.type === 'todo/write' && e.data.todos.length === 0),
+      true,
+    )
+    assert.equal(
+      appended.some((e) => e.type === 'plan/mode' && e.data.active === false),
+      true,
+    )
+    assert.equal(
+      appended.some((e) => e.type === 'goal/change' && e.data.operation === 'clear' && e.data.cleared.revision === 3),
+      true,
+    )
+    assert.equal(prompts.length, 1)
+
+    // Promote an immutable origin:'side' session -> forks into a brand-new ordinary session and archives side child.
+    const promoted = await svc.promote({ sessionId: 'side-native-1' })
+    assert.equal(promoted.ok, true)
+    assert.equal(promoted.promotedVia, 'fork')
+    assert.equal(promoted.sessionId, 'promoted-ord-1')
+    assert.equal(promoted.originalSessionId, 'side-native-1')
+    assert.deepEqual(archivedIds, ['side-native-1'])
+    assert.deepEqual(renamedSessions, [{ sessionId: 'promoted-ord-1', title: '这个架构为什么这样设计？' }])
+    assert.equal(
+      summaryForks.some((f) => f.childSessionId === 'promoted-ord-1' && f.isSidechat === false),
+      true,
+    )
+
+    // Priority 1: when official `@deepseek-ai/dsh-client-ui-sidechat` (`ctx.sidechat`) is mounted, reuse `sidechat.fork`!
+    const officialCalls = []
+    const svcOfficial = createAiSidechatService({
+      store,
+      sidechat: () => ({
+        async fork(req) {
+          officialCalls.push(req)
+          return { sessionId: 'side-official-1' }
+        },
+      }),
+      sessionController: () => ({
+        async forkSession() {
+          throw new Error('must prefer ctx.sidechat.fork when installed')
+        },
+        async prompt() {
+          return { accepted: true }
+        },
+      }),
+      isolateSessionToInternal: async () => {
+        isolateCalls += 1
+        return { ok: true, attached: true }
+      },
+    })
+    const offRes = await svcOfficial.forkAndSend({
+      parentSessionId: 'main-1',
+      prompt: '复用官方插件测试',
+      workspacePath: 'D:\\Repo',
+    })
+    assert.equal(offRes.ok, true)
+    assert.equal(offRes.sessionId, 'side-official-1')
+    assert.equal(offRes.sidechat.nativeOrigin, 'side')
+    assert.deepEqual(officialCalls, [{ sessionId: 'main-1', titlePrefix: '复用官方插件测试' }])
+    assert.equal(isolateCalls, 0)
+  } finally {
+    await rm(tmpDir, { recursive: true, force: true })
   }
 })
 

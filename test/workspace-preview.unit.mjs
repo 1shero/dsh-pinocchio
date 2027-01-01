@@ -469,6 +469,7 @@ function createFakeReact() {
         })()
       },
     },
+    modelController: () => ({ catalog: () => fakeController.modelCatalog() }),
     sessionController: () => fakeController,
     readSettings: async () => sanitizeSettings(DEFAULT_SETTINGS),
     resolveWorkspace: (wsId) => serviceRef.cardContext(wsId),

@@ -18,8 +18,8 @@
 | 角色 | 所在模块 | 说明 |
 | :--- | :--- | :--- |
 | Cordis 入口与 9 个组件 | [index.js](../../../index.js)、[cordis.patch.yml](../../../cordis.patch.yml)、[package.json](../../../package.json)、[lib/*-component.js](../../../lib/thumbs-component.js) | `index.js` 顶层仅硬声明 `export const inject = ['webServer']`，业务能力经 `ctx.get(...)` 动态获取；`cordis.patch.yml` 注册 `pinocchio` 及 8 个可选组件 |
-| HTTP 传输层（7 类 / 13 条精确路由） | [lib/http-routes.js](../../../lib/http-routes.js) | 以 `kind: 'exact', auth: 'required'` 向 `ctx.webServer` 注册 `/api/pinocchio/{rpc,pdf,wallpaper,upload,held-blob,session-upload}` 与 7 条 `/api/pinocchio/bundle/<name>.js` 分块路由，支持 0.3.0 owner-only `peer` 校验与 0.2.2 `requestRejection` 回退（参见 [host-and-transport](../host-and-transport.md)） |
-| 宿主双版本兼容层 | [lib/host-compat.js](../../../lib/host-compat.js) | 隔离 DSH `0.2.2-rc.5` 与 `0.3.0-rc.2`～`rc.4` 宿主接口差异：`readHostModelCatalog` / `hasHostModelCatalog`、`openPathViaHost`、`resolveDebugWebUrl`、`normalizeSessionOrigin`、`buildSessionAddress`、`selectSessionLocalModel` |
+| HTTP 传输层（7 类 / 13 条精确路由） | [lib/http-routes.js](../../../lib/http-routes.js) | 以 `kind: 'exact', auth: 'required'` 向 `ctx.webServer` 注册 `/api/pinocchio/{rpc,pdf,wallpaper,upload,held-blob,session-upload}` 与 7 条 `/api/pinocchio/bundle/<name>.js` 分块路由，严格执行 DSH `0.4.0+` owner-only `peer` 鉴权（缺失 401 / 非 owner 403，参见 [host-and-transport](../host-and-transport.md)） |
+| 宿主服务适配层 | [lib/host-compat.js](../../../lib/host-compat.js) | 面向 DSH `0.4.0+` 的统一宿主适配：`readWorkspacePath`、`readHostModelCatalog` / `hasHostModelCatalog`、`openPathViaHost`、`resolveDebugWebUrl`、`normalizeSessionOrigin`、`buildSessionAddress`、`selectSessionLocalModel` |
 | 动作目录与分发校验 | [lib/action-catalog.js](../../../lib/action-catalog.js)、[index.js](../../../index.js) | `ACTION_NAMES` 冻结 **193** 个动作；`dispatch` 先校验 `hasAction(action)`，执行后记脱敏 `opLog` 并按 `mutationScope` 失效工作区缓存 |
 | 持久化数据目录 | `%LOCALAPPDATA%\dsh-pinocchio\`（非 Windows 回退 `~/.local/share/dsh-pinocchio/`） | 存放 `log.jsonl`、`settings.json`、`trash/`、`wallpapers/`、`notifications/notifications.db`、`ai-usage-ledger.db`、`ai-panel/sidechat-sessions.json`、`balance-usage*.json`、`internal-workspace/`、`supervisor/`、`toaster/`（`toasters/<cardDir>/toaster.json`、`runtime-state.json`、`placements.json`、`dock.json`、`ledger.json`、`batches.json`）、`prism/prism.db`、`upstream/` |
 | 可清理缓存根目录 | [lib/cache.js](../../../lib/cache.js)（默认 `<packageRoot>/cache/`，可配 `settings.cache.dir` 或 `FM_CACHE_DIR`） | 存放 `pic/`、`pdf/`、`ico/`、`thumb/`、`summary/`（含 `turn-summaries.db`）、`briefing/`、`prism/`（`prism-cache.db`）；`cacheClear` 同步调用 `aiTurnSummaryStore.reset()`（删除 `turn-summaries.db`）与 `cardSummaryService` / `supervisorBriefingService` / `replySummaryService` / `aiTurnSearchService` 的 `clear()`，不影响用户配置与 `ai-usage-ledger.db` |
@@ -44,7 +44,7 @@
 
 ### 3.1 HTTP 路由、鉴权与动作目录
 
-- **[lib/http-routes.js](../../../lib/http-routes.js)**：全部 7 类 / 13 条路由均显式声明 `auth: 'required'`，在 DSH `0.3.0+` 校验 WebServer 传入的 `peer?.principal?.kind === 'owner'`（非 owner 返回 `403`），`peer === undefined` 时回退 `0.2.2` `connection.requestRejection({ headers })`，并校验 `sec-fetch-dest`：
+- **[lib/http-routes.js](../../../lib/http-routes.js)**：全部 7 类 / 13 条路由均显式声明 `auth: 'required'`，在 DSH `0.4.0+` 严格校验 WebServer 传入的 `peer`（缺失返回 `401`，`peer.principal?.kind !== 'owner'` 返回 `403`），并校验 `sec-fetch-dest`：
   - `/api/pinocchio/rpc`（`POST`）：接收 `{ action, payload }` 并返回 `{ ok: true, value }` 或 `{ ok: false, error }`；
   - `/api/pinocchio/pdf`（`GET`/`HEAD`）：`resolvePdfPath` 严格校验绝对 `.pdf` 常规文件，支持 `parseByteRange` 单段 `206 Range`，附加 `nosniff`、`cache-control: no-store` 与严格沙箱 CSP；
   - `/api/pinocchio/wallpaper`（`GET`/`HEAD`）：按 ID 提供 `%LOCALAPPDATA%\dsh-pinocchio\wallpapers\` 图片流与长效 `immutable` 缓存；
@@ -52,12 +52,13 @@
   - `/api/pinocchio/held-blob`（`POST`/`GET`/`HEAD`）：「待发消息」永久附件流式读写通道（`<DATA_DIR>/ai-panel/held-messages/blobs/`，隔离于 `cache/` 清理）；
   - `/api/pinocchio/session-upload`（`POST`）：浏览器 `File`/`Blob` 直通宿主 `fileUploads.uploadImageStream`/`uploadStream` 的流式附件通道（绕过 64 MiB JSON RPC 限制）；
   - `/api/pinocchio/bundle/<name>.js`（`GET`/`HEAD`）：严格白名单分发 `CHUNK_NAMES`（`shiki`、`katex`、`prism`、`toaster`、`workspace-manager`、`theme-light`、`ui-overlays`）产出文件 `client-<name>.js`，附 Weak ETag 与 `304 Not Modified` 支持。
-- **[lib/host-compat.js](../../../lib/host-compat.js)**：DSH `0.2.2-rc.5 ↔ 0.3.0-rc.2～rc.4` 统一宿主兼容适配层：
-  - `readHostModelCatalog` / `hasHostModelCatalog`：优先调用 `ctx.modelController.catalog()`（0.3.0+），回退 `sessionController.modelCatalog()`（0.2.2），集中供 `index.js` 与全部 9 个后台 AI 服务及 `prism-service` 诊断探针复用；
-  - `openPathViaHost`：优先调用 `ctx.desktopFiles.open({ path, action }, signal)`（0.3.0+，不传 `sessionId`），依次回退 `sessionController.openWorkspacePath`（0.2.2）与插件 shell；
-  - `resolveDebugWebUrl`：按 `connection.authenticatedUrl`（0.2.2）→ `remoteConnection.loginUrl()` → 主动 `emit('webserver/entry-url')` → 裸 origin 解析，并在 `loader.await()` 后复写一次；
+- **[lib/host-compat.js](../../../lib/host-compat.js)**：面向 DSH `0.4.0+` 的统一宿主适配层：
+  - `readWorkspacePath(workspace, registry)`：经 `registry.environments.mainDirectory(ws.defaultEnvironmentId)` 解析 `WorkspaceEntity` 主目录（兼容 `workspace/follow` 投影的 `WorkspaceView.path`）；
+  - `readHostModelCatalog` / `hasHostModelCatalog`：调用 `ctx.modelController.catalog()`，集中供 `index.js` 与全部 9 个后台 AI 服务及 `prism-service` 诊断探针复用；
+  - `openPathViaHost`：调用 `ctx.desktopFiles.open({ path, action }, signal)`（不传 `sessionId`），失败时交由插件 shell 回退；
+  - `resolveDebugWebUrl`：按 `remoteConnection.loginUrl()` → 主动 `emit('webserver/entry-url')` → 裸 origin 解析，并在 `loader.await()` 后复写一次；
   - `normalizeSessionOrigin`：完整保留 `'subagent' | 'side' | 'rewind'`，防止原生 `'side'`/`'rewind'` 被抹为 `null` 后误判为子智能体或孤儿清理；
-  - `buildSessionAddress`：对子智能体构造 `{ kind: 'subagent', parentSessionId, childSessionId, mode: 'unknown' }`，满足 `0.3.0-rc.2` 读取子智能体 `events()` 的持久父地址约束；
+  - `buildSessionAddress`：对子智能体构造 `{ kind: 'subagent', parentSessionId, childSessionId, mode: 'unknown' }`，满足读取子智能体 `events()` 的持久父地址约束；
   - `selectSessionLocalModel`：后台/派生只读 Agent（分块、棱镜、面包机、溯流、Sidechat）优先通过 `agents.get` / `sessionController.resolveAgent` 调用单会话级 `agent.model.select()`（经 `llm.resolveCallConfig` 校验），避免调用全局 `sessionController.selectModel()` 改写 `cordis.patch.yml` 覆盖默认模型或触发 HMR 热重载。
 - **[lib/action-catalog.js](../../../lib/action-catalog.js)**：
   - `ACTION_NAMES` 冻结 **193** 个 RPC 动作，由 `scripts/check-action-catalog.mjs` 与 `index.js` 唯一 `switch (action)` 双向比对；

@@ -9725,11 +9725,18 @@ export default function factory(require) {
         setTip((res && res.error) || '转正失败')
         return
       }
+      const promotedSid = (res && res.sessionId) || sid
       // Detach float stream WITHOUT cancelling or archiving the promoted session on Host!
       // Read the latest float snapshot from `state.sidechatFloats` so any frames arriving
-      // while `aiSidechatPromote` was in flight are preserved in `convCache`.
+      // while `aiSidechatPromote` was in flight are preserved in `convCache` for in-place promotes.
       const latestFloat = (state.sidechatFloats || []).find((f) => f && f.sessionId === sid) || float
-      if (latestFloat && latestFloat.ai && latestFloat.ai.conv && latestFloat.ai.conv.sessionId === sid) {
+      if (
+        promotedSid === sid &&
+        latestFloat &&
+        latestFloat.ai &&
+        latestFloat.ai.conv &&
+        latestFloat.ai.conv.sessionId === sid
+      ) {
         convCache.set(sid, latestFloat.ai.conv)
       }
       detachSidechatStream(sid, false)
@@ -9738,11 +9745,11 @@ export default function factory(require) {
         sidechatBubble: null,
         sidechatHistoryMenu: null,
       })
-      removeSidechatHiddenIds([sid])
+      removeSidechatHiddenIds(promotedSid !== sid ? [sid, promotedSid] : [sid])
       await Promise.all([loadWorkspaces().catch(() => {}), loadSessions().catch(() => {})])
       await openPromotedSessionInWindow(
         {
-          sessionId: sid,
+          sessionId: promotedSid,
           workspacePath: (res && res.workspacePath) || float.workspacePath || '',
         },
         float.parentWinId,

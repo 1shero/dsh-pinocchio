@@ -156,8 +156,8 @@ async function testBriefingAndCardSummaryAndFileIndex() {
       readSettings: async () => ({
         ai: { summaryEnabled: true, summaryModel: 'default', summaryMaxTokens: 120, summaryPrompt: '' },
       }),
-      sessionController: () => ({
-        async modelCatalog() {
+      modelController: () => ({
+        async catalog() {
           return mockCatalog
         },
       }),
@@ -184,10 +184,12 @@ async function testBriefingAndCardSummaryAndFileIndex() {
     // supervisor-briefing clear & sourceSessionIds purge
     const briefSvc = createSupervisorBriefingService({
       readSettings: async () => ({ ai: { summaryModel: 'default' } }),
-      sessionController: () => ({
-        async modelCatalog() {
+      modelController: () => ({
+        async catalog() {
           return mockCatalog
         },
+      }),
+      sessionController: () => ({
         async events({ address }) {
           const sid = address && address.sessionId
           return {
@@ -486,8 +488,8 @@ async function testAiServicesStoresAndDiff() {
         async upsertSummary() {},
       },
       readSettings: async () => ({ ai: { summaryEnabled: true } }),
-      sessionController: () => ({
-        async modelCatalog() {
+      modelController: () => ({
+        async catalog() {
           return aiMockCatalog
         },
       }),
@@ -539,8 +541,8 @@ async function testAiServicesStoresAndDiff() {
     let searchCalls = 0
     const searchSvc = createAiTurnSearchService({
       readSettings: async () => ({ ai: {} }),
-      sessionController: () => ({
-        async modelCatalog() {
+      modelController: () => ({
+        async catalog() {
           return aiMockCatalog
         },
       }),

@@ -295,7 +295,7 @@ await run(
           })()
         },
       },
-      sessionController: () => ({ modelCatalog: async () => FAKE_CATALOG }),
+      modelController: () => ({ catalog: async () => FAKE_CATALOG }),
       readSettings: async () => DEFAULT_SETTINGS,
     })
 

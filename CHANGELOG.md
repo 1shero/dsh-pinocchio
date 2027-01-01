@@ -4,6 +4,14 @@
 
 ## [Unreleased]
 
+### 重大变更与架构重构（Breaking / Changed）
+
+- **升级最低宿主基线至 DeepSeek Harness `0.4.0-rc.2+`（全面清理 `0.2.2` / `0.3.0` 历史兼容回退）**：
+  - **Workspace 环境模型与独占归属锁适配（`lib/host-compat.js`、`index.js`、`lib/internal-workspaces.js`、`lib/orphan-session-patrol.js`、`lib/session-transfer.js`、`lib/session-trash.js`、`lib/workspace-relocate.js`、`lib/toaster-service.js`）**：新增 `readWorkspacePath(workspace, registry)` 经 `registry.environments.mainDirectory(ws.defaultEnvironmentId)` 解析工作区主目录（适配 `0.4.0` 移除 `Workspace.path`），`applyWorkspaceFrame` 同步处理 `workspace/follow` 新增的 `environment` / `environmentRemoved` 增量帧；`isolateSessionToInternal` 与 Sidechat 绑定流程适配 `0.4.0` 独占归属锁（`WORKSPACE_SESSION_OWNED`），迁移前先从原工作区解绑并在目标挂载失败时原子回滚至原工作区。
+  - **Sidechat 底层重构为 DSH `0.4.0` 原生 `sessionController.forkSession`（`lib/ai-sidechat-store.js`、`index.js`、`src/app.js`）**：创建侧边对话时若宿主已安装可选实验插件 `@deepseek-ai/dsh-client-ui-sidechat` 则优先复用 `ctx.sidechat.fork`；否则直接调用核心内置 `sessionController.forkSession` 写入原生 `meta: { origin: 'side', parentSession }`、采用 `cut: { kind: 'latest-started' }`（支持运行中回合分支且规避冷读合成封口事件）并在挂载前后清空继承的 `inbox`、`todos`、`plan/mode`、`goal` 与设置标题；原生 `origin: 'side'` 会话自动隐藏于宿主左侧栏，彻底去除繁琐的 `temp` 工作区隔离链路；「转正」对不可变 `origin: 'side'` 会话改为经 `sessionController.fork` 创建普通工作区会话、同步标题与摘要谱系并归档原侧边会话，前端无缝打开新转正会话。
+  - **清理 `0.2.2` / `0.3.0` 旧兼容层并迁移 Cordis `:` 关联服务键（`lib/host-compat.js`、`lib/http-routes.js`、`lib/prism-service.js`、`src/ai/direct.js`、`src/core/pending-inbox.js`）**：移除 `sessionController.modelCatalog`、`openWorkspacePath`、`connection.authenticatedUrl`、`connection.requestRejection`、旧 `ui.sessionStatus` 与点号服务键回退；HTTP 路由严格校验 WebServer 传入的 owner `peer`（缺失返回 `401`、非 owner 返回 `403`）；客户端切换至 Cordis `0.4.0` 冒号服务键 `remote:session` 与 `uiSession:sessionStatus`。
+  - **测试基线更新**：兼容回归套件升级为 `test/dsh-0.4.0-compat.unit.mjs`（**23** 项检查，覆盖 Workspace 环境目录解析、`WORKSPACE_SESSION_OWNED` 迁移与回滚、Sidechat 原生 `forkSession` / 官方 `ctx.sidechat` 复用 / 分支转正、严格 owner `peer` 鉴权与 Cordis `:` 服务键）；同步迁移 19 个单测夹具至 DSH `0.4.0` 契约，`TZ=UTC node test/run.mjs full` 全部 **175/175** 通过。
+
 ## [0.7.8] — 2026-12-21
 
 ### 修复（Fixed）

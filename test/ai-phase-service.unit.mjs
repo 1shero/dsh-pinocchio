@@ -500,6 +500,7 @@ try {
         dataDir,
         internalWorkspaces: fakeInternalWorkspaces,
         turnSummaryService: fakeSummarySvc,
+        modelController: { catalog: () => fakeController.modelCatalog() },
         sessionController: fakeController,
         permissionPresets: fakePresets,
         sessions: { get: () => ({ id: 'agent-run-1' }) },
@@ -570,6 +571,7 @@ try {
           store,
           dataDir,
           internalWorkspaces: fakeInternalWorkspaces,
+          modelController: { catalog: () => fakeController.modelCatalog() },
           sessionController: Object.assign({}, fakeController, {
             state: async () => {
               longPolls += 1
@@ -615,6 +617,7 @@ try {
             store,
             dataDir,
             internalWorkspaces: fakeInternalWorkspaces,
+            modelController: { catalog: () => fakeController.modelCatalog() },
             sessionController: Object.assign({}, fakeController, {
               state: async () => ({ running: true }),
               cancel() {
@@ -823,6 +826,7 @@ try {
       const svc = createAiPhaseService({
         store,
         dataDir,
+        modelController: { catalog: () => fakeController.modelCatalog() },
         sessionController: fakeController,
         agentPollMs: 5,
         agentHardTimeoutMs: 5000,
@@ -1123,6 +1127,7 @@ try {
       const svc = createAiPhaseService({
         store,
         dataDir,
+        modelController: { catalog: () => fakeController.modelCatalog() },
         sessionController: fakeController,
         agentPollMs: 5,
         agentHardTimeoutMs: 5000,

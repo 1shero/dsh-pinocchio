@@ -184,11 +184,9 @@ export function mergePendingInboxItems({ nativeEntries, hostItems, workspaces, s
 }
 
 /**
- * Safely read the per-session pending interaction snapshot across DSH 0.3.0+
- * (where `uiSession.sessionStatus` is a separate Cordis sub-service and reading
- * `ui.sessionStatus` without `inject` throws, while `ui.pendingInteractions`
- * provides a read-only pending-only source) and DSH 0.2.2 (where
- * `ui.sessionStatus` lives directly on `uiSession`).
+ * Safely read the per-session pending interaction snapshot on DSH 0.4.0+
+ * via Cordis colon-delimited sub-service `uiSession:sessionStatus`, with
+ * read-only fallback to `uiSession.pendingInteractions`.
  *
  * Returns `{ map, extractPending(entry), source }` or `null` when unavailable.
  */
@@ -203,15 +201,15 @@ export function readNativePendingSource(clientCtx) {
   }
 
   try {
-    const statusSvc = clientCtx.get('uiSession.sessionStatus')
+    const statusSvc = clientCtx.get('uiSession:sessionStatus')
     if (statusSvc && typeof statusSvc.getSnapshot === 'function') {
       const snap = statusSvc.getSnapshot()
       if (snap && typeof snap.get === 'function') {
-        return { map: snap, extractPending: extractWrapped, source: 'uiSession.sessionStatus' }
+        return { map: snap, extractPending: extractWrapped, source: 'uiSession:sessionStatus' }
       }
     }
   } catch {
-    /* Optional sub-service on DSH 0.3.0+. */
+    /* Optional sub-service in uninjected scope. */
   }
 
   let ui = null
@@ -223,18 +221,6 @@ export function readNativePendingSource(clientCtx) {
   if (!ui) return null
 
   try {
-    const statusSvc = ui.sessionStatus
-    if (statusSvc && typeof statusSvc.getSnapshot === 'function') {
-      const snap = statusSvc.getSnapshot()
-      if (snap && typeof snap.get === 'function') {
-        return { map: snap, extractPending: extractWrapped, source: 'ui.sessionStatus' }
-      }
-    }
-  } catch {
-    /* Cordis throws when reading uninjected nested `uiSession.sessionStatus` on 0.3.0+. */
-  }
-
-  try {
     const pendingSvc = ui.pendingInteractions
     if (pendingSvc && typeof pendingSvc.getSnapshot === 'function') {
       const snap = pendingSvc.getSnapshot()
@@ -243,7 +229,7 @@ export function readNativePendingSource(clientCtx) {
       }
     }
   } catch {
-    /* Optional read-only pending source on DSH 0.3.0+. */
+    /* Optional read-only pending source. */
   }
 
   return null

@@ -60,15 +60,17 @@ try {
       yield { type: 'text-delta', delta: '# Summary\nProcessed.' }
     },
   }
-  const sessionController = {
-    async modelCatalog() {
+  const modelController = {
+    async catalog() {
       return FLASH_CATALOG
     },
   }
+  const sessionController = {}
 
   const svc = createToasterService({
     dataDir,
     llm: () => llm,
+    modelController: () => modelController,
     sessionController: () => sessionController,
     watchFactory: mockWatchFactory,
     // Intentionally huge debounce (5s) to prove direct trigger fires in ~0ms without waiting on OS debounce
@@ -217,6 +219,7 @@ try {
     const slowSvc = createToasterService({
       dataDir: slowDataDir,
       llm: () => llm,
+      modelController: () => modelController,
       sessionController: () => sessionController,
       watchFactory: (_dir, _opts, cb) => {
         slowWatchCb = cb

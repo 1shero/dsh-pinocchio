@@ -305,11 +305,12 @@ try {
       yield { type: 'text-delta', delta: `# Processed\n\nPromptLen=${prompt.length}` }
     },
   }
-  const mockSc = {
-    async modelCatalog() {
+  const mockModelController = {
+    async catalog() {
       return FLASH_CATALOG
     },
   }
+  const mockSc = {}
 
   // Test lossless v2 (templates.json + instances.json) -> v5 per-card toaster.json migration
   const migV2Dir = path.join(tempRoot, 'data-mig-v2')
@@ -378,6 +379,7 @@ try {
   const rmDir = path.join(tempRoot, 'data-rm')
   const rmSvc = createToasterService({
     dataDir: rmDir,
+    modelController: mockModelController,
     sessionController: mockSc,
     llm: mockLlm,
     trash,
@@ -442,6 +444,7 @@ try {
 
   const watchSvc = createToasterService({
     dataDir: watchDataDir,
+    modelController: mockModelController,
     sessionController: mockSc,
     llm: mockLlm,
     trash,
@@ -564,6 +567,7 @@ try {
   fs.writeFileSync(path.join(dirInbox, 'offline.md'), '# Offline File', 'utf8')
   const watchSvc2 = createToasterService({
     dataDir: watchDataDir,
+    modelController: mockModelController,
     sessionController: mockSc,
     llm: mockLlm,
     trash,
@@ -588,6 +592,7 @@ try {
   }
   const chainSvc = createToasterService({
     dataDir: chainDataDir,
+    modelController: mockModelController,
     sessionController: mockSc,
     llm: mockLlm,
     trash,
@@ -644,6 +649,7 @@ try {
   const testRunDataDir = path.join(tempRoot, 'data-testrun')
   const testRunSvc = createToasterService({
     dataDir: testRunDataDir,
+    modelController: mockModelController,
     sessionController: mockSc,
     llm: mockLlm,
     trash,
@@ -724,6 +730,7 @@ try {
   const evSvc = createToasterService({
     dataDir: evDataDir,
     now: () => fakeNow,
+    modelController: mockModelController,
     sessionController: mockSc,
     llm: nestedChunkLlm,
     trash,
@@ -2123,6 +2130,7 @@ try {
     // Live ToasterService: inspectDrop & enqueue both enforce loop guard + deliveryMode unreadTotal isolation
     const loopSvc = createToasterService({
       dataDir: path.join(tempRoot, 'data-loop-guard'),
+      modelController: mockModelController,
       sessionController: mockSc,
       llm: mockLlm,
       trash,
@@ -2628,7 +2636,11 @@ try {
       'new toaster agent job attaches to nested 面包机 child workspace',
       attachedLog.some((a) => a.title === '面包机' && a.sid === hybSid),
     )
-    ok('v4 hybrid session is archived upon completion for keep-3 troubleshooting', archivedLog.includes(hybSid))
+    eq(
+      await waitUntil(() => archivedLog.includes(hybSid)),
+      true,
+      'v4 hybrid session is archived upon completion for keep-3 troubleshooting',
+    )
     eq(intTrash.isHidden(hybSid), false, '1st recent toaster session retained (keep-3 troubleshooting policy)')
     ok('hybrid output file preserved directly on disk after session archive', fs.existsSync(hybOutPath))
     ok('hybrid notification preserved after session archive', Boolean(hybNotif && hybNotif.body))
@@ -2722,7 +2734,11 @@ try {
       (b) => b.toasterId === tProm.id,
     )
     eq(promBatch.jobs[0].sessionId, null, 'v4 completed job detaches disposable sessionId immediately')
-    ok('4th toaster session is archived upon job completion', archivedLog.includes(origPromSid))
+    eq(
+      await waitUntil(() => archivedLog.includes(origPromSid)),
+      true,
+      '4th toaster session is archived upon job completion',
+    )
     eq(intTrash.isHidden(origPromSid), false, '4th newest toaster session retained within keep-3 window')
     eq(
       await waitUntil(() => intTrash.isHidden(hybSid)),

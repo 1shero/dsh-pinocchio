@@ -1477,7 +1477,7 @@ async function callHostRpc(handler, action, payload) {
       yield Buffer.from(JSON.stringify({ action, payload }), 'utf8')
     },
   }
-  await handler(req, res)
+  await handler(req, res, { principal: { kind: 'owner' } })
   return { status: res.status, envelope: JSON.parse(res.body) }
 }
 

@@ -352,6 +352,7 @@ try {
   const trash = createTrash(dataDir)
   const svc = createToasterService({
     dataDir,
+    modelController: { catalog: () => mockSessionController.modelCatalog() },
     sessionController: mockSessionController,
     trash,
     isActive: () => true,
@@ -623,6 +624,7 @@ try {
   let llmUsedModel = ''
   const llmSvc = createToasterService({
     dataDir: path.join(tempRoot, 'data-llm'),
+    modelController: { catalog: () => mockSessionController.modelCatalog() },
     sessionController: mockSessionController,
     llm: {
       async *stream(req) {
@@ -685,6 +687,7 @@ try {
   })
   const recoveredSvc = createToasterService({
     dataDir: crashDataDir,
+    modelController: { catalog: () => mockSessionController.modelCatalog() },
     sessionController: mockSessionController,
     trash,
     isActive: () => true,
@@ -1132,6 +1135,7 @@ try {
   }
   const emptyPendingSvc = createToasterService({
     dataDir: emptyPendingDataDir,
+    modelController: { catalog: () => emptyPendingController.modelCatalog() },
     sessionController: emptyPendingController,
     trash,
     isActive: () => true,
@@ -1454,6 +1458,7 @@ try {
   const multiDockDataDir = path.join(tempRoot, 'data-multidock')
   const multiDockSvc = createToasterService({
     dataDir: multiDockDataDir,
+    modelController: { catalog: () => mockSessionController.modelCatalog() },
     sessionController: mockSessionController,
     trash,
     isActive: () => true,
@@ -1965,6 +1970,7 @@ try {
   const winDockDataDir = path.join(tempRoot, 'data-win-dock-key')
   const winDockSvc = createToasterService({
     dataDir: winDockDataDir,
+    modelController: { catalog: () => mockSessionController.modelCatalog() },
     sessionController: mockSessionController,
     trash,
     isActive: () => true,

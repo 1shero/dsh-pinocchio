@@ -429,8 +429,8 @@ try {
               parentSessions: contextState.parentSessions.map((p) => Object.assign({}, p, { asOfSeq: currentSeq })),
             })
           : null,
-      sessionController: () => ({
-        async modelCatalog() {
+      modelController: () => ({
+        async catalog() {
           return {
             default: { provider: 'deepseek', model: 'deepseek-chat' },
             groups: [
@@ -441,6 +441,8 @@ try {
             ],
           }
         },
+      }),
+      sessionController: () => ({
         async events(req) {
           const sid = req && req.address && req.address.sessionId
           return eventPages[sid] || { records: [] }

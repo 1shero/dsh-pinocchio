@@ -456,6 +456,7 @@ async function runTask2Tests() {
 
     const svc = createToasterService({
       dataDir,
+      modelController: { catalog: () => mockSc.modelCatalog() },
       sessionController: mockSc,
       sessionPersistence: mockPersistence,
       llm: mockLlm,
@@ -1478,10 +1479,12 @@ async function runReviewRegressionTests() {
       autoStartBackground: false,
       pollMs: 25,
       sessionPersistence: { delete: async () => {} },
-      sessionController: {
-        async modelCatalog() {
+      modelController: {
+        async catalog() {
           return { default: { provider: 'deepseek', model: 'deepseek-flash' } }
         },
+      },
+      sessionController: {
         async create() {
           return { sessionId: `sess-reg-${++sidSeq}` }
         },

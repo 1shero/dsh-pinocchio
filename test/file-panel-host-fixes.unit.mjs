@@ -203,11 +203,13 @@ try {
       },
     })
 
+    const ownerPeer = { principal: { kind: 'owner' } }
     // 0-byte PDF GET ends cleanly with 200 and content-length 0
     const pdfRes = makeFakeResponse()
     await registered.get(PDF_ROUTE)(
       makeStreamRequest({ method: 'GET', url: `${PDF_ROUTE}?path=${encodeURIComponent(emptyPdf)}` }),
       pdfRes,
+      ownerPeer,
     )
     assert.equal(pdfRes.status, 200)
     assert.equal(pdfRes.headers['content-length'], '0')
@@ -222,6 +224,7 @@ try {
         chunks: ['x'],
       }),
       dirRes,
+      ownerPeer,
     )
     assert.equal(dirRes.status, 400)
     assert.equal((await fsp.stat(path.join(destDir, 'dir-target'))).isDirectory(), true)
@@ -238,6 +241,7 @@ try {
           chunks: ['one'],
         }),
         r1,
+        ownerPeer,
       ),
       registered.get(UPLOAD_ROUTE)(
         makeStreamRequest({
@@ -246,6 +250,7 @@ try {
           chunks: ['two'],
         }),
         r2,
+        ownerPeer,
       ),
     ])
     assert.equal(r1.status, 200)

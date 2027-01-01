@@ -11,8 +11,8 @@ AI 面板是**可选组件**：`pinocchio-ai`（包导出 `dsh-pinocchio/ai`，�
 - **设计目标**：把“文件夹即上下文”落入文件窗口左侧/右侧面板——无需先注册工作区即可在任意目录发起或续接会话；多窗口与同窗多单元围绕 `workspace → window → panel → unit → row → block` 规范层级运行；
 - **效果摘要**：
   - 打开文件夹即可继续该目录最近会话，发送时自动建会话并绑定当前单元，不被并发 `loadWorkspaces` / `attachFolderSession` 刷新覆盖；
-  - 实时流式跟随按 **原生 `remote.session.follow`（兼容 Electron `file://` IPC 与认证 Web mux） → 同源 `/api/remote.mux` → Host pump + 200ms `sessionDrain` 轮询** 三级无缝降级（16ms 合并）；
-  - 审批/提问通过**镜像宿主原生 pending**（每 300ms 经 `core/pending-inbox.js` `readNativePendingSource` 兼容读取 `uiSession.sessionStatus` / `ui.sessionStatus` / `ui.pendingInteractions` 写 `unit.ai.nativePending`）呈现并调用载体 `answer()`；等待期间轮询保活且当前轮次保持未闭合（`waitingForInput` 防误报「已完成」），原生卡消失后解包 `panelRuntime.unitOf(unitId).unit` 清理镜像卡并强制重装（`forceRearm`）流式跟随；
+  - 实时流式跟随按 **原生 `remote:session` follow（兼容 Electron `file://` IPC 与认证 Web mux） → 同源 `/api/remote.mux` → Host pump + 200ms `sessionDrain` 轮询** 三级无缝降级（16ms 合并）；
+  - 审批/提问通过**镜像宿主原生 pending**（每 300ms 经 `core/pending-inbox.js` `readNativePendingSource` 读取 Cordis `0.4.0` 冒号子服务 `uiSession:sessionStatus` / `ui.pendingInteractions` 写 `unit.ai.nativePending`）呈现并调用载体 `answer()`；等待期间轮询保活且当前轮次保持未闭合（`waitingForInput` 防误报「已完成」），原生卡消失后解包 `panelRuntime.unitOf(unitId).unit` 清理镜像卡并强制重装（`forceRearm`）流式跟随；
   - 支持 Wave 1（单轮摘要、跨轮次 Diff、本地+AI 混合搜索、Token 用量账本）、Wave 1.5 v2（不可变 `seq` 区间阶段章节、瀑布流吸顶章头、书签抽屉、树状时间线编辑态、Scheme B 收起与 Scheme 2 展开双向预绘制防晕锚点）与 Wave 2（顺便问一句 Sidechat 多开浮窗、未打开会话回复通知、孤儿会话巡查与会话回收站）；
 - **上下游关系**：
   - 上游：[src/app.js](../../../src/app.js) 装配全套 AI 服务并挂载 `AiUnitView` 至 `pinocchio.ai`；[windows/frame.js](../../../src/windows/frame.js) 渲染 `SessionTabs`、标题栏模型/权限控件与 `pinocchio.ai` Slot；
@@ -25,7 +25,7 @@ AI 面板是**可选组件**：`pinocchio-ai`（包导出 `dsh-pinocchio/ai`，�
 ### 2.1 `ai/sessions.js`、`ai/direct.js`、`ai/polling.js` & `ai/conv-cache.js`
 
 - **`ai/sessions.js`**：`createSessionMeta({ getState, samePath, isSubagentSession })` 导出 `{ folderSessions, archivedSessions, isPinned, isArchived, archivedIn, sessionLabel, isInsideFolder }`。按目录过滤、排除子智能体、置顶优先排序；`isInsideFolder` 支持子目录浏览保持上级工作区会话。
-- **`ai/direct.js`**：`openDirectFollow({ sessionId, clientCtx, onFrames, onStatus })` 按三级优先级建立 `session/follow` 实时流：① 优先通过 `clientCtx.get('remote.session').follow(req, signal)` 复用宿主原生会话流（支持 Electron `file://` IPC 与认证 Web mux）；② 仅在 `http(s)` 同源且原生载体不可用时直连同源 `/api/remote.mux`（不构造 `$events` 请求）；③ `ready` 超时 8s 或重连超过 3 次后切 `fallback`，由 `polling.js` 接管；[ai/test-mux.js](../../../src/ai/test-mux.js) 提供测试环境进程内 WebSocket 替身（也是 `scripts/state-allowlist.json` 唯一允许模块级状态的模块）。
+- **`ai/direct.js`**：`openDirectFollow({ sessionId, clientCtx, onFrames, onStatus })` 按三级优先级建立 `session/follow` 实时流：① 优先通过 `clientCtx.get('remote:session').follow(req, signal)`（或 `remote.session.follow`）复用宿主原生会话流（支持 Electron `file://` IPC 与认证 Web mux）；② 仅在 `http(s)` 同源且原生载体不可用时直连同源 `/api/remote.mux`（不构造 `$events` 请求）；③ `ready` 超时 8s 或重连超过 3 次后切 `fallback`，由 `polling.js` 接管；[ai/test-mux.js](../../../src/ai/test-mux.js) 提供测试环境进程内 WebSocket 替身（也是 `scripts/state-allowlist.json` 唯一允许模块级状态的模块）。
 - **`ai/polling.js`**：`createPolling(...)` 编排混合传输与生命周期：
 
 | 常量 / 策略 | 默认值 | 作用说明 |
@@ -116,7 +116,7 @@ AI 面板是**可选组件**：`pinocchio-ai`（包导出 `dsh-pinocchio/ai`，�
 ### 4.3 Wave 2：Sidechat（顺便问一句）、回复通知、交互历史与孤儿巡查
 
 - **Sidechat 顺便问一句**：
-  - Host：[lib/ai-sidechat-store.js](../../../lib/ai-sidechat-store.js) 严格原子落盘 `<DATA_DIR>/ai-panel/sidechat-sessions.json`（`schemaVersion: 1`，去除重命名失败后的非原子写降级），自启动起同步暴露 `isHidden` / `getHiddenSessionIds` 保证未转正 Sidechat 100% 隐藏于普通列表、指标与简报，隔离运行于 `internal-workspace/temp`，支持「转正到当前工作区」零模型调用迁移；
+  - Host：[lib/ai-sidechat-store.js](../../../lib/ai-sidechat-store.js) 严格原子落盘 `<DATA_DIR>/ai-panel/sidechat-sessions.json`（`schemaVersion: 1`，去除重命名失败后的非原子写降级），自启动起同步暴露 `isHidden` / `getHiddenSessionIds` 保证未转正 Sidechat 100% 隐藏于普通列表、指标与简报；底层在宿主安装了官方 `@deepseek-ai/dsh-client-ui-sidechat` 时优先复用 `ctx.sidechat.fork`，否则直接调用 DSH `0.4.0` 核心内置 `sessionController.forkSession`（写入原生 `meta: { origin: 'side', parentSession }`、采用 `cut: { kind: 'latest-started' }` 并在挂载前后清空继承的 `inbox`/`todos`/`plan`/`goal`，原生隐藏于宿主左侧栏而无需 `temp` 隔离）；「转正到当前工作区」对不可变 `origin: 'side'` 会话通过 `sessionController.fork` 零模型调用分支出普通主会话并归档原侧边会话；
   - Client：[sidechat-entry.js](../../../src/ai/sidechat-entry.js) 驻留 `client.js` 渲染输入栏悬浮「增量检测」与「顺便问」胶囊按钮；[sidechat-float-model.js](../../../src/ai/sidechat-float-model.js) 管理纯状态契约（`SIDECHAT_MAX_FLOATS = 3` 个并发浮窗、空闲 LRU 淘汰、`SIDECHAT_Z_BASE = 9640..9649` 层级与原文字块带入主对话 `bringVerbatimTextToMain`）；[sidechat-bubble.js](../../../src/ai/sidechat-bubble.js) 与 [sidechat-float.js](../../../src/ai/sidechat-float.js) 懒加载于 `client-ui-overlays.js`。
 - **未打开会话回复通知（[src/ai/reply-notifier.js](../../../src/ai/reply-notifier.js)）**：
   - `isOrdinaryUserSession` 仅监控普通用户会话，通过 `defaultIsInternalPath` 自动过滤 `/.dsh-internal/`、`/dsh-pinocchio/toasters` 与 `/dsh-pinocchio/supervisor` 内部路径及子智能体；Host [lib/reply-summary.js](../../../lib/reply-summary.js) 仅缓存成功的 LLM 摘要并在落盘前复查 `disposed`；

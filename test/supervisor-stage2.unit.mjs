@@ -446,15 +446,17 @@ try {
     let invalidatedCount = 0
     let sessionSeqCounter = 0
 
-    const fakeSc = {
-      async create({ cwd }) {
-        return { sessionId: 'router-sess-1', cwd }
-      },
-      async modelCatalog() {
+    const fakeMc = {
+      async catalog() {
         return {
           default: { provider: 'deepseek', model: 'deepseek-flash' },
           providers: [{ id: 'deepseek', models: [{ id: 'deepseek-flash', name: 'DeepSeek Flash' }] }],
         }
+      },
+    }
+    const fakeSc = {
+      async create({ cwd }) {
+        return { sessionId: 'router-sess-1', cwd }
       },
       async rename({ sessionId, title }) {
         renamedCalls.push({ sessionId, title })
@@ -615,6 +617,7 @@ try {
       dataDir: chatDataDir,
       store,
       llm: () => fakeLlm,
+      modelController: () => fakeMc,
       sessionController: () => fakeSc,
       archiveSession: async ({ sessionId }) => {
         archivedSet.add(sessionId)

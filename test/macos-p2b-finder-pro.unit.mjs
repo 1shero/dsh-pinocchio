@@ -502,14 +502,11 @@ try {
       onUploaded: (ev) => uploadedEvents.push(ev),
     })
 
+    const ownerPeer = { principal: { kind: 'owner' } }
+    const viewerPeer = { principal: { kind: 'viewer' } }
     const registered = new Map()
     const fakeCtx = {
-      get(key) {
-        if (key === 'connection') {
-          return {
-            requestRejection: ({ headers }) => (headers['x-reject'] ? 403 : null),
-          }
-        }
+      get() {
         return null
       },
       webServer: {
@@ -523,21 +520,21 @@ try {
     const uploadHandler = registered.get(UPLOAD_ROUTE)
     assert.equal(typeof uploadHandler, 'function')
 
-    // Auth rejection (403)
+    // Auth rejection (403 non-owner peer)
     const res403 = makeFakeResponse()
     await uploadHandler(
       makeStreamRequest({
         method: 'POST',
         url: `${UPLOAD_ROUTE}?destDir=${encodeURIComponent(destDir)}&relPath=a.txt`,
-        headers: { 'x-reject': '1' },
       }),
       res403,
+      viewerPeer,
     )
     assert.equal(res403.status, 403)
 
     // Method not allowed (405)
     const res405 = makeFakeResponse()
-    await uploadHandler(makeStreamRequest({ method: 'GET', url: UPLOAD_ROUTE }), res405)
+    await uploadHandler(makeStreamRequest({ method: 'GET', url: UPLOAD_ROUTE }), res405, ownerPeer)
     assert.equal(res405.status, 405)
 
     // Path traversal rejected (400)
@@ -549,6 +546,7 @@ try {
         chunks: ['evil'],
       }),
       resTraversal,
+      ownerPeer,
     )
     assert.equal(resTraversal.status, 400)
 
@@ -561,6 +559,7 @@ try {
         headers: { 'content-length': String(MAX_UPLOAD_BYTES + 1024) },
       }),
       res413,
+      ownerPeer,
     )
     assert.equal(res413.status, 413)
 
@@ -573,6 +572,7 @@ try {
         chunks: ['hello ', 'streamed ', 'world'],
       }),
       resOk,
+      ownerPeer,
     )
     assert.equal(resOk.status, 200)
     const okPayload = resOk.json()
@@ -589,6 +589,7 @@ try {
         chunks: ['second version'],
       }),
       resRename,
+      ownerPeer,
     )
     assert.equal(resRename.status, 200)
     const renamePayload = resRename.json()
@@ -604,6 +605,7 @@ try {
         chunks: ['should skip'],
       }),
       resSkip,
+      ownerPeer,
     )
     assert.equal(resSkip.status, 200)
     assert.equal(resSkip.json().value.skipped, true)

@@ -6,9 +6,8 @@
 
 ## 1. Client ↔ Host HTTP 路由（7 类 / 13 条精确路由）
 
-所有浏览器到插件 Host 的请求一律复用宿主同源鉴权边界，**不注入自造令牌、不使用静态资源不兼容的 `host.call`**。`lib/http-routes.js` 全部 13 条路由均通过 `ctx.webServer.register({ kind: 'exact', auth: 'required', path, handler })` 显式声明认证策略，并双版本兼容 DSH `0.3.0+` 与 `0.2.2`：
-- **DSH `0.3.0+`（`peer !== undefined`）**：由 WebServer 在入站阶段完成来源与凭据校验并传入第 3 参 `peer`；handler 严格要求 `peer?.principal?.kind === 'owner'`（非 owner Peer 如 LiveShare 访客直接返回 `403`，**不**在 handler 内重复调用 `connection.admit()`）。
-- **DSH `0.2.2`（`peer === undefined`）**：无缝回退调用 `ctx.connection.requestRejection({ headers })`。
+所有浏览器到插件 Host 的请求一律复用宿主同源鉴权边界，**不注入自造令牌、不使用静态资源不兼容的 `host.call`**。`lib/http-routes.js` 全部 13 条路由均通过 `ctx.webServer.register({ kind: 'exact', auth: 'required', path, handler })` 显式声明认证策略，并严格执行 DSH `0.4.0+` WebServer 鉴权契约：
+- **DSH `0.4.0+` owner-only `peer`**：由 WebServer 在入站阶段完成来源与凭据校验并传入第 3 参 `peer`；handler 缺失 `peer` 返回 `401`，非 owner Peer（如 LiveShare 访客，`peer.principal?.kind !== 'owner'`）返回 `403`，**不**在 handler 内重复调用 `connection.admit()`。
 
 以下为全部 **7** 类精确路由（共计 13 个 exact path 条目，含 7 个分块脚本）：
 
@@ -34,9 +33,9 @@
 
 | 通信通道 | 承载内容 | 当前归属与降级机制 |
 | :--- | :--- | :--- |
-| 宿主原生 `remote.session.follow` → 同源 `/api/remote.mux` → Host pump | `snapshot` / `event` / `assistant-stream` 增量流 | 由 `src/ai/direct.js` 按三级优先级建立实时流（`activate: true`, `assistantStream: true`, `maxMessages: 200`）：① 优先调用 `clientCtx.get('remote.session').follow(req, signal)`（兼容 Electron `file://` IPC 与认证 Web mux）；② 仅在 `http(s)` 同源且原生接口不可用时回退同源 `/api/remote.mux` WebSocket；③ 断连、`ready` 超时或重连超限时降级为 Host RPC 轮询（`sessionFollow` 建环形缓冲 pump，上限 3000 帧 + `sessionDrain` 200ms 轮询），每 16ms 合并一次 store 更新 |
+| 宿主原生 `remote:session` follow → 同源 `/api/remote.mux` → Host pump | `snapshot` / `event` / `assistant-stream` 增量流 | 由 `src/ai/direct.js` 按三级优先级建立实时流（`activate: true`, `assistantStream: true`, `maxMessages: 200`）：① 优先调用 `clientCtx.get('remote:session').follow(req, signal)`（兼容 Electron `file://` IPC 与认证 Web mux）；② 仅在 `http(s)` 同源且原生接口不可用时回退同源 `/api/remote.mux` WebSocket；③ 断连、`ready` 超时或重连超限时降级为 Host RPC 轮询（`sessionFollow` 建环形缓冲 pump，上限 3000 帧 + `sessionDrain` 200ms 轮询），每 16ms 合并一次 store 更新 |
 | 宿主原生 `ctx.remote.$on` waterfall | 原始 `approval/request` 与 `user-questions/request` | 独占由宿主原生 UI（`ui-user-questions` / `ui-approval`）消费；插件不抢注册第二个 `$on` 拦截 |
-| `readNativePendingSource`（`uiSession.sessionStatus` / `ui.sessionStatus` / `ui.pendingInteractions`） | 进行中审批/提问的只读载体状态 | 插件每 300ms 经 `src/core/pending-inbox.js` 的 `readNativePendingSource(clientCtx)` 无报错读取快照（兼容 DSH `0.3.0+` 拆分后的独立子服务 `'uiSession.sessionStatus'`、`0.2.2` 的 `ui.sessionStatus` 与 `0.3.0` 的 `ui.pendingInteractions`），并与 Host `pendingInbox` 合并展示；等待审批期间轮询保活且当前轮次保持未闭合，用户调用载体 `answer()` 后载体消逝即解包 `panelRuntime.unitOf(unitId).unit` 清理镜像卡并 `forceRearm` 重跟流（`runSyncTick` 亦按 Host `running: true` 自愈） |
+| `readNativePendingSource`（`uiSession:sessionStatus` / `ui.pendingInteractions`） | 进行中审批/提问的只读载体状态 | 插件每 300ms 经 `src/core/pending-inbox.js` 的 `readNativePendingSource(clientCtx)` 无报错读取快照（通过 DSH `0.4.0+` Cordis 冒号子服务 `'uiSession:sessionStatus'`，回退只读 `ui.pendingInteractions`），并与 Host `pendingInbox` 合并展示；等待审批期间轮询保活且当前轮次保持未闭合，用户调用载体 `answer()` 后载体消逝即解包 `panelRuntime.unitOf(unitId).unit` 清理镜像卡并 `forceRearm` 重跟流（`runSyncTick` 亦按 Host `running: true` 自愈） |
 
 ### 通信异常快速定位
 
@@ -59,7 +58,7 @@
 | 主画布槽位 | `ctx.slots.inject('main', ...)` | 注册 `key: 'files'`（承载 `desktop.Desktop`），同时声明 4 个 `kind: 'single', scope: 'root'` 子插槽：`pinocchio.ai`、`pinocchio.preview`、`pinocchio.workspace-manager`、`pinocchio.workspace-manager.ai` |
 | 侧栏入口 | `ctx.slots.inject('sidebar.panellist', ...)` | 注册 `id: 'files', order: 20`，点击或按 `Ctrl+Alt+E` 调用 `ctx.get('layout').selectPanel('files')` |
 | 国际化 | `ctx.get('locale')` | 调用 `register('pinocchio', code, DICT[code])` 与 `bind('pinocchio')`，并读取 `getLocale()` 供本地回退 |
-| 原生交互、直连流与跳转 | `ctx.get('remote.session')` / `ctx.get('uiSession.sessionStatus')` / `ctx.get('uiSession')` / `ctx.get('uiWorkspace')` | `remote.session.follow` 作为实时流首选通道（兼容 Electron `file://` IPC）；`readNativePendingSource` 兼容读取 `uiSession.sessionStatus` / `ui.sessionStatus` / `ui.pendingInteractions` 同步原生待审批卡片；标题栏 `↗` 跳转原生对话页调 `uiWorkspace.openSession(sessionId)` |
+| 原生交互、直连流与跳转 | `ctx.get('remote:session')` / `ctx.get('uiSession:sessionStatus')` / `ctx.get('uiSession')` / `ctx.get('uiWorkspace')` | `remote:session` 的 `follow` 作为实时流首选通道（兼容 Electron `file://` IPC）；`readNativePendingSource` 读取 `uiSession:sessionStatus` / `ui.pendingInteractions` 同步原生待审批卡片；标题栏 `↗` 跳转原生对话页调 `uiWorkspace.openSession(sessionId)` |
 | 原生 UI 原语复用 | `@deepseek-ai/dsh-client-ui-primitives` | Client 构建设为 `external`，运行时由 `src/ai/dsh-primitives.js` 按需加载并降级内置 DOM |
 | 视觉令牌 | `--dsw-alias-*` | 桌面外壳与控件继承宿主暗/亮颜色变量（`bg-base`、`bg-layer-1/2`、`bg-overlay`、`border-l1/l2`、`brand-primary`、`label-primary/secondary` 等） |
 
@@ -69,11 +68,11 @@ Host 模块只在导出顶层声明 `export const inject = ['webServer']`，业�
 
 | Host 服务名 | 插件消费场景 |
 | :--- | :--- |
-| `webServer` / `connection` / `remoteConnection` | 挂载 `/api/pinocchio/*` 7 类 / 13 条 `auth: 'required'` 精确路由与 owner-only 鉴权（0.2.2 回退 `connection.requestRejection`）；`lib/host-compat.js` `resolveDebugWebUrl` 按 `connection.authenticatedUrl` → `remoteConnection.loginUrl()` → `emit('webserver/entry-url')` → 裸 origin 解析调试入口 URL |
-| `modelController` / `desktopFiles` | DSH `0.3.0+` 新增服务，统一经 `lib/host-compat.js` 读取模型目录（优先 `modelController.catalog()`，回退 `sessionController.modelCatalog()`）与系统原生打开/定位文件（优先 `desktopFiles.open({ path, action }, signal)`，回退 `sessionController.openWorkspacePath` 与 shell） |
-| `sessionController` / `sessions` / `agents` | 会话创建（`{ workspaceId }` 与 `{ cwd }` 严禁混传）、列表与 projections（复用 `sharedSessionList` 800ms TTL 共享缓存；保留 `'subagent' \| 'side' \| 'rewind'` 来源）、取消/停止、改名/Fork/follow/events（子智能体经 `buildSessionAddress` 传 `{ kind: 'subagent', parentSessionId, childSessionId, mode: 'unknown' }`）/resolveAgent |
-| `sessionPersistence` / `sessionProjectionCache` | `session-transfer`（工作区迁徙与 Sidechat 转正）与 `session-trash` 的日志克隆与投影缓存交互 |
-| `workspaceRegistry` / `workspaceController` | `list`/`resolveByPath`/`create`/`rename`/`delete`/`archiveSession`/`unarchiveSession`/`pinSession`/`unpinSession`/`follow` |
+| `webServer` / `remoteConnection` | 挂载 `/api/pinocchio/*` 7 类 / 13 条 `auth: 'required'` 精确路由与 owner-only `peer` 鉴权；`lib/host-compat.js` `resolveDebugWebUrl` 按 `remoteConnection.loginUrl()` → `emit('webserver/entry-url')` → 裸 origin 解析调试入口 URL |
+| `modelController` / `desktopFiles` | 统一经 `lib/host-compat.js` 调用 `modelController.catalog()` 读取模型目录与 `desktopFiles.open({ path, action }, signal)` 原生打开/定位文件 |
+| `sessionController` / `sessions` / `agents` / `sessionProjections` / `sidechat`（可选） | 会话创建（`{ workspaceId }` 与 `{ cwd }` 严禁混传）、列表与 projections（复用 `sharedSessionList` 800ms TTL 共享缓存；保留 `'subagent' \| 'side' \| 'rewind'` 来源）、取消/停止、改名/Fork/`forkSession`（Sidechat 优先复用可选 `ctx.sidechat.fork`，否则直接调核心 `forkSession` 写原生 `origin: 'side'`）/follow/events（子智能体经 `buildSessionAddress` 传 `{ kind: 'subagent', parentSessionId, childSessionId, mode: 'unknown' }`）/resolveAgent |
+| `sessionPersistence` / `sessionProjectionCache` | `session-transfer`（工作区迁徙与历史克隆）与 `session-trash` 的日志克隆与投影缓存交互 |
+| `workspaceRegistry` / `workspaceController` | `list`/`resolveByPath`/`resolveBySession`/`environments.mainDirectory`/`create`/`rename`/`delete`/`archiveSession`/`unarchiveSession`/`pinSession`/`unpinSession`/`follow`（含 `environment`/`environmentRemoved` 增量帧） |
 | `workspaceChanges` / `commands` / `sessionSkillCatalog` | Git 变更摘要（`changesSummary` / `aiTurnDiff`）、斜杠命令执行（`aiSlashExecute`）与技能列表 |
 | `fileUploads` / `attachments` / `permissionPresets` | 图片/文件上传校验（`attachmentCapability`）与权限模板读取/切换 |
 | `llm` / `agentDefaultModel` / `credentials` / `deepseekAccount` | 旁路摘要/简报/阶段分块/棱镜/面包机推理、默认模型选择探测、余额 API Key 与账号余额回退及 `session/event` 计费监听 |

@@ -224,8 +224,8 @@ await run('SQLite search_history & search_cache persist per session and serve 0m
           yield { type: 'text-delta', delta: JSON.stringify({ matches: [{ turn: 2, reason: '第2轮引入认证模块' }] }) }
         },
       }),
-      sessionController: () => ({
-        async modelCatalog() {
+      modelController: () => ({
+        async catalog() {
           return FAKE_CATALOG
         },
       }),
@@ -675,8 +675,8 @@ await run('truncateUserPreview & ai-turn-summary-service enforce >300-char user 
         cardReuseChecked = true
         return null
       },
-      sessionController: () => ({
-        async modelCatalog() {
+      modelController: () => ({
+        async catalog() {
           return FAKE_CATALOG
         },
       }),

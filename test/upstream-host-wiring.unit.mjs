@@ -408,7 +408,7 @@ async function testLiveHostDisabledGateAndAiIndependence() {
           if (data) chunks += Buffer.isBuffer(data) ? data.toString('utf8') : String(data)
         },
       }
-      await rpcHandler(req, res)
+      await rpcHandler(req, res, { principal: { kind: 'owner' } })
       const parsed = JSON.parse(chunks || '{}')
       assert.equal(parsed.ok, true, `RPC transport succeeded for ${action}: ${chunks}`)
       return { statusCode, body: parsed.value }

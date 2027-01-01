@@ -84,6 +84,7 @@ import {
   normalizeSessionOrigin,
   openPathViaHost,
   readHostModelCatalog,
+  readWorkspacePath,
   resolveDebugWebUrl,
 } from './lib/host-compat.js'
 import { createHostLogger } from './lib/host-log.js'
@@ -333,6 +334,7 @@ const PUMP_IDLE_MS = 15 * 60 * 1000
 /* --------------------------------------------------------------------- */
 
 let workspaceSnapshot = { items: [], archivedSessionIds: [], pinnedSessionIds: [] }
+let workspaceEnvironments = new Map()
 let workspaceReady = false
 let workspacePump = null
 /** M9.3 workspace statistics service; recreated on every Host apply. */
@@ -360,12 +362,37 @@ function applyWorkspaceFrame(frame) {
   if (!frame || typeof frame !== 'object' || !frame.type) return
   if (frame.type === 'baseline' || frame.type === 'replace') {
     const value = frame.value || {}
+    workspaceEnvironments = new Map()
+    if (Array.isArray(value.environments)) {
+      for (const env of value.environments) {
+        if (env && env.environmentId) workspaceEnvironments.set(env.environmentId, env)
+      }
+    }
     workspaceSnapshot = {
       items: Array.isArray(value.items) ? value.items : [],
       archivedSessionIds: Array.isArray(value.archivedSessionIds) ? value.archivedSessionIds : [],
       pinnedSessionIds: Array.isArray(value.pinnedSessionIds) ? value.pinnedSessionIds : [],
     }
     workspaceReady = true
+    return
+  }
+  if (frame.type === 'environment') {
+    const env = frame.environment
+    if (!env || !env.environmentId) return
+    workspaceEnvironments.set(env.environmentId, env)
+    const mainDir =
+      Array.isArray(env.resources) && env.resources[0] && typeof env.resources[0].path === 'string'
+        ? env.resources[0].path
+        : ''
+    if (mainDir) {
+      workspaceSnapshot.items = workspaceSnapshot.items.map((item) =>
+        item && item.defaultEnvironmentId === env.environmentId ? Object.assign({}, item, { path: mainDir }) : item,
+      )
+    }
+    return
+  }
+  if (frame.type === 'environmentRemoved') {
+    if (frame.environmentId) workspaceEnvironments.delete(frame.environmentId)
     return
   }
   if (frame.type === 'archived') {
@@ -437,7 +464,18 @@ function allWorkspaceViewsForSchedule() {
   if (registry && typeof registry.list === 'function') {
     try {
       const list = registry.list()
-      registryList = Array.isArray(list) ? list : []
+      registryList = (Array.isArray(list) ? list : []).map((ws) => {
+        if (!ws || typeof ws !== 'object') return ws
+        const wsId = ws.id || ws.workspaceId || null
+        return {
+          id: wsId,
+          workspaceId: wsId,
+          defaultEnvironmentId: ws.defaultEnvironmentId || null,
+          path: readWorkspacePath(ws, registry) || null,
+          title: ws.title || '',
+          sessionIds: Array.isArray(ws.sessionIds) ? ws.sessionIds.slice() : [],
+        }
+      })
     } catch (error) {
       appendLog({ event: 'workspace-metrics-registry-error', message: errorText(error) })
     }
@@ -1465,7 +1503,11 @@ async function attachPromotedSidechatToWorkspace({ sessionId, parentSessionId, w
       }
       if (!wsEntity && resolvedPath) {
         const want = norm(resolvedPath)
-        wsEntity = list.find((w) => w && typeof w.path === 'string' && norm(w.path) === want) || null
+        wsEntity =
+          list.find((w) => {
+            const p = readWorkspacePath(w, registry)
+            return Boolean(p && norm(p) === want)
+          }) || null
       }
     } catch {
       /* fall through */
@@ -1486,10 +1528,22 @@ async function attachPromotedSidechatToWorkspace({ sessionId, parentSessionId, w
     }
   }
   let workspaceId = wsEntity ? String(wsEntity.id || wsEntity.workspaceId || '') : ''
-  if (wsEntity && typeof wsEntity.path === 'string' && wsEntity.path) {
-    resolvedPath = wsEntity.path
+  const wsEntityPath = readWorkspacePath(wsEntity, registry)
+  if (wsEntityPath) {
+    resolvedPath = wsEntityPath
   }
   if (wsEntity && typeof wsEntity.attachSession === 'function') {
+    if (registry && typeof registry.resolveBySession === 'function') {
+      try {
+        const currentOwner = registry.resolveBySession(sid)
+        const currentOwnerId = currentOwner ? String(currentOwner.id || currentOwner.workspaceId || '') : ''
+        if (currentOwner && currentOwnerId !== workspaceId && typeof currentOwner.detachSession === 'function') {
+          await currentOwner.detachSession(sid)
+        }
+      } catch {
+        /* best effort pre-detach before exclusive attach */
+      }
+    }
     await wsEntity.attachSession(sid)
   }
 
@@ -2780,7 +2834,7 @@ async function dispatch(action, payload) {
         items: list
           .map((workspace) => ({
             id: (workspace && (workspace.id || workspace.workspaceId)) || null,
-            path: (workspace && workspace.path) || null,
+            path: readWorkspacePath(workspace, registry) || null,
             title: (workspace && workspace.title) || null,
           }))
           .filter((workspace) => workspace.id && workspace.path && !isHiddenRouterPath(workspace.path)),
@@ -3757,7 +3811,7 @@ async function dispatch(action, payload) {
           const existing = await registry.resolveByPath(wanted)
           const existingId = existing && (existing.id || existing.workspaceId)
           if (existingId) {
-            const existingPath = existing.path || wanted
+            const existingPath = readWorkspacePath(existing, registry) || wanted
             const existingTitle = existing.title || null
             if (!workspaceSnapshot.items.some((item) => item && item.workspaceId === existingId)) {
               workspaceSnapshot.items = workspaceSnapshot.items.concat([
@@ -3773,7 +3827,7 @@ async function dispatch(action, payload) {
       const workspace = await registry.create(wanted, body.title || undefined)
       const id = (workspace && (workspace.id || workspace.workspaceId)) || null
       if (!id) throw new Error('workspace 创建结果缺少 id')
-      const createdPath = (workspace && workspace.path) || wanted
+      const createdPath = readWorkspacePath(workspace, registry) || wanted
       const createdTitle = (workspace && workspace.title) || null
       if (!workspaceSnapshot.items.some((item) => item && item.workspaceId === id)) {
         workspaceSnapshot.items = workspaceSnapshot.items.concat([
@@ -4828,6 +4882,8 @@ export function apply(ctx) {
   aiSidechatService = createAiSidechatService({
     store: aiSidechatStore,
     sessionController: sessionService,
+    sidechat: () => hostGet('sidechat'),
+    sessionProjections: () => hostGet('sessionProjections'),
     llm: () => hostGet('llm'),
     agents: () => hostGet('agents'),
     turnSummaryStore: () => aiTurnSummaryStore,

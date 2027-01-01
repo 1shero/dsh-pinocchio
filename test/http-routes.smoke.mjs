@@ -269,9 +269,12 @@ function makeHarness({
   }
 }
 
-async function callRpc(harness, request) {
+const OWNER_PEER = { principal: { kind: 'owner' } }
+const VIEWER_PEER = { principal: { kind: 'viewer' } }
+
+async function callRpc(harness, request, peer = OWNER_PEER) {
   const res = fakeResponse()
-  await harness.rpcRoute.handler(request, res)
+  await harness.rpcRoute.handler(request, res, peer)
   return res
 }
 
@@ -302,8 +305,8 @@ async function callRpc(harness, request) {
 }
 
 {
-  const harness = makeHarness({ connection: { requestRejection: () => 403 } })
-  const res = await callRpc(harness, fakeRequest({ headers: { origin: 'https://evil.example' } }))
+  const harness = makeHarness()
+  const res = await callRpc(harness, fakeRequest({ headers: { origin: 'https://evil.example' } }), VIEWER_PEER)
   check('rpc-auth-rejection-status', res.status === 403)
   check('rpc-auth-rejection-body', res.body === '{"ok":false,"error":"unauthorized"}', res.body)
   check(
@@ -316,7 +319,7 @@ async function callRpc(harness, request) {
   )
 
   // The rejection check runs before the method gate: a GET is rejected too.
-  const rejectedGet = await callRpc(harness, fakeRequest({ method: 'GET' }))
+  const rejectedGet = await callRpc(harness, fakeRequest({ method: 'GET' }), VIEWER_PEER)
   check('rpc-auth-rejection-precedes-method', rejectedGet.status === 403)
 }
 
@@ -375,9 +378,9 @@ async function withPdfFixture(run) {
   }
 }
 
-async function callPdf(harness, request) {
+async function callPdf(harness, request, peer = OWNER_PEER) {
   const res = fakeResponse()
-  await harness.pdfRoute.handler(request, res)
+  await harness.pdfRoute.handler(request, res, peer)
   return res
 }
 
@@ -462,8 +465,8 @@ await withPdfFixture(async (file) => {
 })
 
 {
-  const harness = makeHarness({ connection: { requestRejection: () => 401 } })
-  const res = await callPdf(harness, fakeRequest({ method: 'HEAD', url: PDF_ROUTE }))
+  const harness = makeHarness()
+  const res = await callPdf(harness, fakeRequest({ method: 'HEAD', url: PDF_ROUTE }), null)
   check('pdf-auth-rejection-status', res.status === 401)
   check('pdf-auth-rejection-body', res.body === '401', res.body)
   check(
@@ -488,9 +491,9 @@ await withPdfFixture(async (file) => {
         throw Object.assign(new Error('bad id'), { code: 'EBADREQ' })
       },
     })
-    const callWall = async (request) => {
+    const callWall = async (request, peer = OWNER_PEER) => {
       const res = fakeResponse()
-      await harness.wallpaperRoute.handler(request, res)
+      await harness.wallpaperRoute.handler(request, res, peer)
       return res
     }
     check('wall-405-post', (await callWall(fakeRequest({ method: 'POST', url: WALLPAPER_ROUTE }))).status === 405)
@@ -534,11 +537,12 @@ await withPdfFixture(async (file) => {
     await rm(dir, { recursive: true, force: true })
   }
 
-  const unauthHarness = makeHarness({ connection: { requestRejection: () => 403 } })
+  const unauthHarness = makeHarness()
   const unauthRes = fakeResponse()
   await unauthHarness.wallpaperRoute.handler(
     fakeRequest({ method: 'HEAD', url: WALLPAPER_ROUTE + '?id=wp-1' }),
     unauthRes,
+    VIEWER_PEER,
   )
   check('wall-auth-rejection-403', unauthRes.status === 403)
 
@@ -547,6 +551,7 @@ await withPdfFixture(async (file) => {
   await noResolverHarness.wallpaperRoute.handler(
     fakeRequest({ method: 'HEAD', url: WALLPAPER_ROUTE + '?id=wp-1' }),
     noRes,
+    OWNER_PEER,
   )
   check('wall-no-resolver-404', noRes.status === 404)
 }
@@ -577,14 +582,14 @@ await withPdfFixture(async (file) => {
         kind: opts.kind || 'file',
       }),
     })
-    const callHeld = async (req) => {
+    const callHeld = async (req, peer = OWNER_PEER) => {
       const res = fakeResponse()
-      await harness.heldBlobRoute.handler(req, res)
+      await harness.heldBlobRoute.handler(req, res, peer)
       return res
     }
-    const callUpload = async (req) => {
+    const callUpload = async (req, peer = OWNER_PEER) => {
       const res = fakeResponse()
-      await harness.sessionUploadRoute.handler(req, res)
+      await harness.sessionUploadRoute.handler(req, res, peer)
       return res
     }
 
@@ -654,12 +659,20 @@ await withPdfFixture(async (file) => {
     const upGet = await callUpload(fakeRequest({ method: 'GET', url: SESSION_UPLOAD_ROUTE + '?sessionId=sess-1' }))
     check('session-upload-405', upGet.status === 405)
 
-    const unauthHeld = makeHarness({ connection: { requestRejection: () => 403 } })
+    const unauthHeld = makeHarness()
     const unauthPost = fakeResponse()
-    await unauthHeld.heldBlobRoute.handler(fakeRequest({ method: 'POST', url: HELD_BLOB_ROUTE }), unauthPost)
+    await unauthHeld.heldBlobRoute.handler(
+      fakeRequest({ method: 'POST', url: HELD_BLOB_ROUTE }),
+      unauthPost,
+      VIEWER_PEER,
+    )
     check('held-blob-auth-403', unauthPost.status === 403)
     const unauthUp = fakeResponse()
-    await unauthHeld.sessionUploadRoute.handler(fakeRequest({ method: 'POST', url: SESSION_UPLOAD_ROUTE }), unauthUp)
+    await unauthHeld.sessionUploadRoute.handler(
+      fakeRequest({ method: 'POST', url: SESSION_UPLOAD_ROUTE }),
+      unauthUp,
+      VIEWER_PEER,
+    )
     check('session-upload-auth-403', unauthUp.status === 403)
   } finally {
     await rm(dir, { recursive: true, force: true })

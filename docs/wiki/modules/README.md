@@ -10,7 +10,7 @@
 
 当前仓库（`dsh-pinocchio` v`0.7.8`）模块分布如下：
 
-- **Client 源码（`src/`）**：共 **264** 个 `.js` 模块（横跨 16 个目录组，全部由 `npm run check:imports` 与 `npm run check:state` 检查），打包产出首屏 `client.js`（**2068.3 KB**）及 `src/chunks/` 下 **7** 个按需懒加载分块（`shiki`、`katex`、`prism`、`toaster`、`workspace-manager`、`theme-light`、`ui-overlays`）；
+- **Client 源码（`src/`）**：共 **264** 个 `.js` 模块（横跨 16 个目录组，全部由 `npm run check:imports` 与 `npm run check:state` 检查），打包产出首屏 `client.js`（**2068.7 KB**）及 `src/chunks/` 下 **7** 个按需懒加载分块（`shiki`、`katex`、`prism`、`toaster`、`workspace-manager`、`theme-light`、`ui-overlays`）；
 - **Host 源码（`index.js` + `lib/`）**：`lib/` **84** 个文件（83 个 `.js` 与 [lib/shell-icon.ps1](../../../lib/shell-icon.ps1)），连同 `index.js` 共 **85** 个文件，支撑 [lib/action-catalog.js](../../../lib/action-catalog.js) 中的 **193** 个注册 RPC 动作；
 - **测试体系（`test/`）**：`test/run.mjs` 编排 **4** 项静态架构守卫 + **136** 项快速套件（`npm test` 共 **140** 项）与全量 **175** 项矩阵（`npm run test:full`：4 守卫 + 101 legacy + 68 AI + 2 磁盘集成）。
 

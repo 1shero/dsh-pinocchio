@@ -1,9 +1,9 @@
 // Direct transport for one session follow stream.
 //
-// Preferred path (DSH 0.3.0+ Desktop Electron IPC & Web): `remote.session.follow`
-// via `clientCtx`, which automatically speaks over the active Connection carrier
-// (Electron in-process IPC on `file://` or the shared authenticated mux socket on
-// Web). Fallback path (DSH 0.2.2 or standalone HTTP pages): same-origin
+// Preferred path (DSH 0.4.0+ Desktop Electron IPC & Web): `remote:session`
+// follow via `clientCtx`, which automatically speaks over the active Connection
+// carrier (Electron in-process IPC on `file://` or the shared authenticated mux
+// socket on Web). Fallback path (standalone HTTP pages): same-origin
 // `/api/remote.mux` WebSocket.
 //
 // The wire shape is the same `snapshot / event / assistant-stream` item stream
@@ -14,7 +14,7 @@
 // through the existing RPC actions.
 //
 // Approvals/questions are NOT transported here: the AI panel mirrors the
-// native `uiSession.sessionStatus` / `uiSession.pendingInteractions` carrier
+// native `uiSession:sessionStatus` / `uiSession.pendingInteractions` carrier
 // (see app.js), so this stream no longer opens the old `$events` waterfall channel.
 
 const FOLLOW_LIMIT = 200
@@ -43,12 +43,12 @@ function resolveNativeRemoteFollow(getClientCtx) {
   }
   if (!ctx || typeof ctx.get !== 'function') return null
   try {
-    const remoteSession = ctx.get('remote.session')
+    const remoteSession = ctx.get('remote:session')
     if (remoteSession && typeof remoteSession.follow === 'function') {
       return (req, signal) => remoteSession.follow(req, signal)
     }
   } catch {
-    /* Optional service on DSH 0.2.2 or uninjected scope. */
+    /* Optional service in uninjected scope. */
   }
   try {
     const remote = ctx.get('remote')
@@ -56,7 +56,7 @@ function resolveNativeRemoteFollow(getClientCtx) {
       return (req, signal) => remote.session.follow(req, signal)
     }
   } catch {
-    /* Optional service on DSH 0.2.2 or uninjected scope. */
+    /* Optional service in uninjected scope. */
   }
   return null
 }

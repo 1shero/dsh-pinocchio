@@ -102,7 +102,7 @@ try {
     const service = createAiTurnSummaryService({
       store,
       llm: fakeLlm,
-      sessionController: { modelCatalog: async () => FAKE_CATALOG },
+      modelController: { catalog: async () => FAKE_CATALOG },
       readSettings: async () => DEFAULT_SETTINGS,
     })
     try {
@@ -171,7 +171,7 @@ try {
     const service = createAiTurnSummaryService({
       store,
       llm: fakeLlm,
-      sessionController: { modelCatalog: async () => FAKE_CATALOG },
+      modelController: { catalog: async () => FAKE_CATALOG },
       readSettings: async () => DEFAULT_SETTINGS,
     })
     try {
@@ -223,7 +223,7 @@ try {
     const service = createAiTurnSummaryService({
       store,
       llm: fakeLlm,
-      sessionController: { modelCatalog: async () => FAKE_CATALOG },
+      modelController: { catalog: async () => FAKE_CATALOG },
       readSettings: async () => DEFAULT_SETTINGS,
     })
     try {
@@ -309,7 +309,7 @@ try {
           })()
         },
       },
-      sessionController: { modelCatalog: async () => FAKE_CATALOG },
+      modelController: { catalog: async () => FAKE_CATALOG },
       readSettings: async () => DEFAULT_SETTINGS,
       readCardSummary: async (slotKey) => (slotKey === 'ws-1' ? m93Record : null),
     })
