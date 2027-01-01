@@ -6,6 +6,8 @@ export function createDiagnostics(deps) {
   const React = deps.React
   function sessionApi(ctx) {
     try {
+      const colonSvc = ctx.get('remote:session')
+      if (colonSvc) return colonSvc
       const remote = ctx.get('remote')
       if (!remote) return null
       return remote.session || null
@@ -19,10 +21,11 @@ export function createDiagnostics(deps) {
     let remoteKeys = []
     let hasSession = false
     try {
+      hasSession = Boolean(ctx.get('remote:session'))
       const remote = ctx.get('remote')
       if (remote) {
         remoteKeys = Object.keys(remote).slice(0, 40)
-        hasSession = Boolean(remote.session)
+        if (!hasSession) hasSession = Boolean(remote.session)
       }
     } catch (error) {
       hasSession = false
@@ -96,7 +99,7 @@ export function createDiagnostics(deps) {
     }
     const session = sessionApi(ctx)
     if (!session) {
-      report.missing = 'remote.session'
+      report.missing = 'remote:session'
       trace('probe', report)
       return
     }

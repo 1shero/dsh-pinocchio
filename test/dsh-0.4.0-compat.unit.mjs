@@ -23,7 +23,9 @@ import os from 'node:os'
 import path from 'node:path'
 
 import {
+  attachSessionExclusive,
   buildSessionAddress,
+  extractEnvironmentMainDir,
   hasHostModelCatalog,
   normalizeSessionOrigin,
   openPathViaHost,
@@ -32,6 +34,7 @@ import {
   resolveDebugWebUrl,
   selectSessionLocalModel,
 } from '../lib/host-compat.js'
+import { createDiagnostics } from '../src/plugin/diagnostics.js'
 import { createInternalWorkspaceManager } from '../lib/internal-workspaces.js'
 import { createAiSidechatStore, createAiSidechatService } from '../lib/ai-sidechat-store.js'
 import {
@@ -2160,7 +2163,56 @@ await test('DSH 0.4.0 WorkspaceEntity (no .path) resolves main directory via env
 // 10. DSH 0.4.0 Sidechat 方案 A: `ctx.sidechat`, `forkSession`, and branch-promote
 // ---------------------------------------------------------------------------
 
-await test('DSH 0.4.0 Sidechat uses built-in sessionController.forkSession (origin:side, latest-started, state cleanup) and branch-promotes via fork', async () => {
+await test('DSH 0.4.0 attachSessionExclusive and extractEnvironmentMainDir enforce single-owner attachment with rollback', async () => {
+  assert.equal(extractEnvironmentMainDir({ resources: [{ path: 'D:\\EnvMain' }] }), 'D:\\EnvMain')
+  assert.equal(extractEnvironmentMainDir({ resources: [] }), '')
+  assert.equal(extractEnvironmentMainDir(null), '')
+
+  const makeWs = (id, initial = []) => {
+    const s = new Set(initial)
+    return {
+      id,
+      get sessionIds() {
+        return Array.from(s)
+      },
+      async attachSession(sid) {
+        s.add(sid)
+      },
+      async detachSession(sid) {
+        s.delete(sid)
+      },
+    }
+  }
+  const wsA = makeWs('ws-a', ['sess-1'])
+  const wsB = makeWs('ws-b', [])
+  const registry = {
+    list: () => [wsA, wsB],
+    resolveBySession: (sid) => [wsA, wsB].find((w) => w.sessionIds.includes(sid)),
+  }
+
+  // Already owned -> no-op.
+  const noop = await attachSessionExclusive(wsA, 'sess-1', registry)
+  assert.equal(noop.alreadyAttached, true)
+  assert.deepEqual(wsA.sessionIds, ['sess-1'])
+
+  // Transfer from wsA -> wsB pre-detaches wsA first.
+  const moved = await attachSessionExclusive(wsB, 'sess-1', registry)
+  assert.equal(moved.attached, true)
+  assert.deepEqual(wsA.sessionIds, [])
+  assert.deepEqual(wsB.sessionIds, ['sess-1'])
+
+  // Target attach throws -> rolls back to wsB so session is never stranded.
+  const origAttach = wsA.attachSession
+  wsA.attachSession = async () => {
+    throw new Error('attach-boom')
+  }
+  await assert.rejects(() => attachSessionExclusive(wsA, 'sess-1', registry), /attach-boom/)
+  wsA.attachSession = origAttach
+  assert.deepEqual(wsB.sessionIds, ['sess-1'])
+  assert.deepEqual(wsA.sessionIds, [])
+})
+
+await test('DSH 0.4.0 Sidechat uses built-in sessionController.forkSession (origin:side, latest-started, persistedEventCount, state cleanup) and branch-promotes via forkSession', async () => {
   const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'fm-dsh040-sidechat-'))
   try {
     const store = createAiSidechatStore({ dataDir: tmpDir })
@@ -2170,68 +2222,88 @@ await test('DSH 0.4.0 Sidechat uses built-in sessionController.forkSession (orig
     let inboxCleared = false
     let renamedTitle = ''
     let isolateCalls = 0
-    const archivedIds = []
+    const archivedCalls = []
+    const cancelledIds = []
+    const stoppedPumps = []
     const renamedSessions = []
     const summaryForks = []
     const prompts = []
+    let legacyForkCalls = 0
 
     const fakeSessionController = {
-      async forkSession(parentId, planner) {
-        assert.equal(parentId, 'main-1')
-        const plan = await planner({ header: { id: parentId, origin: undefined }, cursor: 42 })
-        assert.deepEqual(plan.cut, { kind: 'latest-started' })
-        assert.deepEqual(plan.meta, { origin: 'side', parentSession: 'main-1' })
+      async forkSession(sourceId, planner) {
+        if (sourceId === 'main-1') {
+          // Simulate a cold observation with 2 synthetic closers (cursor=44, persistedEventCount=43 -> last stored seq=42).
+          const plan = await planner({
+            header: { id: sourceId, origin: undefined },
+            persistedEventCount: 43,
+            cursor: 44,
+          })
+          assert.deepEqual(plan.cut, { kind: 'latest-started' })
+          assert.deepEqual(plan.meta, { origin: 'side', parentSession: 'main-1' })
 
-        const fakeSession = {
-          id: 'side-native-1',
-          inheritedEventCount: 1,
-          async readEvents() {
-            return [{ type: 'todo/write', data: { todos: [{ id: 't1', status: 'in_progress' }] } }]
-          },
-          append(type, data) {
-            appended.push({ type, data })
-          },
-        }
-        const fakeAgent = {
-          session: fakeSession,
-          inbox: {
-            clear() {
-              inboxCleared = true
+          const fakeSession = {
+            id: 'side-native-1',
+            inheritedEventCount: 1,
+            async readEvents() {
+              return [{ type: 'todo/write', data: { todos: [{ id: 't1', status: 'in_progress' }] } }]
             },
-          },
-        }
-        const fakeAgentCtx = {
-          get(key) {
-            if (key === 'sessionTitle') {
-              return {
-                rename(_sess, title) {
-                  renamedTitle = title
-                },
+            append(type, data) {
+              appended.push({ type, data })
+            },
+          }
+          const fakeAgent = {
+            session: fakeSession,
+            inbox: {
+              clear() {
+                inboxCleared = true
+              },
+            },
+          }
+          const fakeAgentCtx = {
+            get(key) {
+              if (key === 'sessionTitle') {
+                return {
+                  rename(_sess, title) {
+                    renamedTitle = title
+                  },
+                }
               }
-            }
-            if (key === 'sessionProjections') {
-              return {
-                getProjections() {
-                  return {
-                    values: {
-                      todos: [{ id: 't1', status: 'in_progress' }],
-                      plan: { active: true },
-                      goal: { goal: { id: 'g1', revision: 2 }, updatedAt: 1000 },
-                    },
-                  }
-                },
+              if (key === 'sessionProjections') {
+                return {
+                  getProjections() {
+                    return {
+                      values: {
+                        todos: [{ id: 't1', status: 'in_progress' }],
+                        plan: { active: true },
+                        goal: { goal: { id: 'g1', revision: 2 }, updatedAt: 1000 },
+                      },
+                    }
+                  },
+                }
               }
-            }
-            return null
-          },
+              return null
+            },
+          }
+          await plan.beforePresetMount(fakeAgentCtx, fakeAgent)
+          await plan.afterPresetMount(fakeAgentCtx, fakeAgent)
+          return { sessionId: 'side-native-1' }
         }
-        await plan.beforePresetMount(fakeAgentCtx, fakeAgent)
-        await plan.afterPresetMount(fakeAgentCtx, fakeAgent)
-        return { sessionId: 'side-native-1' }
+        if (sourceId === 'side-native-1') {
+          // Branch-promote must use `forkSession(..., { cut: { kind: 'latest-started' } })` with NO origin:'side'.
+          const plan = await planner({ header: { id: sourceId, origin: 'side' }, cursor: 50 })
+          assert.deepEqual(plan.cut, { kind: 'latest-started' })
+          assert.equal(plan.meta, undefined)
+          return { sessionId: 'promoted-ord-1' }
+        }
+        throw new Error(`unexpected forkSession sourceId: ${sourceId}`)
       },
-      async fork(req) {
-        assert.deepEqual(req, { sessionId: 'side-native-1' })
-        return { sessionId: 'promoted-ord-1' }
+      async fork() {
+        legacyForkCalls += 1
+        return { sessionId: 'should-not-use-legacy-fork' }
+      },
+      async cancel(req) {
+        cancelledIds.push(req && req.sessionId)
       },
       async rename(req) {
         renamedSessions.push(req)
@@ -2250,10 +2322,16 @@ await test('DSH 0.4.0 Sidechat uses built-in sessionController.forkSession (orig
           summaryForks.push(rec)
         },
       }),
-      archiveSessionById: async (sid) => {
-        archivedIds.push(sid)
+      archiveSessionById: async (sid, opts) => {
+        archivedCalls.push({ sid, opts })
         return { archived: true }
       },
+      stopPump: (sid) => stoppedPumps.push(sid),
+      syncPromotedSessionWorkspace: async ({ sessionId }) => ({
+        workspaceId: 'ws-parent-1',
+        workspacePath: 'D:\\Repo',
+        sessionId,
+      }),
       isolateSessionToInternal: async () => {
         isolateCalls += 1
         return { ok: true, attached: true }
@@ -2268,7 +2346,7 @@ await test('DSH 0.4.0 Sidechat uses built-in sessionController.forkSession (orig
     assert.equal(created.ok, true)
     assert.equal(created.sessionId, 'side-native-1')
     assert.equal(created.sidechat.nativeOrigin, 'side')
-    assert.equal(created.sidechat.forkAtSeq, 42)
+    assert.equal(created.sidechat.forkAtSeq, 42, 'must use persistedEventCount - 1 rather than synthetic cold cursor')
     assert.equal(inboxCleared, true)
     assert.equal(renamedTitle, '这个架构为什么这样设计？')
     assert.equal(isolateCalls, 0, 'native origin:side session must NOT trigger temp workspace isolation')
@@ -2286,27 +2364,65 @@ await test('DSH 0.4.0 Sidechat uses built-in sessionController.forkSession (orig
     )
     assert.equal(prompts.length, 1)
 
-    // Promote an immutable origin:'side' session -> forks into a brand-new ordinary session and archives side child.
+    // Promote an immutable origin:'side' session -> uses forkSession (latest-started), cancels & archives with stopActivity:true,
+    // resolves real workspaceId, preserves archived:true across disk reload, and keeps original side child hidden.
     const promoted = await svc.promote({ sessionId: 'side-native-1' })
     assert.equal(promoted.ok, true)
     assert.equal(promoted.promotedVia, 'fork')
     assert.equal(promoted.sessionId, 'promoted-ord-1')
     assert.equal(promoted.originalSessionId, 'side-native-1')
-    assert.deepEqual(archivedIds, ['side-native-1'])
+    assert.equal(promoted.workspaceId, 'ws-parent-1')
+    assert.equal(promoted.workspacePath, 'D:\\Repo')
+    assert.equal(promoted.sidechat.archived, true)
+    assert.equal(legacyForkCalls, 0, 'promote must prefer forkSession over fork so active/uncompleted turns work')
+    assert.deepEqual(cancelledIds, ['side-native-1'])
+    assert.deepEqual(stoppedPumps, ['side-native-1'])
+    assert.deepEqual(archivedCalls, [{ sid: 'side-native-1', opts: { stopActivity: true } }])
     assert.deepEqual(renamedSessions, [{ sessionId: 'promoted-ord-1', title: '这个架构为什么这样设计？' }])
     assert.equal(
-      summaryForks.some((f) => f.childSessionId === 'promoted-ord-1' && f.isSidechat === false),
+      summaryForks.some((f) => f.childSessionId === 'promoted-ord-1' && f.forkAtSeq === 50 && f.isSidechat === false),
       true,
     )
+    assert.equal(
+      store.isHidden('side-native-1'),
+      true,
+      'original archived side child stays hidden after branch-promote',
+    )
+    assert.equal(store.isHidden('promoted-ord-1'), false, 'newly promoted ordinary session must be visible')
 
-    // Priority 1: when official `@deepseek-ai/dsh-client-ui-sidechat` (`ctx.sidechat`) is mounted, reuse `sidechat.fork`!
+    // Reload store from disk to verify `archived: true` and `nativeOrigin: 'side'` survive persistence.
+    const reloadedStore = createAiSidechatStore({ dataDir: tmpDir })
+    await reloadedStore.load()
+    const reloadedRec = reloadedStore.get('side-native-1')
+    assert.equal(reloadedRec.archived, true)
+    assert.equal(reloadedRec.promoted, true)
+    assert.equal(reloadedRec.promotedSessionId, 'promoted-ord-1')
+    assert.equal(reloadedRec.nativeOrigin, 'side')
+    assert.equal(reloadedStore.isHidden('side-native-1'), true)
+
+    // Priority 1: when official `@deepseek-ai/dsh-client-ui-sidechat` (`ctx.sidechat`) is mounted, reuse `sidechat.fork`,
+    // resolve non-null `forkAtSeq` via `sessionQuery.observeSession`, and dispose the observation lease!
     const officialCalls = []
+    let obsDisposed = false
     const svcOfficial = createAiSidechatService({
       store,
       sidechat: () => ({
         async fork(req) {
           officialCalls.push(req)
           return { sessionId: 'side-official-1' }
+        },
+      }),
+      sessionQuery: () => ({
+        async observeSession(sid, opts) {
+          assert.equal(sid, 'main-1')
+          assert.equal(opts.projectionMode, 'none')
+          return {
+            persistedEventCount: 16,
+            cursor: 18,
+            [Symbol.dispose]() {
+              obsDisposed = true
+            },
+          }
         },
       }),
       sessionController: () => ({
@@ -2330,8 +2446,56 @@ await test('DSH 0.4.0 Sidechat uses built-in sessionController.forkSession (orig
     assert.equal(offRes.ok, true)
     assert.equal(offRes.sessionId, 'side-official-1')
     assert.equal(offRes.sidechat.nativeOrigin, 'side')
+    assert.equal(offRes.sidechat.forkAtSeq, 15, 'official sidechat.fork path must still record exact forkAtSeq')
+    assert.equal(obsDisposed, true, 'sessionQuery observation lease MUST be disposed')
     assert.deepEqual(officialCalls, [{ sessionId: 'main-1', titlePrefix: '复用官方插件测试' }])
     assert.equal(isolateCalls, 0)
+
+    // `replaceMigrated` must preserve `nativeOrigin: 'side'` across workspace relocation (and null for non-native).
+    await store.register({
+      sessionId: 'legacy-sc-1',
+      parentSessionId: 'main-1',
+      workspacePath: 'D:\\Repo',
+      title: '旧记录',
+    })
+    assert.equal(store.get('legacy-sc-1').nativeOrigin, null)
+    await store.replaceMigrated([
+      {
+        oldSessionId: 'side-official-1',
+        newSessionId: 'side-official-moved',
+        newParentSessionId: 'main-moved',
+        workspacePath: 'D:\\MovedRepo',
+      },
+      {
+        oldSessionId: 'legacy-sc-1',
+        newSessionId: 'legacy-sc-moved',
+        newParentSessionId: 'main-moved',
+        workspacePath: 'D:\\MovedRepo',
+      },
+    ])
+    assert.equal(store.get('side-official-moved').nativeOrigin, 'side')
+    assert.equal(store.get('legacy-sc-moved').nativeOrigin, null)
+
+    // Diagnostics prefers DSH 0.4.0 `remote:session` colon key and falls back to `remote.session`.
+    const bootReports = []
+    const diag = createDiagnostics({
+      rpc: async (_action, payload) => {
+        bootReports.push(payload)
+      },
+      trace: () => {},
+      React: { version: '19.0.0' },
+    })
+    const colonSession = { list: async () => ({ items: [] }) }
+    const colonCtx = {
+      get(key) {
+        if (key === 'remote:session') return colonSession
+        return null
+      },
+    }
+    assert.equal(diag.sessionApi(colonCtx), colonSession)
+    diag.report(colonCtx)
+    assert.equal(bootReports.length, 1)
+    assert.equal(bootReports[0].hasSessionRemote, true)
   } finally {
     await rm(tmpDir, { recursive: true, force: true })
   }

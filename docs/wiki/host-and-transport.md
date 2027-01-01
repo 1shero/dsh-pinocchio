@@ -13,7 +13,7 @@
 
 | 路由路径 | HTTP 方法 | 安全策略与请求约束 | 用途与响应形态 |
 | :--- | :--- | :--- | :--- |
-| `/api/pinocchio/rpc` | `POST` | `auth: 'required'` + owner-only `peer`（0.2.2 回退 `requestRejection`，401/403）；非 POST 返回 405；JSON 格式错误返回 400 | 插件全部业务动作总入口。请求体 `{ action, payload }`，经 `lib/action-catalog.js` 白名单校验与 `index.js` dispatch 处理；成功返回 `200 { ok: true, value }`，业务错误返回 `200 { ok: false, error }` |
+| `/api/pinocchio/rpc` | `POST` | `auth: 'required'` + owner-only `peer`（缺失 peer 返回 401，非 owner 返回 403）；非 POST 返回 405；JSON 格式错误返回 400 | 插件全部业务动作总入口。请求体 `{ action, payload }`，经 `lib/action-catalog.js` 白名单校验与 `index.js` dispatch 处理；成功返回 `200 { ok: true, value }`，业务错误返回 `200 { ok: false, error }` |
 | `/api/pinocchio/pdf` | `GET` / `HEAD` | owner-only / 同源鉴权；校验 `sec-fetch-dest` 属于 `iframe / embed / object / document / frame`；`resolvePdfPath` 仅允许绝对路径、`.pdf` 后缀及普通文件 | PDF 内嵌阅读器字节流。支持单段 `Range`（206 Partial Content / 416）；强制 `inline`、`nosniff`、`cache-control: no-store` 与 `default-src 'none'; object-src 'none'; frame-ancestors 'self'` CSP。客户端 `src/preview/actions.js` 发起相对路径 `api/pinocchio/pdf?path=...`（在根路径页面下等价命中本路由） |
 | `/api/pinocchio/wallpaper` | `GET` / `HEAD` | owner-only / 同源鉴权；校验 `sec-fetch-dest` 属于 `image / empty / document`；由 `lib/wallpapers.js` 解析安全 `id` | 流式读取 `%LOCALAPPDATA%\dsh-pinocchio\wallpapers\` 下的自定义进口壁纸（按文件头魔数检测真实 MIME，禁止信任文件名后缀；附加 `private, max-age=31536000, immutable` 强缓存头） |
 | `/api/pinocchio/upload` | `POST` | owner-only / 同源鉴权；`MAX_UPLOAD_BYTES = 2 GB`（超限返 `413`）；`resolveUploadTarget` 校验绝对 `destDir`、禁用 `..`/驱动器前缀/Windows 非法文件名字符与空字节（`400`） | 浏览器拖入外部 OS 文件（无法读取原生 `path` 时）的流式上传降级通道。Query 参数 `destDir`、`relPath`（或 `name`）、`conflict=rename \| overwrite \| skip`；先写入 `.dsh-upload-<uuid>.part` 临时文件再原子 `rename` 落盘，异常或中断自动清理 `.part` 并触发文件变更/工作区索引失效联动 |
@@ -25,7 +25,7 @@
 
 1. **为什么不用 `host.call`**：`host.call` 仅在动态加载包的 Client half 运行上下文存在；经 `window.__ModuleLoader__.load` 加载的静态预构建客户端工厂拿不到 `host.call`（`src/plugin/diagnostics.js` 启动探针会探测记录 `hostCallable` 状态）。
 2. **为什么必须用 `handler` 形式而非 `resource` 形式**：`ctx.webServer.register` 的 `resource` 形式只允许 `GET`/`HEAD`，向其发送 `POST` 会被拦截为空体 `405`；同时显式写 `kind: 'exact'` 可避免尾部斜杠或更短前缀匹配优先级错位。
-3. **为什么依赖 WebServer `auth: 'required'` + owner `peer`（与 `requestRejection` 回退）而非手写鉴权脚本注入**：桌面宿主自行托管 HTML 壳，`tapIndex` 或外部 HTML 注入无法稳定拿到自定义 token；直接消费宿主准入上下文可复用与 DSH `/api/*` 原生完全一致的凭证、Origin 检查与 owner 边界。
+3. **为什么依赖 WebServer `auth: 'required'` + owner `peer` 而非手写鉴权脚本注入**：桌面宿主自行托管 HTML 壳，`tapIndex` 或外部 HTML 注入无法稳定拿到自定义 token；直接消费宿主准入上下文可复用与 DSH `/api/*` 原生完全一致的凭证、Origin 检查与 owner 边界。
 
 ---
 
@@ -41,7 +41,7 @@
 
 | 常见现象 | 排查位置 | 原因说明 |
 | :--- | :--- | :--- |
-| 界面报错「Host 拒绝了请求」 / `401` / `403` | `<DATA_DIR>/log.jsonl` 的 `rpc-rejected` | Origin/凭证未通过 WebServer `auth: 'required'`，或非 owner Peer 被拒（0.2.2 为 `connection.requestRejection` 拒绝） |
+| 界面报错「Host 拒绝了请求」 / `401` / `403` | `<DATA_DIR>/log.jsonl` 的 `rpc-rejected` | Origin/凭证未通过 WebServer `auth: 'required'`，或非 owner Peer 被拒（缺失 `peer` 返回 `401`，非 owner 返回 `403`） |
 | `POST /api/pinocchio/rpc` 返回 `405` | 检查 DSH 进程是否刚更新 Host 代码 | 旧版 Host 未挂载新路由，需**完整退出并重启 DSH** |
 | RPC 返回 `{ ok: false, error }` | `<DATA_DIR>/log.jsonl` 的 `rpc-error` | `ACTION_NAMES` 未命中（未知动作）或底层处理器抛出异常 |
 | 分块弹窗加载失败并显示重试卡片 | `/api/pinocchio/bundle/<name>.js` 404/网络 | 目标 `client-<name>.js` 缺失或需要执行 `npm run build:promote` 重新打包 |

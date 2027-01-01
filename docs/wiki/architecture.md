@@ -21,7 +21,7 @@
 
 1. **Client 半（浏览器渲染层，`src/`）**：只处理界面状态、布局算术、视图渲染与交互手势，不直接触碰本机文件系统。
 2. **Host 半（Node/Cordis 插件层，`index.js` + `lib/`）**：承载全部同源 HTTP 路由（`/api/pinocchio/*`）与受鉴权 RPC 分发；直接经 `lib/raw-fs.js`（Electron 下加载 `original-fs` 绕过 `.asar` 虚拟包拦截）与 `lib/core.js` 执行本机文件系统 I/O，并通过 `ctx.get(...)` 与宿主服务通信。
-3. **Host 会话与审批桥接**：会话新建/续用/取消/排队由 Host 转发宿主 `sessionController`（模型目录与原生文件打开经 `lib/host-compat.js` 透明兼容 DSH `0.3.0+` 与 `0.2.2`）；实时流式跟随由 Client `src/ai/direct.js` 按 **宿主原生 `remote.session.follow`（兼容 Electron `file://` IPC 与认证 Web mux） → 同源 `/api/remote.mux` → Host 侧 `sessionFollow` 环形缓冲 + `sessionDrain` 轮询** 三级无缝降级；审批与用户提问不抢注册 `ctx.remote.$on` waterfall，而是每 300ms 经 `core/pending-inbox.js` `readNativePendingSource` 安全镜像原生 `uiSession.sessionStatus` / `pendingInteractions` 并调用其载体 `answer()`。
+3. **Host 会话与审批桥接**：会话新建/续用/取消/排队由 Host 转发宿主 `sessionController`（模型目录走 `ctx.modelController.catalog()`、原生文件打开走 `ctx.desktopFiles.open()`，由 `lib/host-compat.js` 封装 DSH `0.4.0+` 宿主接口）；实时流式跟随由 Client `src/ai/direct.js` 按 **宿主原生 `remote:session` follow（兼容 Electron `file://` IPC 与认证 Web mux） → 同源 `/api/remote.mux` → Host 侧 `sessionFollow` 环形缓冲 + `sessionDrain` 轮询** 三级无缝降级；审批与用户提问不抢注册 `ctx.remote.$on` waterfall，而是每 300ms 经 `core/pending-inbox.js` `readNativePendingSource` 安全镜像原生 `uiSession:sessionStatus` / `pendingInteractions` 并调用其载体 `answer()`。
 
 ### 界面层级树
 
@@ -53,7 +53,7 @@ main 面板（key="files"，sidebar.panellist id="files", order=20）
 ```text
 用户操作 → React 组件 → 服务回调 → core/bridge.js (POST /api/pinocchio/rpc)
    ↑                                           ↓
-store.patch() ◀── JSON { ok, value } ◀── Host auth:'required' (0.3.0 owner peer / 0.2.2 requestRejection)
+store.patch() ◀── JSON { ok, value } ◀── Host auth:'required' (0.4.0+ owner peer)
    │                                           ↓
 useSyncExternalStore 重渲染              handle(action, payload) → lib/action-catalog.js 校验
                                                ↓
@@ -143,7 +143,7 @@ dsh-pinocchio/
 - **单一 Client Store（`src/ui/store.js`）**：全应用只有一个由 `createStore` 构建的 store，React 视图通过 `useSyncExternalStore` 订阅，不使用 React Context。
 - **Canonical 布局真源 `state.panelState`**：由 `windows/panel-state.js` 定义、`windows/panel-runtime.js` 唯一写入，维护 `workspace → window → panels.{ai,files,preview}`、`panelOrder`、每窗口独立的 `activeAiSessionId` 与工作区级单在途发送队列；导航仅在**向上脱离当前已注册工作区分支**时重置面板。`state.windows[]` 仅保存几何坐标、紧凑 `zOrder`（改聚焦时不重排数组以保留所有面板 DOM 滚动条）、独立文件选区 `selection/anchor` 与视图状态。
 - **统一 Markdown / 高亮 Provider（`src/markdown/provider.js`）**：由 `src/markdown/view.js` 驱动流式修复（`stream-repair.js`）、缓存与引擎访问，暴露单一 `renderMarkdown`、`renderCode` 与虚拟化代码视口（`virtual-code-layout.js`），在 AI 会话流、预览列、工作区总管卡片、面包机流式输出以及桌面 Markdown 通知间共用，分块尚未就绪或引擎异常时无感降级纯文本。
-- **三级通道会话同步**：实时跟随时 `src/ai/direct.js` 优先通过宿主原生 `clientCtx.get('remote.session').follow(...)` 建立实时流（兼容 Electron `file://` IPC 与认证 Web mux）；若宿主未提供或不可用，则仅在 `http(s)` 同源下回退至 `/api/remote.mux` 直连；若直连异常、就绪超时或重连超限，自动降级至 Host RPC（`sessionFollow` 建环形缓冲 pump，上限 3000 帧 → Client `sessionDrain` 增量消费），所有通道输出的帧统一进入 `ai/conversation.js` 纯归约器与 `ai/rows.js` 过程聚合。
+- **三级通道会话同步**：实时跟随时 `src/ai/direct.js` 优先通过宿主原生 `clientCtx.get('remote:session').follow(...)` 建立实时流（兼容 Electron `file://` IPC 与认证 Web mux）；若宿主未提供或不可用，则仅在 `http(s)` 同源下回退至 `/api/remote.mux` 直连；若直连异常、就绪超时或重连超限，自动降级至 Host RPC（`sessionFollow` 建环形缓冲 pump，上限 3000 帧 → Client `sessionDrain` 增量消费），所有通道输出的帧统一进入 `ai/conversation.js` 纯归约器与 `ai/rows.js` 过程聚合。
 
 ---
 

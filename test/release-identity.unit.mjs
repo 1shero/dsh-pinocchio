@@ -124,7 +124,7 @@ test('buildInstallDoc documents Pinocchio Desktop, routes, data dir, and all 10 
     assert.ok(doc.includes('%LOCALAPPDATA%\\dsh-pinocchio\\'), 'INSTALL.md references %LOCALAPPDATA%\\dsh-pinocchio\\')
     assert.ok(doc.includes('vendor/@hyzyla/pdfium'), 'INSTALL.md references vendor/@hyzyla/pdfium')
     assert.ok(doc.includes('vendor/sql.js'), 'INSTALL.md references vendor/sql.js')
-    assert.ok(doc.includes('0.2.2-rc.5'), 'INSTALL.md documents tested DSH version baseline')
+    assert.ok(doc.includes('0.4.0-rc.2'), 'INSTALL.md documents tested DSH version baseline')
     assert.ok(doc.includes('尚未针对 macOS / Linux'), 'INSTALL.md states Windows-only adaptation scope')
     assert.ok(doc.includes('DeepSeek-Balance-Whale-Widget'), 'INSTALL.md credits DeepSeek-Balance-Whale-Widget')
     assert.equal(doc.includes('node_modules/@hyzyla/pdfium'), false, 'INSTALL.md omits node_modules/@hyzyla/pdfium')

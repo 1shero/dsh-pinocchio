@@ -9461,7 +9461,7 @@ export default function factory(require) {
   }
 
   async function openPromotedSessionInWindow(record, fallbackParentWinId) {
-    const sid = String((record && record.sessionId) || '').trim()
+    const sid = String((record && (record.promotedSessionId || record.sessionId)) || '').trim()
     if (!sid) return
     const sess = (state.sessions || []).find((s) => s && s.sessionId === sid)
     const targetPath =
@@ -9745,7 +9745,7 @@ export default function factory(require) {
         sidechatBubble: null,
         sidechatHistoryMenu: null,
       })
-      removeSidechatHiddenIds(promotedSid !== sid ? [sid, promotedSid] : [sid])
+      removeSidechatHiddenIds(promotedSid !== sid ? [promotedSid] : [sid])
       await Promise.all([loadWorkspaces().catch(() => {}), loadSessions().catch(() => {})])
       await openPromotedSessionInWindow(
         {

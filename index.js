@@ -80,6 +80,8 @@ import { createProtocolAdapter } from './src/ai/protocol-adapter.js'
 import { SLASH_COMMAND_LINE, hasAction, mutationScope, summarizeAction } from './lib/action-catalog.js'
 import { createHttpRoutes } from './lib/http-routes.js'
 import {
+  attachSessionExclusive,
+  extractEnvironmentMainDir,
   hasHostModelCatalog,
   normalizeSessionOrigin,
   openPathViaHost,
@@ -334,7 +336,6 @@ const PUMP_IDLE_MS = 15 * 60 * 1000
 /* --------------------------------------------------------------------- */
 
 let workspaceSnapshot = { items: [], archivedSessionIds: [], pinnedSessionIds: [] }
-let workspaceEnvironments = new Map()
 let workspaceReady = false
 let workspacePump = null
 /** M9.3 workspace statistics service; recreated on every Host apply. */
@@ -362,12 +363,6 @@ function applyWorkspaceFrame(frame) {
   if (!frame || typeof frame !== 'object' || !frame.type) return
   if (frame.type === 'baseline' || frame.type === 'replace') {
     const value = frame.value || {}
-    workspaceEnvironments = new Map()
-    if (Array.isArray(value.environments)) {
-      for (const env of value.environments) {
-        if (env && env.environmentId) workspaceEnvironments.set(env.environmentId, env)
-      }
-    }
     workspaceSnapshot = {
       items: Array.isArray(value.items) ? value.items : [],
       archivedSessionIds: Array.isArray(value.archivedSessionIds) ? value.archivedSessionIds : [],
@@ -379,11 +374,7 @@ function applyWorkspaceFrame(frame) {
   if (frame.type === 'environment') {
     const env = frame.environment
     if (!env || !env.environmentId) return
-    workspaceEnvironments.set(env.environmentId, env)
-    const mainDir =
-      Array.isArray(env.resources) && env.resources[0] && typeof env.resources[0].path === 'string'
-        ? env.resources[0].path
-        : ''
+    const mainDir = extractEnvironmentMainDir(env)
     if (mainDir) {
       workspaceSnapshot.items = workspaceSnapshot.items.map((item) =>
         item && item.defaultEnvironmentId === env.environmentId ? Object.assign({}, item, { path: mainDir }) : item,
@@ -392,7 +383,6 @@ function applyWorkspaceFrame(frame) {
     return
   }
   if (frame.type === 'environmentRemoved') {
-    if (frame.environmentId) workspaceEnvironments.delete(frame.environmentId)
     return
   }
   if (frame.type === 'archived') {
@@ -1533,18 +1523,7 @@ async function attachPromotedSidechatToWorkspace({ sessionId, parentSessionId, w
     resolvedPath = wsEntityPath
   }
   if (wsEntity && typeof wsEntity.attachSession === 'function') {
-    if (registry && typeof registry.resolveBySession === 'function') {
-      try {
-        const currentOwner = registry.resolveBySession(sid)
-        const currentOwnerId = currentOwner ? String(currentOwner.id || currentOwner.workspaceId || '') : ''
-        if (currentOwner && currentOwnerId !== workspaceId && typeof currentOwner.detachSession === 'function') {
-          await currentOwner.detachSession(sid)
-        }
-      } catch {
-        /* best effort pre-detach before exclusive attach */
-      }
-    }
-    await wsEntity.attachSession(sid)
+    await attachSessionExclusive(wsEntity, sid, registry)
   }
 
   // Immediately update local workspaceSnapshot so the very next `workspaceSessions` sees the promoted session.
@@ -1552,6 +1531,59 @@ async function attachPromotedSidechatToWorkspace({ sessionId, parentSessionId, w
     workspaceSnapshot.items.find((item) => item && workspaceId && item.workspaceId === workspaceId) ||
     workspaceSnapshot.items.find(
       (item) => item && parentSessionId && Array.isArray(item.sessionIds) && item.sessionIds.includes(parentSessionId),
+    ) ||
+    workspaceSnapshot.items.find((item) => item && resolvedPath && norm(item.path) === norm(resolvedPath))
+  if (snapWs) {
+    if (!workspaceId && snapWs.workspaceId) workspaceId = String(snapWs.workspaceId)
+    if (!resolvedPath && snapWs.path) resolvedPath = String(snapWs.path)
+    if (!Array.isArray(snapWs.sessionIds)) snapWs.sessionIds = []
+    if (!snapWs.sessionIds.includes(sid)) snapWs.sessionIds = snapWs.sessionIds.concat([sid])
+  }
+  return { workspaceId: workspaceId || null, workspacePath: resolvedPath || '' }
+}
+
+async function syncPromotedSessionWorkspace({ sessionId, sourceSessionId, parentSessionId, workspacePath } = {}) {
+  const sid = String(sessionId || '').trim()
+  if (!sid) return { workspaceId: null, workspacePath: typeof workspacePath === 'string' ? workspacePath : '' }
+  const registry = hostGet('workspaceRegistry')
+  let wsEntity = null
+  let resolvedPath = typeof workspacePath === 'string' ? workspacePath : ''
+  const norm = (p) =>
+    String(p || '')
+      .replace(/[\\/]+/g, '/')
+      .replace(/\/+$/, '')
+      .toLowerCase()
+
+  if (registry && typeof registry.resolveBySession === 'function') {
+    try {
+      wsEntity =
+        registry.resolveBySession(sid) ||
+        (sourceSessionId ? registry.resolveBySession(sourceSessionId) : null) ||
+        (parentSessionId ? registry.resolveBySession(parentSessionId) : null) ||
+        null
+    } catch {
+      /* ignore */
+    }
+  }
+  if (!wsEntity && resolvedPath && registry && typeof registry.resolveByPath === 'function') {
+    try {
+      wsEntity = await registry.resolveByPath(resolvedPath)
+    } catch {
+      /* ignore */
+    }
+  }
+  let workspaceId = wsEntity ? String(wsEntity.id || wsEntity.workspaceId || '') : ''
+  const wsEntityPath = readWorkspacePath(wsEntity, registry)
+  if (wsEntityPath) resolvedPath = wsEntityPath
+
+  const snapWs =
+    workspaceSnapshot.items.find((item) => item && workspaceId && item.workspaceId === workspaceId) ||
+    workspaceSnapshot.items.find(
+      (item) =>
+        item &&
+        Array.isArray(item.sessionIds) &&
+        ((sourceSessionId && item.sessionIds.includes(sourceSessionId)) ||
+          (parentSessionId && item.sessionIds.includes(parentSessionId))),
     ) ||
     workspaceSnapshot.items.find((item) => item && resolvedPath && norm(item.path) === norm(resolvedPath))
   if (snapWs) {
@@ -1590,13 +1622,18 @@ const sessionTrash = createSessionTrash({
       } catch {
         /* ignore */
       }
-      await internalWorkspaces
-        .isolateSessionToInternal(scid, 'temp', {
-          archive: true,
-          workspacePath,
-          reason: 'parent-session-trashed',
-        })
-        .catch(() => archiveSessionById(scid).catch(() => {}))
+      const scRec = aiSidechatStore.get(scid)
+      if (scRec && scRec.nativeOrigin === 'side') {
+        await archiveSessionById(scid, { stopActivity: true }).catch(() => {})
+      } else {
+        await internalWorkspaces
+          .isolateSessionToInternal(scid, 'temp', {
+            archive: true,
+            workspacePath,
+            reason: 'parent-session-trashed',
+          })
+          .catch(() => archiveSessionById(scid, { stopActivity: true }).catch(() => {}))
+      }
     }
     await aiSidechatStore.setTrashedByParent(ids, true)
   },
@@ -1613,13 +1650,18 @@ const sessionTrash = createSessionTrash({
     } catch {
       /* ignore */
     }
-    await internalWorkspaces
-      .isolateSessionToInternal(sid, 'temp', {
-        archive: true,
-        workspacePath: entry.workspacePath || '',
-        reason: 'orphan-patrol-trash',
-      })
-      .catch(() => archiveSessionById(sid).catch(() => {}))
+    const scRec = entry.orphanKind === 'orphan-sidechat' ? aiSidechatStore.get(sid) : null
+    if (scRec && scRec.nativeOrigin === 'side') {
+      await archiveSessionById(sid, { stopActivity: true }).catch(() => {})
+    } else {
+      await internalWorkspaces
+        .isolateSessionToInternal(sid, 'temp', {
+          archive: true,
+          workspacePath: entry.workspacePath || '',
+          reason: 'orphan-patrol-trash',
+        })
+        .catch(() => archiveSessionById(sid, { stopActivity: true }).catch(() => {}))
+    }
     if (entry.orphanKind === 'orphan-sidechat') {
       await aiSidechatStore.setTrashedByParent([sid], true).catch(() => {})
     }
@@ -1629,9 +1671,12 @@ const sessionTrash = createSessionTrash({
     const sid = entry.sessionId
     if (entry.orphanKind === 'orphan-sidechat') {
       await aiSidechatStore.setTrashedByParent([sid], false).catch(() => {})
-      await internalWorkspaces
-        .isolateSessionToInternal(sid, 'temp', { archive: false, reason: 'orphan-sidechat-restore' })
-        .catch(() => {})
+      const scRec = aiSidechatStore.get(sid)
+      if (!scRec || scRec.nativeOrigin !== 'side') {
+        await internalWorkspaces
+          .isolateSessionToInternal(sid, 'temp', { archive: false, reason: 'orphan-sidechat-restore' })
+          .catch(() => {})
+      }
       return
     }
     if (entry.orphanKind === 'orphan-subagent') {
@@ -1652,7 +1697,7 @@ const sessionTrash = createSessionTrash({
       if (registry && typeof registry.resolveByPath === 'function') {
         const ws = await registry.resolveByPath(entry.workspacePath).catch(() => null)
         if (ws && typeof ws.attachSession === 'function') {
-          await ws.attachSession(sid).catch(() => {})
+          await attachSessionExclusive(ws, sid, registry).catch(() => {})
         }
       }
     }
@@ -2061,11 +2106,12 @@ const workspaceRelocateService = createWorkspaceRelocateService({
   onLog: (event) => appendLog(event),
 })
 
-async function archiveSessionById(sessionId) {
+async function archiveSessionById(sessionId, options = {}) {
   if (!hostCtx) throw new Error('Host 上下文不可用')
   const controller = hostCtx.get('workspaceController')
   if (!controller || typeof controller.archiveSession !== 'function') throw new Error('workspace 服务不可用')
-  const value = await controller.archiveSession({ sessionId })
+  const req = options && options.stopActivity === true ? { sessionId, stopActivity: true } : { sessionId }
+  const value = await controller.archiveSession(req)
   if (value && Array.isArray(value.archivedSessionIds)) {
     workspaceSnapshot.archivedSessionIds = value.archivedSessionIds.slice()
   }
@@ -3574,10 +3620,8 @@ async function dispatch(action, payload) {
       const target = body.cwd && !path.isAbsolute(rawTarget) ? path.resolve(String(body.cwd), rawTarget) : rawTarget
       const hostOpened = await openPathViaHost({
         desktopFiles: () => hostGet('desktopFiles'),
-        sessionController: sessionService,
         target,
         action,
-        sessionId: body.sessionId || '',
         appendLog,
       })
       if (hostOpened.handled) return hostOpened.value
@@ -3668,10 +3712,10 @@ async function dispatch(action, payload) {
       return icon || { available: false, error: shellIconError() }
     }
     case 'modelCatalog': {
-      if (!hasHostModelCatalog({ modelController: modelControllerService, sessionController: sessionService })) {
+      if (!hasHostModelCatalog({ modelController: modelControllerService })) {
         throw new Error('宿主模型目录服务不可用')
       }
-      return readHostModelCatalog({ modelController: modelControllerService, sessionController: sessionService })
+      return readHostModelCatalog({ modelController: modelControllerService })
     }
     case 'sessionSelectModel': {
       const api = requireSession()
@@ -4883,6 +4927,7 @@ export function apply(ctx) {
     store: aiSidechatStore,
     sessionController: sessionService,
     sidechat: () => hostGet('sidechat'),
+    sessionQuery: () => hostGet('sessionQuery'),
     sessionProjections: () => hostGet('sessionProjections'),
     llm: () => hostGet('llm'),
     agents: () => hostGet('agents'),
@@ -4890,6 +4935,7 @@ export function apply(ctx) {
     archiveSessionById,
     unarchiveSessionById,
     attachSessionToWorkspace: attachPromotedSidechatToWorkspace,
+    syncPromotedSessionWorkspace,
     isolateSessionToInternal: (sid, kind, opts) => internalWorkspaces.isolateSessionToInternal(sid, kind, opts),
     detachFromInternalTemp: (sid) => internalWorkspaces.detachSessionFromKind('temp', sid),
     detachFromUserWorkspaces: (sid, opts) => internalWorkspaces.detachSessionFromAllUserWorkspaces(sid, opts),
